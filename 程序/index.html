@@ -1222,7 +1222,8 @@ function renderHero(S){
   let tw, mk, act;
   /* 停了就让人能再开始：/control?cmd=start 自己会把驱动拉起来 */
   if (liveStopped()){ tw = '开始刷课'; mk = 'start'; act = 'start'; }
-  else if (liveDead()){ tw = '驱动没响应 · 去重启刷课程序'; mk = 'off'; act = ''; }
+  /* 真掉线：也让按钮能点 —— /control?cmd=start 会自己判断"已在运行"还是重新拉起 */
+  else if (liveDead()){ tw = '重启刷课程序'; mk = 'warn'; act = 'start'; }
   else if (s.alert){ tw = '等待人工处理'; mk = 'err'; act = ''; }
   else if (s.needs_login){ tw = '登录好了 · 继续'; mk = 'warn'; act = 'resume'; }
   else if (s.running && s.paused){ tw = '继续刷课'; mk = 'warn'; act = 'resume'; }
@@ -1818,7 +1819,7 @@ setTimeout(loadNotify, 900);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.0.2';
+const VER = '1.0.3';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
