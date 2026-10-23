@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""本地看板服务：index.html + status/tasks/control + driver.log。
+
+只监听 127.0.0.1。跨平台（macOS / Windows），也支持 PyInstaller 打包后运行。
+"""
+import http.server
+import json
+import os
+import socketserver
+import sys
+import threading
+import time
+import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sysplat  # noqa: E402
+
+sysplat.fix_console()
+
+APP_DIR = sysplat.app_dir()      # 可写目录（json / log / pid）
+RES_DIR = sysplat.res_dir()      # 只读资源（index.html / ui/）
+CONTROL_PATH = os.path.join(APP_DIR, "control.json")
+PID_PATH = os.path.join(APP_DIR, "driver.pid")
+try:                  # 版本号以 程序/version.py 为准；升版跑项目根目录的 bump.py
+    import version as _v
+    VERSION = _v.VERSION
+except Exception:
+    VERSION = "1.0.0"
+PORT = 8787
+STOPPED = {"v": False}
+FROZEN = bool(getattr(sys, "frozen", False))
+# 每次拉起驱动都把 Popen 记下来;看门狗定期 poll() 收尸。
+# 没有这一步,驱动退出后会变成僵尸进程,POSIX 上 os.kill(pid,0) 对僵尸也算活,
+# driver_alive() 永远返回 True,驱动挂了要等 status.json 过期 120 秒才被发现。
+DRIVER_POPEN = []
+
+
+def read(name, default=""):
+    for d in (APP_DIR, RES_DIR):
+        try:
+            with open(os.path.join(d, name), "r", encoding="utf-8") as f:
+                return f.read()
+        except Exception:
+            continue
+    return default
+
+
+def tail(name, n=160):
+    try:
+        with open(os.path.join(APP_DIR, name), "r", encoding="utf-8", errors="replace") as f:
+            return "".join(f.readlines()[-n:])
+    except Exception:
+        return ""
+
+
+def driver_pid():
+    try:
+        with open(PID_PATH, "r") as f:
+            return int(f.read().strip())
+    except Exception:
+        return 0
+
+
+def driver_alive():
+    return sysplat.pid_alive(driver_pid())
+
+
+def spawn_driver():
+    if FROZEN:
+        args = [sys.executable, "--driver"]
+    else:
+        args = [sys.executable, os.path.join(APP_DIR, "driver.py")]
+    try:
+        p = sysplat.popen_detached(args, cwd=APP_DIR, log_path=os.path.join(APP_DIR, "driver.log"))
+        DRIVER_POPEN.append(p)
+        with open(PID_PATH, "w") as f:
+            f.write(str(p.pid))
+        return p.pid
+    except Exception:
+        return 0
+
+
+def reap_drivers():
+    """poll() 一下就跑过的驱动,僵尸进程就消失了;没退出的留在队列里。"""
+    alive = []
+    for p in DRIVER_POPEN:
+        try:
+            if p.poll() is None:
+                alive.append(p)
+        except Exception:
+            pass
+    DRIVER_POPEN[:] = alive
+
+
+def write_control(cmd):
+    try:
+        with open(CONTROL_PATH, "w", encoding="utf-8") as f:
+            json.dump({"cmd": cmd, "ts": time.time()}, f)
+        return True
+    except Exception:
+        return False
+
+
+def _save_notify(conf, mod):
+    """原子写回 notify.json。/notify 保存和 /notify/test 记时间戳都要走这里。"""
+    tmp = mod.CONF_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(conf, f, ensure_ascii=False, indent=2)
+    sysplat.replace_retry(tmp, mod.CONF_PATH)
+
+
+def watchdog():
+    """驱动挂了就拉起来；状态 120 秒没更新说明卡死，杀掉重开。"""
+    while True:
+        time.sleep(8)
+        try:
+            if STOPPED["v"]:
+                continue
+            reap_drivers()
+            if not driver_alive():
+                spawn_driver()
+                continue
+            try:
+                st = json.loads(read("status.json") or "{}")
+                if st and (time.time() - float(st.get("ts", 0)) > 120):
+                    sysplat.kill_pid(driver_pid())
+                    time.sleep(2)
+                    spawn_driver()
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def _send(self, body, ctype, code=200):
+        b = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def _json(self, obj, code=200):
+        self._send(json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8", code)
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        p = parsed.path
+        if p in ("/", "/index.html"):
+            return self._send(read("index.html"), "text/html; charset=utf-8")
+        if p.startswith("/ui/"):
+            rel = os.path.normpath(p.lstrip("/"))
+            for base in (APP_DIR, RES_DIR):
+                full = os.path.join(base, rel)
+                if os.path.isfile(full):
+                    ctype = ("text/css; charset=utf-8" if full.endswith(".css")
+                             else "application/javascript; charset=utf-8" if full.endswith(".js")
+                             else "application/octet-stream")
+                    with open(full, "r", encoding="utf-8", errors="replace") as f:
+                        return self._send(f.read(), ctype)
+            return self._send("not found", "text/plain; charset=utf-8", 404)
+        if p == "/status.json":
+            return self._send(read("status.json") or "{}", "application/json; charset=utf-8")
+        if p == "/tasks.json":
+            return self._send(read("tasks.json") or "{}", "application/json; charset=utf-8")
+        if p == "/courses.json":
+            return self._send(read("courses.json") or "{}", "application/json; charset=utf-8")
+        if p == "/course_names.json":
+            return self._send(read("course_names.json") or "{}", "application/json; charset=utf-8")
+        if p == "/memory.json":
+            return self._send(read("memory.json") or "{}", "application/json; charset=utf-8")
+        if p == "/driver.log":
+            return self._send(tail("driver.log"), "text/plain; charset=utf-8")
+        if p == "/platforms":
+            try:
+                import platforms
+                st = {}
+                try:
+                    st = json.loads(read("status.json") or "{}")
+                except Exception:
+                    st = {}
+                return self._json({"ok": True, "list": platforms.describe(),
+                                   "current": st.get("platform_key", ""),
+                                   "tabs": st.get("tabs", {})})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)})
+        if p == "/version":
+            return self._json({"ok": True, "version": VERSION})
+        if p == "/notify":
+            # 本机面板用，直接回显完整 key（只监听 127.0.0.1，外面访问不到）。
+            try:
+                import netnotify
+                conf = netnotify.load_conf()
+                got = {"enabled": bool(conf.get("enabled", True))}
+                for ch, field in (("bark", "key"), ("serverchan", "sendkey"),
+                                  ("wecom", "webhook"), ("pushdeer", "key")):
+                    got[ch] = str(((conf.get(ch) or {}) if isinstance(conf.get(ch), dict) else {}).get(field, "") or "")
+                state = conf.get("_state") if isinstance(conf.get("_state"), dict) else {}
+                return self._json({"ok": True, "conf": got,
+                                   "summary": netnotify.status_text(),
+                                   "channels": netnotify.channels(conf),
+                                   "last_test_ok": state.get("last_test_ok") or 0,
+                                   "last_test_ch": state.get("last_test_ch") or "",
+                                   "file": netnotify.CONF_PATH})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)})
+        if p == "/notify/test":
+            try:
+                import netnotify
+                names = netnotify.channels()
+                ok = netnotify.send("挂机助手 · 测试",
+                                    "如果你在手机上看到这条，说明推送通了。",
+                                    level="info", wait=True, force=True)
+                if ok and names:
+                    # 记下"哪天验证通过的"，下次打开面板直接显示绿色状态
+                    conf = netnotify.load_conf()
+                    conf["_state"] = {"last_test_ok": time.time(), "last_test_ch": names[0]}
+                    _save_notify(conf, netnotify)
+                return self._json({"ok": bool(ok), "ch": (names[0] if names else ""),
+                                   "msg": "发出去了，看看手机" if ok else "发不出去：检查那串字符有没有复制全、手机有没有联网"})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)})
+        if p == "/control":
+            qs = urllib.parse.parse_qs(parsed.query)
+            cmd = (qs.get("cmd", [""])[0] or "").strip()
+            if cmd == "start":
+                STOPPED["v"] = False
+                if driver_alive():
+                    return self._json({"ok": True, "msg": "已在运行", "pid": driver_pid()})
+                pid = spawn_driver()
+                return self._json({"ok": bool(pid), "msg": "已启动" if pid else "启动失败", "pid": pid})
+            if cmd in ("pause", "resume", "stop"):
+                if cmd == "stop":
+                    STOPPED["v"] = True
+                ok = write_control(cmd)
+                return self._json({"ok": ok, "msg": cmd})
+            if cmd == "select":
+                # 看板上点具体标签页：同平台开了好几个时，让它刷指定的那个
+                tid = (qs.get("target", [""])[0] or "").strip()
+                if not tid:
+                    return self._json({"ok": False, "msg": "缺 target 参数"}, 400)
+                STOPPED["v"] = False
+                if not driver_alive():
+                    spawn_driver()
+                    time.sleep(0.6)
+                ok = write_control("select:" + tid)
+                return self._json({"ok": ok, "msg": "选中 " + tid[:8], "target": tid})
+            if cmd == "switch":
+                # 看板上点平台：让驱动连到那家的标签页接着刷（驱动没活就先拉起来）
+                plat = (qs.get("platform", [""])[0] or "").strip()
+                if not plat:
+                    return self._json({"ok": False, "msg": "缺 platform 参数"}, 400)
+                STOPPED["v"] = False
+                if not driver_alive():
+                    spawn_driver()
+                    time.sleep(0.6)
+                ok = write_control("switch:" + plat)
+                return self._json({"ok": ok, "msg": "切换到 " + plat, "platform": plat})
+            return self._json({"ok": False, "msg": "未知命令"}, 400)
+        return self._send("not found", "text/plain; charset=utf-8", 404)
+
+    def do_POST(self):
+        """面板保存手机通知配置。只接受 /notify，其余一律 404。"""
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path != "/notify":
+            return self._send("not found", "text/plain; charset=utf-8", 404)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(n) if n else b"{}"
+            body = json.loads(raw.decode("utf-8") or "{}")
+            if not isinstance(body, dict):
+                raise ValueError("body 必须是对象")
+        except Exception as e:
+            return self._json({"ok": False, "msg": "请求体不是合法 JSON: %s" % e}, 400)
+        try:
+            import netnotify
+            conf = netnotify.load_conf()
+            for ch, field in (("bark", "key"), ("serverchan", "sendkey"),
+                              ("wecom", "webhook"), ("pushdeer", "key")):
+                if not isinstance(conf.get(ch), dict):
+                    conf[ch] = {}
+                src = body.get(ch) if isinstance(body.get(ch), dict) else {}
+                if field in src:
+                    conf[ch][field] = str(src.get(field) or "").strip()
+            if "enabled" in body:
+                conf["enabled"] = bool(body.get("enabled"))
+            _save_notify(conf, netnotify)
+            return self._json({"ok": True, "msg": "已保存", "summary": netnotify.status_text(),
+                               "channels": netnotify.channels(conf)})
+        except Exception as e:
+            return self._json({"ok": False, "msg": "保存失败: %s" % e}, 500)
+
+    def log_message(self, *a):
+        pass
+
+
+def main():
+    port = PORT
+    for a in sys.argv[1:]:
+        if a.isdigit():
+            port = int(a)
+    if os.environ.get("AUTOPLAY_PORT"):
+        port = int(os.environ["AUTOPLAY_PORT"])
+
+    if not driver_alive():
+        spawn_driver()
+    threading.Thread(target=watchdog, daemon=True).start()
+
+    socketserver.TCPServer.allow_reuse_address = True
+    with socketserver.TCPServer(("127.0.0.1", port), Handler) as srv:
+        url = "http://127.0.0.1:%d/" % port
+        print("看板: %s" % url, flush=True)
+        if os.environ.get("AUTOPLAY_OPEN_PANEL", "1") != "0":
+            _cdp = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
+            threading.Timer(1.2, lambda: sysplat.open_url(url, cdp_port=_cdp)).start()
+        srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

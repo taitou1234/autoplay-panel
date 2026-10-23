@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""学习通 / 超星（chaoxing.com）平台适配器。
+
+**按 2026-10 真实页面校准过的结构**（不是猜的）：
+
+刷课页（顶层，URL 含 `/mycourse/studentstudy`）：
+    目录节点   .posCatalog_select，当前节点 class 带 posCatalog_active
+    编号       .posCatalog_sbar            （1.1 / 1.2）
+    标题       .posCatalog_name[title]
+    未完成标记 .jobUnfinishCount[value]    （hidden input，value=剩余任务点数）
+               或 .catalog_points_yi / .orangeNew
+    总进度     .chapter_head 里 "已完成任务点: 0/48"
+    下一节     #prevNextFocusNext（div.prev_next），旁边还有 #prevNextFocus
+    iframe     #iframe → knowledge/cards?... → ananas/modules/video/index.html
+    视频       #video_html5_api（video.vjs-tech）
+    弹题       .ans-videoquiz / .ans-videoquiz-opt / .ans-videoquiz-submit
+
+课程页（mooc2-ans /mycourse/stu）里的目录用的是另一套 class（.chapter_item[id^=cur]），
+所以 cNodes() 两种都认；点任务点会跳到 studentstudy，之后就走上面那套。
+
+视频在第三层 iframe 里，所以视频相关的 JS 全部要发到对应的 executionContext 执行，
+driver.py 负责按 context 找过去（needs_iframe = True）。
+"""
+
+from .base import Adapter
+
+NAME = "学习通"
+KEYWORD = "chaoxing.com"
+URL_HINTS = ("chaoxing.com", "edu.cn/star3",)
+# 刷课页优先（/mycourse/stu 只是课程门户，没有视频）
+PREFER_HINTS = ("studentstudy", "knowledge/cards", "ananas/modules")
+GUARD = "__CX_AP"
+RATE = 1.5
+NEEDS_IFRAME = True
+INJECT_FILE = "inject_chx.js"
+QUIZ_RE_PATTERN = r"测验|作业|考试|测试|章节练习|问卷|调查|实训|实验|报告|讨论"
+# 阅读类任务（拓展阅读/文档）：无视频，靠“把页面养着”走去挂阅读时长，driver 会等待直到平台确认完成
+READING_RE_PATTERN = r"阅读|文档"
+
+# 分诊：这一节里实际是什么。视频 frame 自己答 'video'；作业/测验 iframe 答 'work'；
+# 文档/PDF 播放器答 'doc'；目录/课程页答 'course'；看不出来回 null（让别的 frame 答）。
+TASK_KIND_JS = r"""
+(function(){
+  try {
+    if (document.querySelector('#video_html5_api, video.vjs-tech, video')) return 'video';
+    var s = '';
+    [].slice.call(document.querySelectorAll('iframe')).forEach(function(f){
+      try { s += ' ' + String(f.src || ''); } catch (e) {}
+    });
+    s += ' ' + String(location.href || '');
+    if (/ananas\/modules\/(video|media|audio)|\/video\//i.test(s)) return 'video';
+    if (/doHomeWork|doTest|\/work\/|workPoint|\/exam|homework/i.test(s)) return 'work';
+    if (/pan-yz|panView|ananas\/modules\/(pdf|doc)|officefile|word|ppt|sheet/i.test(s)) return 'doc';
+    if (document.querySelector('.posCatalog_select, .chapter_item, #chapter')) return 'course';
+    return null;
+  } catch (e) { return null; }
+})()
+"""
+
+STATUS_JS = r"""
+(function(){
+  var v = document.querySelector('#video_html5_api')
+       || document.querySelector('video.vjs-tech')
+       || document.querySelector('video');
+  if (!v) return null;
+  var d = Math.round(v.duration || 0), t = Math.round(v.currentTime || 0);
+  var sig = '';
+  try {
+    var u = (window.top && window.top.location) ? window.top.location.href : location.href;
+    var m = u.match(/courseId=(\d+)/i) || u.match(/courseid=(\d+)/i);
+    if (m) sig = m[1];
+  } catch (e) {}
+  return {
+    paused: !!v.paused,
+    ended: !!v.ended || (d > 0 && t >= d - 1),
+    t: t, d: d,
+    rate: v.playbackRate || 1,
+    muted: !!v.muted,
+    sig: sig,
+    hash: location.hash || '',
+    href: location.href.slice(-40)
+  };
+})()
+"""
+
+QUIZ_STATUS_JS = r"""
+(function(){
+  function vis(e){ return e && e.offsetParent !== null && e.getBoundingClientRect().width > 0; }
+  var box = document.querySelector('.ans-videoquiz');
+  if (box && vis(box)) {
+    var t = box.textContent || '';
+    return {active: true, kind: /正确答案|回答正确|回答错误|答对|答错/.test(t) ? 'answer' : 'question'};
+  }
+  return {active: false, kind: null};
+})()
+"""
+
+LOGIN_JS = r"""
+(function(){
+  var u = location.href || '';
+  if (/passport|login|sso/i.test(u) && !/mycourse|studentstudy|knowledge|mooc-ans|mooc2-ans/i.test(u)) return true;
+  var b = (document.body && document.body.innerText) || '';
+  if (/手机号登录|账号登录|扫码登录|请先登录|用户名登录/.test(b)) return true;
+  return !!(document.querySelector('#loginBox, .login-box, #phone'));
+})()
+"""
+
+# 风控拦截探测。超星的反爬页地址是固定的 /antispiderShowVerify.ac，
+# 命中任何请求都会被 302 到那里，页面写「【9010】操作异常，请输入图片中的验证码」。
+# 认 URL 比认文字可靠得多；文字只作兜底，且只用「操作异常」这种登录页不会出现的词，
+# 避免把登录页的图形验证码误判成风控。
+ALERT_JS = r"""
+(function(){
+  try {
+    var u = location.href || '';
+    if (/antispiderShowVerify|processVerify/i.test(u)) {
+      return {kind:'verify', code:'9010', text:'操作异常，需要输入图片验证码', url:u.slice(0,140)};
+    }
+    var b = '';
+    try { b = ((document.body && document.body.innerText) || '').slice(0, 3000); } catch(e) {}
+    if (/操作异常|操作过于频繁|访问过于频繁/.test(b) && /验证码/.test(b)) {
+      return {kind:'verify', code:'9010', text:'操作异常，需要输入图片验证码', url:u.slice(0,140)};
+    }
+    if (/学习状态异常|学习时长异常|检测到异常行为/.test(b)) {
+      return {kind:'state', code:'', text:'平台提示学习状态异常', url:u.slice(0,140)};
+    }
+    return null;
+  } catch(e) { return null; }
+})()
+"""
+
+# 目录解析：同时支持 studentstudy（.posCatalog_select）和 mooc2-ans 课程页（.chapter_item）
+CATALOG_HELPER = r"""
+  function cNodes(){
+    var out = [], seen = {};
+    var list = [].slice.call(document.querySelectorAll('.posCatalog_select'));
+    if (!list.length) list = [].slice.call(document.querySelectorAll('.chapter_item[id^="cur"]'));
+    list.forEach(function(e){
+      var nm = e.querySelector('.posCatalog_name, .catalog_name');
+      var bar = e.querySelector('.posCatalog_sbar, .catalog_sbar');
+      var t = ((nm ? nm.textContent : e.textContent) || '').replace(/\s+/g, ' ').trim();
+      if (!t || t.length < 2) return;
+      // 章标题：class 带 firstLayer，且名字用 .posCatalog_title（不是 .posCatalog_name）
+      if (/firstlayer/i.test(e.className || '')) return;
+      if (!e.querySelector('.posCatalog_name, .catalog_name')) return;
+      var k = (bar ? bar.textContent.trim() : '') + '|' + t.slice(0, 16);
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push(e);
+    });
+    return out;
+  }
+  function cDone(e){
+    if (/complete|finish|done/i.test(e.className || '')) return true;
+    var h = e.querySelector('.jobUnfinishCount');
+    if (h) {
+      var v = parseInt(h.value || '0', 10);
+      if (!isNaN(v)) return v === 0;
+    }
+    if (e.querySelector('.orangeNew, .catalog_points_yi')) return false;
+    return true;
+  }
+  function cName(e){
+    var nm = e.querySelector('.posCatalog_name, .catalog_name');
+    return ((nm ? nm.textContent : e.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 26);
+  }
+  function cActive(e){
+    return /active|current/i.test(e.className || '');
+  }
+"""
+
+PROGRESS_JS = r"""
+(function(){
+__HELPER__
+  var nodes = cNodes();
+  var done = nodes.filter(cDone).length;
+  var sumDone = null, sumTotal = null;
+  var head = (document.querySelector('.chapter_head .xs_head_name') || {}).textContent || '';
+  var mm = head.replace(/\s+/g, ' ').match(/已完成任务点\s*:?\s*(\d+)\s*\/\s*(\d+)/);
+  if (mm) { sumDone = parseInt(mm[1], 10); sumTotal = parseInt(mm[2], 10); }
+
+  var levels = document.querySelectorAll('.posCatalog_select.firstLayer').length;
+  if (!levels) levels = document.querySelectorAll('.posCatalog_level, .chapter_unit').length;
+  var cur = '', curCh = 0;
+  for (var i = 0; i < nodes.length; i++) {
+    if (!cActive(nodes[i])) continue;
+    cur = cName(nodes[i]);
+    var m2 = cur.match(/^\s*(\d+)/);
+    curCh = m2 ? parseInt(m2[1], 10) : 0;
+    break;
+  }
+  var pct = (sumTotal ? Math.round(sumDone / sumTotal * 100)
+                      : (nodes.length ? Math.round(done / nodes.length * 100) : 0));
+  return JSON.stringify({
+    chapters_total: levels,
+    current_chapter: curCh,
+    current_chapter_title: '',
+    chapters_left: Math.max(0, levels - curCh),
+    sections_total: sumTotal || nodes.length,
+    sections_done: (sumDone != null ? sumDone : done),
+    current_section: cur,
+    overall_pct: Math.min(100, pct)
+  });
+})()
+""".replace("__HELPER__", CATALOG_HELPER)
+
+MEMORY_JS = r"""
+(function(){
+__HELPER__
+  var nodes = cNodes(), secs = [], cur = '', curDone = false;
+  for (var i = 0; i < nodes.length; i++) {
+    var nm = cName(nodes[i]), dn = cDone(nodes[i]);
+    secs.push({n: nm, done: dn});
+    if (cActive(nodes[i])) { cur = nm; curDone = dn; }
+  }
+  if (!cur) { var a = document.querySelector('.posCatalog_active .posCatalog_name'); if (a) cur = (a.textContent || '').trim(); }
+  return JSON.stringify({current: cur, current_done: curDone, sections: secs, ts: Date.now()});
+})()
+""".replace("__HELPER__", CATALOG_HELPER)
+
+NEXT_JS = r"""
+(function(){
+__HELPER__
+  function c(e){
+    // 学习通的“下一节”在页面底部，且可能被放进滚动容器里，普通 scrollIntoView 不生效
+    try { if (e.scrollIntoViewIfNeeded) e.scrollIntoViewIfNeeded(true); else e.scrollIntoView({block: 'center'}); } catch (x) {}
+    var r = e.getBoundingClientRect();
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (r.top < 0 || r.top + r.height > vh) {
+      try { window.scrollBy(0, r.top - vh / 2); } catch (x) {}
+      r = e.getBoundingClientRect();
+    }
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  }
+  // 1) 目录里下一个未完成任务点（GitHub 上的成熟脚本都是点这个，底部按钮只在跳测验时用）
+  var nodes = cNodes(), idx = -1;
+  for (var j = 0; j < nodes.length; j++) { if (cActive(nodes[j])) { idx = j; break; } }
+  var QUIZ = /测验|作业|考试|测试|讨论|问卷|调查|实训|实验|报告/;
+  for (var k = (idx < 0 ? 0 : idx + 1); k < nodes.length; k++) {
+    if (cDone(nodes[k])) continue;
+    if (QUIZ.test(cName(nodes[k]))) continue;      // 测验/作业不自动进，交给按钮跳过
+    var tgt = nodes[k].querySelector('.posCatalog_name, .catalog_name') || nodes[k];
+    var p0 = c(tgt); p0.info = 'next-node:' + cName(nodes[k]); return p0;
+  }
+  // 2) 官方“下一节”按钮（兜底）
+  var btn = document.querySelector('#prevNextFocusNext');
+  if (btn && btn.offsetParent !== null && btn.getBoundingClientRect().width > 0) {
+    var p = c(btn); p.info = 'next-button'; return p;
+  }
+  // 2) 文字兜底
+  var cands = [].slice.call(document.querySelectorAll('a, div, span')).filter(function(e){
+    return e.offsetParent !== null && !e.querySelector('a,button');
+  });
+  for (var i = 0; i < cands.length; i++) {
+    var t = (cands[i].innerText || '').trim();
+    if (t === '下一节' || t === '下一章' || t === '下一个任务点') {
+      var q = c(cands[i]); q.info = 'next-text'; return q;
+    }
+  }
+  return null;
+})()
+""".replace("__HELPER__", CATALOG_HELPER)
+
+# 任务点页面顶部有“视频/文档/章节测验”标签，没有视频时先点“视频”
+CLICK_VIDEO_JS = r"""
+(function(){
+  function c(e){
+    try { e.scrollIntoView({block: 'center'}); } catch (x) {}
+    var r = e.getBoundingClientRect();
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  }
+  var tabs = [].slice.call(document.querySelectorAll('.prev_ul li, .switch_absolute li, .tab_li, .chapter_tab li, #prevNextFocus a'))
+             .filter(function(e){ return e.offsetParent !== null && e.getBoundingClientRect().width > 0; });
+  for (var i = 0; i < tabs.length; i++) {
+    var t = (tabs[i].innerText || '').replace(/[\s\d.\u00b7]/g, '');
+    if (t.indexOf('视频') >= 0 && t.length <= 8) {
+      var p = c(tabs[i]); p.info = 'tab-video'; return p;
+    }
+  }
+  return null;
+})()
+"""
+
+# 阅读类任务（拓展阅读/文档）：不需要翻页——阅读容器整体是一个超长滚动文档。
+# 任务点的授予条件：滚到过底部 + 累计阅读时长。滚到底用直接 scrollTop 赋值（smooth 不生效）。
+SCROLL_PDF_JS = r"""
+(function(){
+  var f = document.getElementById('panView');
+  if (!f) {
+    var ifs = [].slice.call(document.querySelectorAll('iframe'));
+    for (var i = 0; i < ifs.length; i++) {
+      var id = String(ifs[i].id || '').toLowerCase();
+      if (id.indexOf('pan') >= 0) { f = ifs[i]; break; }
+    }
+  }
+  if (!f) return '{act:"no-iframes"}';
+  var d; try { d = f.contentDocument; } catch (e) { return '{act:"blocked"}'; }
+  if (!d || !d.documentElement) return '{act:"no-doc"}';
+  var de = d.documentElement;
+  var before = Math.round(de.scrollTop);
+  de.scrollTop = de.scrollHeight;
+  var after = Math.round(de.scrollTop), total = Math.round(de.scrollHeight);
+  var once = (before < after);
+  de.scrollTop = de.scrollHeight;
+  return '{act:"scrolled",from:' + before + ',to:' + after + ',total:' + total + '}';
+})()
+"""
+
+CLICK_FIRST_SECTION_JS = r"""
+(function(){
+__HELPER__
+  function c(e){
+    try { e.scrollIntoView({block: 'center'}); } catch (x) {}
+    var r = e.getBoundingClientRect();
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  }
+  var nodes = cNodes();
+  if (!nodes.length) return null;
+  for (var i = 0; i < nodes.length; i++) {
+    if (!cDone(nodes[i])) { var p = c(nodes[i]); p.info = cName(nodes[i]); return p; }
+  }
+  return null;
+})()
+""".replace("__HELPER__", CATALOG_HELPER)
+
+PROMPT_JS = r"""
+(function(){
+  function vis(e){ return e && e.offsetParent !== null && e.getBoundingClientRect().width > 0; }
+  function c(e){
+    try { e.scrollIntoView({block: 'center'}); } catch (x) {}
+    var r = e.getBoundingClientRect();
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  }
+  var keys = ['继续学习', '继续观看', '继续播放', '继续', '知道了', '确定', '我知道了', '关闭'];
+  var els = [].slice.call(document.querySelectorAll('a, button, div, span, input[type=button]')).filter(vis);
+  for (var i = 0; i < els.length; i++) {
+    if (els[i].querySelector('a,button')) continue;
+    var t = (els[i].innerText || els[i].value || '').trim();
+    if (!t || t.length > 8) continue;
+    for (var k = 0; k < keys.length; k++) {
+      if (t === keys[k]) { var p = c(els[i]); p.info = 'prompt:' + t; return p; }
+    }
+  }
+  return null;
+})()
+"""
+
+RESUME_JS = r"""
+(function(){
+  function vis(e){ return e && e.offsetParent !== null && e.getBoundingClientRect().width > 0; }
+  var b = document.querySelector('.vjs-big-play-button, .vjs-play-control');
+  if (vis(b)) {
+    var r = b.getBoundingClientRect();
+    if (r.width > 0) return {x: r.left + r.width / 2, y: r.top + r.height / 2, info: 'bigplay'};
+  }
+  var v = document.querySelector('#video_html5_api') || document.querySelector('video');
+  if (vis(v)) {
+    var r2 = v.getBoundingClientRect();
+    if (r2.width > 0) return {x: r2.left + r2.width / 2, y: r2.top + r2.height / 2, info: 'video-center'};
+  }
+  return null;
+})()
+"""
+
+# 学习通不弹倍速菜单，直接改 playbackRate 最稳（走 iframe 内的 context）
+SPEED_JS = "null"
+
+QUIZ_JS = r"""
+(function(){
+  function vis(e){ return e && e.offsetParent !== null && e.getBoundingClientRect().width > 0; }
+  function c(e){
+    try { e.scrollIntoView({block: 'center'}); } catch (x) {}
+    var r = e.getBoundingClientRect();
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  }
+  var st = window.__CXQ || (window.__CXQ = {picked: false});
+  var box = document.querySelector('.ans-videoquiz');
+  if (box && vis(box)) {
+    var txt = box.textContent || '';
+    var sub = document.querySelector('.ans-videoquiz-submit');
+    if (/正确答案|回答正确|回答错误|答对|答错/.test(txt)) {
+      var close = document.querySelector('.ans-videoquiz-close, .ans-job-close, .popup_close');
+      st.picked = false;
+      if (vis(close)) return c(close);
+      if (vis(sub)) return c(sub);
+      return null;
+    }
+    var opts = [].slice.call(document.querySelectorAll('.ans-videoquiz-opt')).filter(vis);
+    if (opts.length && !st.picked) {
+      var o = opts[Math.floor(Math.random() * opts.length)];
+      st.picked = true;
+      return c(o);
+    }
+    if (vis(sub)) { st.picked = false; return c(sub); }
+    return null;
+  }
+  var tip = [].slice.call(document.querySelectorAll('.layui-layer, .popup, .maskDiv, .popWrap')).filter(vis);
+  for (var i = 0; i < tip.length; i++) {
+    var t2 = tip[i].textContent || '';
+    if (/未完成|请先完成|继续学习|已学完|阅读时长/.test(t2)) {
+      var ok = [].slice.call(tip[i].querySelectorAll('a,button,span,div')).filter(vis).filter(function(e){
+        var s = (e.innerText || '').trim();
+        return s && s.length <= 6 && /确定|继续|知道了|关闭/.test(s);
+      })[0];
+      if (ok) return c(ok);
+    }
+  }
+  return null;
+})()
+"""
+
+
+class ChaoxingAdapter(Adapter):
+    name = NAME
+    keyword = KEYWORD
+    url_hints = URL_HINTS
+    prefer_hints = PREFER_HINTS
+    guard = GUARD
+    rate = RATE
+    needs_iframe = NEEDS_IFRAME
+    inject_file = INJECT_FILE
+    quiz_re = QUIZ_RE_PATTERN
+    reading_re = READING_RE_PATTERN
+
+    SCROLL_PDF_JS = SCROLL_PDF_JS
+    STATUS_JS = STATUS_JS
+    QUIZ_STATUS_JS = QUIZ_STATUS_JS
+    LOGIN_JS = LOGIN_JS
+    PROGRESS_JS = PROGRESS_JS
+    MEMORY_JS = MEMORY_JS
+    NEXT_JS = NEXT_JS
+    CLICK_VIDEO_JS = CLICK_VIDEO_JS
+    CLICK_FIRST_SECTION_JS = CLICK_FIRST_SECTION_JS
+    SCROLL_PDF_JS = SCROLL_PDF_JS
+    SCROLL_PDF_JS = SCROLL_PDF_JS
+    PROMPT_JS = PROMPT_JS
+    RESUME_JS = RESUME_JS
+    SPEED_JS = SPEED_JS
+    QUIZ_JS = QUIZ_JS
+    TASK_KIND_JS = TASK_KIND_JS
+    ALERT_JS = ALERT_JS
+
+    MUTE_JS = "var v=document.querySelector('#video_html5_api')||document.querySelector('video'); if(v){v.muted=true;}"
+    RATE_JS = "var v=document.querySelector('#video_html5_api')||document.querySelector('video'); if(v){try{v.playbackRate=%s;}catch(e){}}"
+    # 手动暂停要“双保险”标记：window.__CX_HOLD 只在本 JS 世界可见，
+    # data-cx-hold 属性挂在 <video> 的 DOM 上，任何世界的脚本都能读到。
+    # （真实事故：调试工具创建的隔离世界收到暂停命令后，主世界的自动续播脚本
+    #   看不到 __CX_HOLD，800ms 内就把视频点回去了。）
+    PAUSE_JS = ("window.__CX_HOLD=true; var v=document.querySelector('#video_html5_api')||document.querySelector('video'); "
+                "if(v){try{v.setAttribute('data-cx-hold','1'); v.pause();}catch(e){}}")
+    UNPAUSE_JS = ("window.__CX_HOLD=false; var v=document.querySelector('#video_html5_api')||document.querySelector('video'); "
+                  "if(v){try{v.removeAttribute('data-cx-hold'); v.play();}catch(e){}}")
+    CLEAR_OVERLAY_JS = ("try{var b=document.querySelector('.ans-videoquiz'); if(b) b.style.display='none';"
+                        "[].slice.call(document.querySelectorAll('.layui-layer-shade,.maskDiv')).forEach(function(s){s.style.display='none';});}"
+                        "catch(e){};1")

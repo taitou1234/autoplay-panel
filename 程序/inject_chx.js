@@ -1,0 +1,154 @@
+// 学习通（chaoxing）页面内常驻脚本。
+// 由 driver.py 注入到所有 execution context（顶层 + 每层 iframe），所以每个 window 里都会跑一遍。
+// 职责：① 屏蔽失焦/切屏类监听（学习通靠这个判挂机）② 被暂停就自己续播 ③ 上报心跳。
+(function () {
+  if (window.__CX_AP) return;
+  window.__CX_AP = true;
+
+  var L = function () {
+    try { console.log.apply(console, ["[cx]"].concat([].slice.call(arguments))); } catch (e) {}
+  };
+  L("injected:", location.href.slice(0, 120));
+
+  // ---------- 1) 屏蔽"离开页面/切屏"类事件监听 ----------
+  var BLOCK = { mouseout: 1, mouseleave: 1, blur: 1, visibilitychange: 1, pagehide: 1, freeze: 1 };
+  function hook(target) {
+    try {
+      var orig = target.addEventListener;
+      if (!orig || orig.__cx_hooked) return;
+      var wrapped = function (type, listener, options) {
+        if (BLOCK[type] && !(options && options.__cx_allow)) {
+          L("blocked listener:", type);
+          return;
+        }
+        return orig.call(this, type, listener, options);
+      };
+      wrapped.__cx_hooked = true;
+      target.addEventListener = wrapped;
+    } catch (e) {}
+  }
+  hook(window);
+  hook(document);
+
+  // ---------- 2) 伪装可见 / 有焦点 ----------
+  try {
+    Object.defineProperty(document, "hidden", { get: function () { return false; }, configurable: true });
+    Object.defineProperty(document, "visibilityState", { get: function () { return "visible"; }, configurable: true });
+    document.hasFocus = function () { return true; };
+    window.onblur = null;
+  } catch (e) {}
+
+  // ---------- 2.5) 干掉 video 的 crossorigin ----------
+  // 学习通的播放器给 <video> 写了 crossorigin="anonymous"，这会让浏览器按 CORS 模式取流并发
+  // OPTIONS 预检；而 CDN（s2.cldisk.com）对 OPTIONS 直接返回 403 HTML，于是视频永远
+  // readyState=0 / duration=NaN（静默失败）。去掉这个属性就退回普通取流，206 正常播放。
+  function stripCors(v) {
+    try {
+      if (!v || !v.removeAttribute) return;
+      if (v.hasAttribute && v.hasAttribute("crossorigin")) v.removeAttribute("crossorigin");
+      if (v.crossOrigin) { try { v.crossOrigin = null; } catch (e) {} }
+    } catch (e) {}
+  }
+  // 只在“卡住”时才剥：readyState=0 且 duration 仍是 NaN 超过 8 秒。
+  // 正常网络下学习通自己能播，不必动它（GitHub 上的成熟脚本也从不碰 crossorigin）。
+  function scanMedia(force) {
+    var list = document.querySelectorAll("video, audio");
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      if (force) { stripCors(v); continue; }
+      if (!v.__cxStuckSince) v.__cxStuckSince = Date.now();
+      var stuck = v.readyState === 0 && isNaN(v.duration);
+      if (!stuck) { v.__cxStuckSince = Date.now(); continue; }
+      if (Date.now() - v.__cxStuckSince > 8000) {
+        if (!v.__cxStripped) {
+          v.__cxStripped = Date.now();
+          stripCors(v);
+          try { v.load(); var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+        }
+      }
+    }
+  }
+  setInterval(function () { scanMedia(false); }, 2000);
+  try {
+    var origSet = Element.prototype.setAttribute;
+    Element.prototype.setAttribute = function (name, value) {
+      if (String(name).toLowerCase() === "crossorigin" &&
+          (this.tagName === "VIDEO" || this.tagName === "AUDIO")) return;
+      return origSet.call(this, name, value);
+    };
+  } catch (e) {}
+  try {
+    new MutationObserver(scanMedia).observe(document.documentElement || document, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ["crossorigin"]
+    });
+    scanMedia();
+  } catch (e) {}
+
+  // ---------- 3) 被暂停自动续播 ----------
+  function vid() {
+    return document.querySelector("#video_html5_api")
+        || document.querySelector("video.vjs-tech")
+        || document.querySelector("video");
+  }
+
+  function safePlay(v) {
+    if (!v) return;
+    if (window.__CX_HOLD) return;                 // 用户手动暂停
+    if (v.getAttribute && v.getAttribute("data-cx-hold") === "1") return; // 同上（跨窗口可见的标记）
+    try {
+      var p = v.play();
+      if (p && p.catch) {
+        p.catch(function () {
+          // 被浏览器拦（无用户手势）→ 静音再试一次
+          try { v.muted = true; v.play().catch(function () {}); } catch (e) {}
+        });
+      }
+    } catch (e) {}
+  }
+
+  var lastV = null;
+  function bind(v) {
+    if (!v || v === lastV) return;
+    lastV = v;
+    v.addEventListener("pause", function () {
+      if (window.__CX_HOLD) return;
+      if (v.getAttribute && v.getAttribute("data-cx-hold") === "1") return;
+      setTimeout(function () {
+        if (!v.ended && v.paused && !window.__CX_HOLD &&
+            !(v.getAttribute && v.getAttribute("data-cx-hold") === "1")) safePlay(v);
+      }, 800);
+    });
+    v.addEventListener("ratechange", function () {
+      var want = window.__CX_RATE || 1.5;
+      if (Math.abs((v.playbackRate || 1) - want) > 0.01) {
+        try { v.playbackRate = want; } catch (e) {}
+      }
+    });
+    v.muted = true;
+    try { v.playbackRate = window.__CX_RATE || 1.5; } catch (e) {}
+    safePlay(v);
+    L("video bound");
+  }
+
+  setInterval(function () {
+    var v = vid();
+    if (v) bind(v);
+  }, 1500);
+
+  // ---------- 4) 学习通自己的静音/挂机弹窗：能点就点掉 ----------
+  setInterval(function () {
+    try {
+      var keys = ["继续学习", "继续观看", "我知道了", "知道了"];
+      var els = [].slice.call(document.querySelectorAll("a,button,span,div")).filter(function (e) {
+        return e.offsetParent !== null;
+      });
+      for (var i = 0; i < els.length; i++) {
+        if (els[i].querySelector && els[i].querySelector("a,button")) continue;
+        var t = (els[i].innerText || "").trim();
+        if (t && t.length <= 6 && keys.indexOf(t) >= 0) { els[i].click(); break; }
+      }
+    } catch (e) {}
+  }, 8000);
+
+  window.__CX = { want: "", info: "" };
+})();

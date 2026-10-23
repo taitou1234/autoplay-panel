@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+#video_html5_api{width:640px;height:360px;background:#000}
+.ans-videoquiz{display:none;background:#fff;border:1px solid #ccc;padding:10px;width:300px}
+.ans-videoquiz-opt{padding:6px;border:1px solid #ddd;margin:4px 0;cursor:pointer}
+</style></head><body>
+<video id="video_html5_api" muted playsinline></video>
+<div class="ans-videoquiz" id="q">
+  <div class="ans-videoquiz-opt" id="o1">A. 选项一</div>
+  <div class="ans-videoquiz-opt" id="o2">B. 选项二</div>
+  <div class="ans-videoquiz-submit" id="sub">提交</div>
+</div>
+<script>
+  // 用 MediaSource 造一段可播的假视频太麻烦，这里用 canvas 录制成 blob 的最小替代：
+  // 直接构造 data URI 的 mp4 不可靠，改为把 duration/currentTime 打桩，供选择器逻辑测试。
+  var v = document.getElementById('video_html5_api');
+  Object.defineProperty(v, 'duration', {get: function(){ return 600; }});
+  Object.defineProperty(v, 'currentTime', {
+    get: function(){ return window.__t || 0; },
+    set: function(x){ window.__t = x; }
+  });
+  window.__opts = [];
+  ['o1','o2'].forEach(function(id){
+    document.getElementById(id).addEventListener('click', function(){ window.__opts.push(id); });
+  });
+  document.getElementById('sub').addEventListener('click', function(){ window.__submitted = (window.__submitted||0)+1; });
+  window.__showQuiz = function(){ document.getElementById('q').style.display = 'block'; };
+  window.__hideQuiz = function(){ document.getElementById('q').style.display = 'none'; };
+</script>
+</body></html>

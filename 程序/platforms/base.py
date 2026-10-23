@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""平台适配器基类。
+
+driver.py 只依赖这里的接口，具体平台差异（选择器 / 页面 JS / 平台名 / 倍速）全部下沉到子类。
+所有 *JS 属性都是一段可在页面里直接 Runtime.evaluate 的表达式。
+"""
+
+
+class Adapter:
+    # --- 基础信息 ---------------------------------------------------------
+    name = "未知"
+    keyword = ""                 # 用于在 CDP target 里认页面的关键字
+    url_hints = ()               # 命中即认为属于本平台
+    prefer_hints = ()            # 同平台多标签时优先挑 URL 含这些词的
+    guard = "__AP_READY"         # 注入标记变量名
+    rate = 2.0                   # 目标倍速
+    needs_iframe = False         # 视频是否在 iframe 里（需要跨 context 求值）
+    inject_file = None           # 页面内常驻脚本文件名
+    quiz_re = r"测验|作业|考试|测试"
+    reading_re = ""              # 阅读类任务（如“拓展阅读”）：无视频但可挂时长，driver 会等待完成；空串=不处理
+
+
+    # --- 页面 JS（子类必须实现）------------------------------------------
+    STATUS_JS = "null"
+    QUIZ_STATUS_JS = "null"
+    LOGIN_JS = "false"
+    PROGRESS_JS = "null"
+    MEMORY_JS = "null"
+    NEXT_JS = "null"
+    CLICK_VIDEO_JS = "null"
+    CLICK_FIRST_SECTION_JS = "null"
+    SCROLL_PDF_JS = "1"          # 阅读任务滚到底的脚本（子类实现）
+    PROMPT_JS = "null"
+    RESUME_JS = "null"
+    SPEED_JS = "null"
+    QUIZ_JS = "null"
+    # 风控/异常拦截探测：返回 null = 正常，返回 {kind, code, text} = 被平台拦住了。
+    # driver 每轮最先查这个，命中就整轮不做任何操作（详见 driver.check_alert）。
+    ALERT_JS = "null"
+
+    MUTE_JS = "var v=document.querySelector('video'); if(v){v.muted=true;}"
+    # 直接起播：iframe 平台（学习通）靠不住坐标点击 —— RESUME_JS 给的是 frame 内坐标，
+    # 而 Input.dispatchMouseEvent 吃的是顶层视口坐标，中间隔着两三层 iframe 必然打偏。
+    PLAY_JS = ("(function(){var v=document.querySelector('video'); if(!v) return 'novideo';"
+               "try{v.muted=true;v.play();}catch(e){return 'err:'+e.message;}"
+               "return v.paused?'still-paused':'playing';})()")
+    RATE_JS = "var v=document.querySelector('video'); if(v){v.playbackRate=%s;}"
+    PAUSE_JS = "var v=document.querySelector('video'); if(v){try{v.pause();}catch(e){}}"
+    UNPAUSE_JS = "var v=document.querySelector('video'); if(v){try{v.play();}catch(e){}}"
+    CLEAR_OVERLAY_JS = "1"
+
+    # --- 匹配 -------------------------------------------------------------
+    @classmethod
+    def match(cls, url):
+        u = (url or "").lower()
+        if not u:
+            return False
+        return any(h in u for h in cls.url_hints)
+
+    @classmethod
+    def rate_js(cls, rate=None):
+        r = cls.rate if rate is None else rate
+        return cls.RATE_JS % ("%g" % r)
+
+    @classmethod
+    def inject_text(cls, here):
+        import os
+        if not cls.inject_file:
+            return "1"
+        p = os.path.join(here, cls.inject_file)
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                return f.read()
+        except Exception:
+            return "1"

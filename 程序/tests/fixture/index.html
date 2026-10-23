@@ -1,0 +1,38 @@
+<!doctype html><html><head><meta charset="utf-8"><title>学习通模拟页</title>
+<style>
+.posCatalog_select{padding:4px;cursor:pointer}
+.posCatalog_active{background:#eef}
+.posCatalog_sbar{margin-right:6px;color:#666}
+.orangeNew{color:#f60;margin-left:6px}
+</style></head>
+<body>
+<!-- 顶部任务点标签（CLICK_VIDEO_JS 用） -->
+<div class="prev_ul"><ul><li class="on">1.1 视频</li><li>文档</li><li>章节测验</li></ul></div>
+
+<!-- 总进度（PROGRESS_JS 优先读这个） -->
+<div class="chapter_head"><h2 class="xs_head_name">已完成任务点: <span>1</span>/3</h2></div>
+
+<!-- 目录（真实结构：posCatalog_select + jobUnfinishCount + posCatalog_active） -->
+<div id="coursetree">
+  <div class="posCatalog_level">第一讲</div>
+  <div class="posCatalog_select" id="cur1">
+    <span class="posCatalog_name" title="绪论"><em class="posCatalog_sbar">1.1</em> 绪论</span>
+  </div>
+  <div class="posCatalog_select posCatalog_active" id="cur2">
+    <span class="posCatalog_name" title="基本概念"><em class="posCatalog_sbar">1.2</em> 基本概念</span>
+    <input type="hidden" value="1" class="jobUnfinishCount">
+    <span class="catalog_points_yi"><span class="orangeNew">1</span></span>
+  </div>
+  <div class="posCatalog_select" id="cur3">
+    <span class="posCatalog_name" title="章节测验"><em class="posCatalog_sbar">1.3</em> 章节测验</span>
+    <input type="hidden" value="1" class="jobUnfinishCount">
+    <span class="catalog_points_yi"><span class="orangeNew">1</span></span>
+  </div>
+</div>
+
+<!-- 下一节按钮 -->
+<div id="prevNextFocus" class="prevNextFocus clearfix"><div id="prevNextFocusNext" class="prev_next next">下一节</div></div>
+
+<!-- 内容 iframe（真实：knowledge/cards → ananas/modules/video） -->
+<iframe id="iframe" name="iframe" src="mid.html" style="width:900px;height:420px"></iframe>
+</body></html>

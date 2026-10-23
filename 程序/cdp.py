@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Minimal stdlib WebSocket (RFC6455) + Chrome DevTools Protocol client.
+Zero external dependencies. Used to drive Edge with --remote-debugging-port."""
+import base64, socket, os, struct, json, threading, urllib.request, urllib.parse
+
+
+class WS:
+    """A tiny blocking WebSocket client. Sufficient for CDP (small JSON frames)."""
+
+    def __init__(self, host, port, path, origin="http://localhost"):
+        self.sock = socket.create_connection((host, port), timeout=15)
+        self.sock.settimeout(20)
+        self._buf = b""
+        key = base64.b64encode(os.urandom(16)).decode()
+        lines = [
+            "GET %s HTTP/1.1" % path,
+            "Host: %s:%d" % (host, port),
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            "Sec-WebSocket-Key: %s" % key,
+            "Sec-WebSocket-Version: 13",
+        ]
+        if origin:
+            lines.append("Origin: %s" % origin)
+        lines.append("")
+        lines.append("")
+        self.sock.sendall(("\r\n".join(lines)).encode())
+        # read handshake headers
+        while b"\r\n\r\n" not in self._buf:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("closed during WS handshake")
+            self._buf += chunk
+        head, self._buf = self._buf.split(b"\r\n\r\n", 1)
+        first = head.split(b"\r\n", 1)[0]
+        if b"101" not in first:
+            raise RuntimeError("WS handshake failed (no 101): %s" % first.decode(errors="replace"))
+
+    def _fill(self):
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            raise ConnectionError("peer closed connection")
+        self._buf += chunk
+
+    def _rd(self, n):
+        while len(self._buf) < n:
+            self._fill()
+        d, self._buf = self._buf[:n], self._buf[n:]
+        return d
+
+    def send(self, payload):
+        if isinstance(payload, str):
+            payload = payload.encode()
+        mask = os.urandom(4)
+        hdr = bytearray([0x81])  # FIN + text opcode
+        l = len(payload)
+        if l < 126:
+            hdr.append(0x80 | l)
+        elif l < 65536:
+            hdr.append(0x80 | 126)
+            hdr += struct.pack(">H", l)
+        else:
+            hdr.append(0x80 | 127)
+            hdr += struct.pack(">Q", l)
+        hdr += mask
+        masked = bytearray(payload)
+        for i in range(l):
+            masked[i] ^= mask[i & 3]
+        self.sock.sendall(bytes(hdr) + bytes(masked))
+
+    def recv_text(self):
+        chunks = []
+        while True:
+            b0 = self._rd(1)[0]
+            b1 = self._rd(1)[0]
+            fin = b0 & 0x80
+            opcode = b0 & 0x0f
+            masked = b1 & 0x80
+            plen = b1 & 0x7f
+            if plen == 126:
+                plen = struct.unpack(">H", self._rd(2))[0]
+            elif plen == 127:
+                plen = struct.unpack(">Q", self._rd(8))[0]
+            mask = self._rd(4) if masked else b""
+            data = self._rd(plen) if plen else b""
+            if masked:
+                ba = bytearray(data)
+                for i in range(len(ba)):
+                    ba[i] ^= mask[i & 3]
+                data = bytes(ba)
+            if opcode == 0x9:  # ping -> pong
+                self._send_ctrl(0xA, data)
+                continue
+            if opcode == 0xA:  # pong
+                continue
+            if opcode == 0x8:  # close
+                raise ConnectionError("ws close frame received")
+            chunks.append(data)
+            if fin:
+                return b"".join(chunks).decode(errors="replace")
+
+    def _send_ctrl(self, opcode, payload=b""):
+        mask = os.urandom(4)
+        hdr = bytearray([0x80 | opcode, 0x80 | len(payload)])
+        hdr += mask
+        masked = bytearray(payload)
+        for i in range(len(payload)):
+            masked[i] ^= mask[i & 3]
+        self.sock.sendall(bytes(hdr) + bytes(masked))
+
+    def close(self):
+        try:
+            self._send_ctrl(0x8)
+        except Exception:
+            pass
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+class CDP:
+    """Chrome DevTools Protocol client over a WS connection. Reader thread dispatches
+    responses/events."""
+
+    def __init__(self, ws):
+        self.ws = ws
+        self._id = 0
+        self._pending = {}
+        self._lock = threading.Lock()
+        self._handlers = {}
+        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._reader.start()
+
+    def on(self, method, cb):
+        self._handlers.setdefault(method, []).append(cb)
+
+    def _read_loop(self):
+        while True:
+            try:
+                msg = self.ws.recv_text()
+            except Exception as e:
+                for p in self._pending.values():
+                    p["err"] = str(e)
+                    p["set"].set()
+                self._pending.clear()
+                return
+            try:
+                obj = json.loads(msg)
+            except Exception:
+                continue
+            if "id" in obj:
+                p = self._pending.pop(obj["id"], None)
+                if p:
+                    if "error" in obj:
+                        p["err"] = obj["error"]
+                    else:
+                        p["result"] = obj.get("result")
+                    p["set"].set()
+            else:
+                method = obj.get("method")
+                for cb in self._handlers.get(method, []):
+                    try:
+                        cb(obj.get("params"), obj)
+                    except Exception:
+                        pass
+
+    def call(self, method, params=None, timeout=25):
+        with self._lock:
+            self._id += 1
+            cid = self._id
+        ev = {"set": threading.Event()}
+        self._pending[cid] = ev
+        self.ws.send(json.dumps({"id": cid, "method": method, "params": params or {}}))
+        if not ev["set"].wait(timeout):
+            self._pending.pop(cid, None)
+            raise TimeoutError("CDP timeout: %s" % method)
+        if "err" in ev:
+            raise RuntimeError("CDP error %s: %s" % (method, ev["err"]))
+        return ev.get("result")
+
+
+# --- HTTP helpers for the DevTools debugging HTTP API ---
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def http_json(url):
+    """只访问 127.0.0.1，必须绕开系统代理（否则沙箱/公司代理会把本机请求也拦了）。"""
+    with _LOCAL_OPENER.open(url, timeout=10) as r:
+        return json.loads(r.read())
+
+
+def list_targets(port=9222):
+    return http_json("http://127.0.0.1:%d/json/list" % port)
+
+
+def version_info(port=9222):
+    return http_json("http://127.0.0.1:%d/json/version" % port)
+
+
+def find_target(port, pred):
+    for t in list_targets(port):
+        if t.get("type") == "page" and pred(t):
+            return t
+    return None
+
+
+def connect(ws_url, origin=None):
+    # 新版 Edge/Chrome（136+）会拒绝带 Origin 头的调试 WebSocket（403），必须不带。
+    u = urllib.parse.urlparse(ws_url)
+    ws = WS(u.hostname, u.port or 80, u.path or "/", origin=origin)
+    return CDP(ws)

@@ -1,0 +1,2174 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="挂机台 · 实盘面板（接本机驱动；断线或从文件打开时会退回演示数据）">
+<title>挂机台 · 实盘面板</title>
+<style>
+/* ============================================================
+   直观 + 详细的混合结构：
+   左：一张大卡（hero）看懂"现在在干嘛"      —— 直观层
+   右：一个明细面板（课程/任务/日志 分页）   —— 详细层
+   所有字级/条高/间距用容器单位（cqi）流动，
+   面板宽度变化时大小平滑跟随，不是断点跳变
+   ============================================================ */
+:root{
+  color-scheme:dark;
+  --bg:#050608;
+  --card:#111317;
+  --row:#191c22;
+  --row-hover:#1f232b;
+  --line:#262a33;
+  --line-strong:#313540;
+  --fg:#e6e7ea;
+  --fg-2:#8b919c;
+  --fg-3:#5f6570;
+
+  --ok:#3fb950;
+  --warn:#d29922;
+  --err:#f85149;
+  --info:#2f81f7;
+
+  --plat:#a371f7;
+  --plat-soft:rgba(163,113,247,.14);
+  --warn-soft:rgba(210,153,34,.15);
+
+  --cta-bg:#e6e7ea;
+  --cta-fg:#0b0d10;
+
+  --r-xl:28px;
+  --r-lg:18px;
+  --r-md:12px;
+  --r-full:999px;
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --bg:#f6f7f9;
+  --card:#ffffff;
+  --row:#f6f7f9;
+  --row-hover:#eef0f3;
+  --line:#e4e7ec;
+  --line-strong:#d5d9e0;
+  --fg:#101317;
+  --fg-2:#5c6370;
+  --fg-3:#8b919c;
+
+  --ok:#1a7f37;
+  --warn:#9a6700;
+  --err:#d1242f;
+  --info:#0969da;
+
+  --plat-soft:rgba(137,87,229,.12);
+  --warn-soft:rgba(154,103,0,.12);
+
+  --cta-bg:#101317;
+  --cta-fg:#ffffff;
+}
+
+*{box-sizing:border-box}
+body{
+  margin:0;background:var(--bg);color:var(--fg);
+  font:400 13px/19px -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3,p,ul{margin:0}
+ul{list-style:none;padding:0;margin:0}
+li{list-style:none}
+button{font:inherit;color:inherit;margin:0;border:0;background:none;padding:0;cursor:pointer}
+svg{display:block;flex:none}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:10px}
+html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px;border:2px solid var(--bg)}
+::-webkit-scrollbar-thumb:hover{background:var(--fg-3)}
+@supports (scrollbar-color: red blue){ html::-webkit-scrollbar{width:0;height:0} }
+
+.app{
+  /* 1560 是"再宽就不好读"的上限：1440/1920 屏幕都能铺满，超宽屏才留白 */
+  width:100%;min-width:280px;max-width:1560px;margin:0 auto;
+  padding:clamp(10px,1.8vw,28px) clamp(12px,2.2vw,28px);
+  padding-left:max(clamp(12px,2.2vw,28px),env(safe-area-inset-left));
+  padding-right:max(clamp(12px,2.2vw,28px),env(safe-area-inset-right));
+  padding-top:max(clamp(10px,1.8vw,28px),env(safe-area-inset-top));
+  container-type:inline-size;container-name:app;
+}
+
+/* ---------- 门头：一行小字，只做两件事（名字 + 主题） ---------- */
+.masthead{display:flex;align-items:center;gap:10px;padding:2px 4px 12px}
+.masthead .mtitle{font-size:13px;line-height:18px;font-weight:600;color:var(--fg-2)}
+.masthead .mtitle::after{content:'·';margin-left:10px;color:var(--fg-3);font-weight:400}
+.masthead .link{font-size:12px;line-height:18px;color:var(--fg-3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 门头连接状态：点 + 状态词带色，文字其余仍灰（状态色只给"点"和那个词） */
+.masthead .mdot{display:inline-block;width:7px;height:7px;border-radius:50%;
+  margin-right:6px;vertical-align:1px;background:var(--fg-3);transition:background .2s}
+.masthead .mdot.live{background:var(--ok)}
+.masthead .mdot.warn{background:var(--warn)}
+.masthead .mk{font-weight:500}
+.masthead .mk.live{color:var(--ok)}
+.masthead .mk.warn{color:var(--warn)}
+/* 版本号：贴着右上角图标，跟后端不一致时变橙提醒重启 */
+.masthead .ver{margin-left:auto;flex:none;font-size:11px;line-height:18px;
+  color:var(--fg-3);font-variant-numeric:tabular-nums;user-select:none;cursor:default}
+.masthead .ver.old{color:var(--warn)}
+.masthead #themeBtn{margin-left:7px}
+.icon-btn{
+  margin-left:auto;width:32px;height:32px;border-radius:50%;flex:none;
+  background:var(--card);border:1px solid var(--line);display:grid;place-items:center;color:var(--fg-2);
+  transition:background .15s,color .15s,border-color .15s;
+}
+.icon-btn:hover{background:var(--row);color:var(--fg);border-color:var(--line-strong)}
+
+/* ---------- 工作区：左 hero / 右 detail ---------- */
+.grid{display:flex;flex-direction:column;gap:14px;min-height:0}
+.grid > .panel{min-height:0;min-width:0}
+
+.panel{
+  background:var(--card);border:1px solid var(--line);border-radius:min(var(--r-xl),8%);
+  padding:clamp(15px,2.4cqi,24px);
+  display:flex;flex-direction:column;overflow:hidden;
+  container-type:inline-size;container-name:panel;
+}
+
+/* ============================================================
+   HERO —— 直观层
+   层次：平台行 → 状态行 → 课程行 → 大标题 → 大条 → 大数字 →
+        一行小数 → 弹题(条件) → 主按钮 → 动态辅按钮
+   ============================================================ */
+.prow{display:flex;align-items:center;gap:8px;overflow-x:auto;padding-bottom:2px;
+  scrollbar-width:none}
+/* 作者样式的 display:flex 会盖掉 [hidden] 的 display:none，必须显式压回去，
+   否则"不顺利时""标签"这些该收起的行会一直杵在顶上 */
+.prow[hidden]{display:none}
+.prow::-webkit-scrollbar{display:none}
+.prow .cap{font-size:11px;line-height:16px;color:var(--fg-3);flex:none}
+.pill{
+  flex:none;display:flex;align-items:center;gap:7px;height:max(30px,3.6cqi);padding:0 12px;
+  border-radius:var(--r-full);background:var(--row);border:1px solid var(--line);
+  font-size:12px;font-weight:500;color:var(--fg-2);white-space:nowrap;
+  transition:border-color .15s,color .15s,background .15s;
+}
+.pill i{width:7px;height:7px;border-radius:50%;flex:none;background:var(--fg-3);
+  transition:background .15s}
+.pill small{font-size:11px;color:var(--fg-3);font-weight:400}
+.pill:hover{border-color:var(--line-strong);color:var(--fg)}
+/* 平台灯是纯状态显示，不能点：连 hover 提示都收掉，别暗示"可以点" */
+#pills .pill{cursor:default}
+#pills .pill:hover{border-color:var(--line);color:var(--fg-2)}
+/* 状态用语义色：绿=正在跑，灰=开着没跑，更淡=没开。紫色只留给平台标识 */
+#pills .pill.on,#pills .pill.on:hover{border-color:var(--ok);color:var(--fg)}
+.pill.on{background:rgba(63,185,80,.12);border-color:var(--ok);color:var(--fg)}
+.pill.on i{background:var(--ok)}
+.pill.on small{color:var(--ok);opacity:.95}
+.pill.off{opacity:.45}
+.pill.warn{background:rgba(210,153,34,.12);border-color:var(--warn);color:var(--fg)}
+.pill.warn i{background:var(--warn)}
+.pill.warn small{color:var(--warn);opacity:.95}
+.pill.err{background:rgba(248,81,73,.12);border-color:var(--err);color:var(--fg)}
+.pill.err i{background:var(--err)}
+.pill.err small{color:var(--err);opacity:.95}
+.pill b{font-weight:500;color:inherit}
+.pill.scn.on{background:var(--line-strong);border-color:var(--line-strong)}
+.pill.scn.on i{background:var(--fg-3)}
+.pill.nix{opacity:.6}
+
+/* 状态行：唯一的彩色词 + 灰色倍速/平台注解 */
+.h-kick{display:flex;align-items:baseline;gap:8px;margin-top:clamp(12px,2.6cqi,22px);min-width:0}
+.h-state{font-size:12px;line-height:18px;font-weight:600;flex:none}
+.h-state.live{color:var(--ok)}
+.h-state.paused{color:var(--warn)}
+.h-state.done{color:var(--info)}
+.h-state.off{color:var(--fg-3)}
+.h-state.err{color:var(--err)}
+/* 致命拦截（超星 9010 / 登录失效）：置顶大条，红描边 + 红字。
+   为什么单独做一块而不复用底部 alert-bar：底部那条离眼睛太远，P0 的事
+   缩在按钮上方一小行等于没提醒（2026-10-23 用户实测漏报）。 */
+.alert-top{
+  display:flex;align-items:flex-start;gap:10px;
+  margin-top:clamp(12px,2.4cqi,20px);padding:12px 14px;
+  border-radius:18px;border:1px solid var(--err);
+  background:rgba(248,81,73,.10);color:var(--err);
+  font-size:13px;line-height:19px;font-weight:600;min-width:0;
+}
+.alert-top .aico{flex:none;margin-top:1px;display:grid;place-items:center}
+.alert-top .amain{min-width:0;flex:1}
+.alert-top .asub{display:block;margin-top:3px;font-size:12px;line-height:17px;
+  font-weight:400;color:var(--fg-2);white-space:normal}
+.alert-top[hidden]{display:none}
+/* 拦截时的「怎么办」三步：既填掉 hero 中间那块空白，也省得用户盯着红条发懵。
+   flex:1 让它吃掉剩余高度，页面不会被拉到几千像素。 */
+.alert-help{flex:1 1 auto;min-height:0;margin-top:16px;padding-top:14px;
+  border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px;
+  font-size:12px;line-height:18px;color:var(--fg-2)}
+.alert-help .step{display:flex;gap:9px;align-items:flex-start;min-width:0}
+.alert-help .n{flex:none;width:18px;height:18px;border-radius:50%;border:1px solid var(--err);
+  color:var(--err);font-size:11px;font-weight:600;display:grid;place-items:center;margin-top:1px}
+.alert-help b{color:var(--fg);font-weight:600}
+.alert-help[hidden]{display:none}
+.h-note{font-size:12px;line-height:18px;color:var(--fg-3);min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 课程行（灰）→ 大标题（全场最大） */
+.h-course{display:flex;align-items:center;gap:8px;margin-top:clamp(10px,2cqi,16px);min-width:0}
+.h-course .dot{width:8px;height:8px;border-radius:50%;background:var(--info);flex:none;
+  transition:background .2s}
+.h-course span{font-size:12px;line-height:17px;color:var(--fg-2);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.h-title{
+  font-size:clamp(21px,4.6cqi,30px);
+  line-height:1.28;font-weight:600;margin-top:3px;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+
+/* 大进度条 + 大数字 */
+.bigtrack{height:clamp(8px,1.7cqi,11px);border-radius:99px;background:var(--line);
+  overflow:hidden;margin-top:clamp(14px,2.6cqi,22px)}
+.bigtrack > i{display:block;height:100%;width:0;border-radius:inherit;background:var(--fg-3);
+  transition:width .25s ease,background .2s}
+.bigtrack.live > i{background:var(--ok)}
+.bigtrack.done > i{background:var(--info)}
+.h-num{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:9px}
+.h-num b{font-size:clamp(23px,4.4cqi,31px);line-height:1.15;font-weight:600;
+  font-variant-numeric:tabular-nums}
+.h-num span{font-size:13px;line-height:18px;color:var(--fg-2);font-variant-numeric:tabular-nums}
+
+/* 一行小数：代替统计卡 */
+.h-stats{display:flex;flex-wrap:wrap;gap:5px 20px;margin-top:clamp(12px,2.2cqi,18px);
+  padding-top:clamp(10px,1.8cqi,14px);border-top:1px solid var(--line);
+  font-size:12px;line-height:18px;color:var(--fg-3)}
+.h-stats b{color:var(--fg-2);font-weight:600;font-variant-numeric:tabular-nums}
+
+/* 事件提示条：只在真有事时出现，三档语义（学 shadcn alert 的分档思路）：
+   info=自动处理中，看着别慌   warn=要人动手   err=出事了已自动兜底 */
+.alert-bar{
+  display:flex;align-items:center;gap:10px;
+  margin-top:clamp(10px,1.8cqi,14px);padding:11px 14px;
+  border-radius:var(--r-lg);
+  font-size:13px;line-height:19px;font-weight:500;
+}
+.alert-bar.info{background:var(--row);border:1px solid var(--line-strong);color:var(--info)}
+.alert-bar.warn{background:var(--warn-soft);border:1px solid var(--warn);color:var(--warn)}
+.alert-bar.err{background:var(--row);border:1px solid var(--err);color:var(--err)}
+.alert-bar .aico{flex:none;display:grid;place-items:center}
+.alert-bar .jump{margin-left:auto;flex:none;font-size:12px;font-weight:600;color:inherit;
+  text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+.alert-bar[hidden]{display:none}
+
+/* ---------- 情节行：平台行下面独立一行，窄屏也不许被横向滚动吞掉 ---------- */
+.scnrow{margin-top:3px}
+.scnrow .pill.scn{padding:0 11px}
+.scnrow .pill.scn b{font-size:12px}
+
+/* 唯一强动作 */
+.cta{
+  width:100%;height:clamp(44px,6cqi,50px);border-radius:var(--r-full);
+  margin-top:clamp(12px,2.2cqi,18px);text-align:center;
+  background:var(--cta-bg);color:var(--cta-fg);font-size:15px;font-weight:600;
+  transition:opacity .15s,transform .1s;
+}
+.cta:hover:not(:disabled){opacity:.88}
+.cta:active:not(:disabled){transform:scale(.99)}
+.cta:disabled{opacity:1;cursor:default;background:var(--row);color:var(--fg-3);
+  border:1px solid var(--line);font-weight:500}
+/* 主按钮自报状态：点 + 状态词跟着情节换色，底色规则不变（可用=白/禁用=灰） */
+.cta .d{display:inline-block;width:8px;height:8px;border-radius:50%;
+  margin-right:9px;vertical-align:middle;background:var(--fg-3);transition:background .2s}
+.cta .tw{font-weight:600}
+/* 暂停图标：两条竖线，比"状态点"更像一个动作 */
+.cta .pi{display:inline-block;width:9px;height:11px;margin-right:9px;vertical-align:-1px;
+  border-left:3px solid currentColor;border-right:3px solid currentColor;box-sizing:border-box}
+.cta .tm{font-variant-numeric:tabular-nums;opacity:.75;font-weight:400}
+.cta.live .d{background:var(--ok)}
+.cta.warn .d{background:var(--warn)}
+.cta.err .d{background:var(--err)}
+.cta.start .d{background:var(--ok)}
+.cta.live .tw{color:var(--ok)}
+.cta.warn .tw{color:var(--warn)}
+.cta.err .tw{color:var(--err)}
+.chips{display:flex;gap:8px;margin-top:14px}
+/* 最近动作：吃掉 hero 拉高后的剩余空间 —— 有内容填，才不会底下空一大截 */
+.h-events{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;
+  margin-top:14px;border-top:1px solid var(--line);padding-top:11px}
+.h-events[hidden]{display:none}
+.he-head{font-size:11px;line-height:16px;color:var(--fg-3);margin-bottom:5px;flex:none}
+.he-list{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;
+  gap:4px;margin:0;padding:0 2px 2px 0;scrollbar-width:none}
+.he-list::-webkit-scrollbar{display:none}
+.he-item{display:flex;gap:8px;font-size:12px;line-height:17px;color:var(--fg-2);min-width:0}
+.he-item time{color:var(--fg-3);flex:none;font-variant-numeric:tabular-nums}
+.he-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{
+  flex:1;height:38px;border-radius:var(--r-full);background:var(--row);
+  border:1px solid var(--line);color:var(--fg-2);font-size:13px;
+  display:flex;align-items:center;justify-content:center;
+  transition:background .15s,color .15s,border-color .15s;
+}
+.chip:hover:not(:disabled){background:var(--row-hover);color:var(--fg);border-color:var(--line-strong)}
+.chip.danger:hover:not(:disabled){color:var(--err)}
+.chip.retry:hover:not(:disabled){color:var(--info);border-color:var(--info)}
+
+/* ============================================================
+   DETAIL —— 详细层：课程 / 任务 / 日志，分页下钻
+   ============================================================ */
+.dtabs{display:flex;gap:4px;background:var(--row);border:1px solid var(--line);
+  border-radius:12px;padding:3px;flex:none}
+.dtabs button{flex:1;height:max(28px,3.4cqi);border-radius:9px;font-size:13px;color:var(--fg-2);
+  transition:background .15s,color .15s}
+.dtabs button.on{background:var(--line-strong);color:var(--fg);font-weight:500}
+.dtabs button:hover:not(.on){color:var(--fg)}
+.dtabs .bdg{margin-left:5px;display:inline-flex;align-items:center;justify-content:center;
+  min-width:18px;height:18px;padding:0 5px;border-radius:999px;
+  background:var(--warn-soft);color:var(--warn);font-size:11px;line-height:1;font-weight:600}
+.dtabs .bdg[hidden]{display:none}
+
+/* 任务页过滤小条：全部 / 要人工 / 失败 */
+.tfbar{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 8px}
+.tfbar button{height:27px;padding:0 13px;border-radius:99px;border:1px solid var(--line);
+  background:transparent;color:var(--fg-2);font-size:12px;font-weight:500;
+  transition:color .15s,border-color .15s,background .15s}
+.tfbar button:hover:not(.on){color:var(--fg);border-color:var(--line-strong)}
+.tfbar button.on{background:var(--line-strong);border-color:var(--line-strong);color:var(--fg)}
+.tfbar button .n{margin-left:5px;color:var(--fg-3);font-variant-numeric:tabular-nums}
+.tfbar button.on .n{color:var(--fg)}
+.tfbar select{height:27px;padding:0 13px;border-radius:99px;border:1px solid var(--line);
+  background:var(--row);color:var(--fg-2);font-size:12px;font-weight:500;max-width:220px}
+.tfbar select:hover{color:var(--fg);border-color:var(--line-strong)}
+.dlead{font-size:12px;line-height:18px;color:var(--fg-3);margin-top:10px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
+.drows{display:flex;flex-direction:column;gap:8px;margin-top:10px;
+  flex:1;min-height:0;overflow-y:auto;padding-right:4px;
+  max-height:clamp(300px,48dvh,640px)}
+.drows::-webkit-scrollbar{width:6px;height:6px}
+.drows::-webkit-scrollbar-track{background:transparent}
+.drows::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
+.drows{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+
+.row{
+  display:flex;align-items:center;gap:12px;flex:none;
+  background:var(--row);border:1px solid var(--line);
+  border-radius:min(var(--r-lg),6%);padding:11px 14px;min-width:0;
+  transition:background .15s,border-color .15s;
+}
+.row.ghost{background:transparent;border:0;padding:6px 8px;justify-content:center;
+  color:var(--fg-3);font-size:12px;cursor:default}
+.row .ico{
+  width:34px;aspect-ratio:1;border-radius:min(var(--r-md),50%);flex:none;
+  border:1px solid var(--line-strong);display:grid;place-items:center;color:var(--fg-2);
+}
+.row .txt{flex:1;min-width:0}
+.row .t1{font-size:14px;line-height:20px;font-weight:600;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .t2{font-size:11px;line-height:16px;color:var(--fg-3);margin-top:1px;
+  display:flex;align-items:center;gap:6px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ptag{display:inline-flex;align-items:center;gap:5px;flex:none}
+.ptag i{width:5px;height:5px;border-radius:50%;flex:none}
+.mini{display:flex;align-items:center;gap:8px;margin-top:6px}
+.track{height:4px;border-radius:99px;background:var(--line-strong);overflow:hidden;flex:1;
+  margin-top:0}
+.track > i{display:block;height:100%;width:0;background:var(--fg-3);border-radius:inherit;
+  transition:width .2s ease,background .2s}
+.track.live > i{background:var(--ok)}
+.track.done > i{background:var(--info)}
+.mini b{font-size:11px;line-height:16px;color:var(--fg-3);font-variant-numeric:tabular-nums;
+  font-weight:500;flex:none}
+.row .side{flex:none;display:flex;align-items:center;gap:10px;color:var(--fg-3)}
+.row .st{font-size:12px;line-height:18px;font-weight:500;color:var(--fg-3);flex:none}
+.row .st.running{color:var(--ok)}
+.row .st.done{color:var(--ok)}
+.row .st.pending{color:var(--fg-3)}
+.row .st.paused{color:var(--warn)}
+.row .st.manual{color:var(--warn)}
+.row .st.err{color:var(--err)}
+/* 任务栏的课程分组标题:平台色点 + 课名 + 该课计数 */
+.grphd{justify-content:space-between;background:transparent;border:0;padding:14px 8px 2px;
+  border-radius:0;cursor:default}
+.grphd .pn{font-size:12px;line-height:18px;font-weight:600;display:flex;align-items:center;
+  gap:7px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grphd .pn i{width:6px;height:6px;border-radius:50%;flex:none}
+.grphd .gc{font-size:11px;line-height:18px;color:var(--fg-3);flex:none;
+  font-variant-numeric:tabular-nums}
+.log .row{background:transparent;border:0;border-radius:0;padding:9px 10px;gap:10px}
+.log .row:hover{background:var(--row)}
+.log .th{font-size:12px;line-height:18px;color:var(--fg-3);flex:none;
+  font-variant-numeric:tabular-nums}
+.log .tt{font-size:13px;line-height:19px;color:var(--fg-2);min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.log .row.lv-err .tt{color:var(--err)}
+.log .row.lv-ok .tt{color:var(--ok)}
+.log .row.lv-warn .tt{color:var(--warn)}
+
+.dfoot{flex:none;margin-top:10px}
+.dfoot .ctaGhost{width:100%;height:40px;border-radius:var(--r-full);text-align:center;
+  background:transparent;border:1px solid var(--line);color:var(--fg-2);
+  font-size:13px;font-weight:500;transition:color .15s,border-color .15s}
+.dfoot .ctaGhost:hover{color:var(--fg);border-color:var(--line-strong)}
+
+/* ============================================================
+   宽屏并排：hero 左 / detail 右，两列同高
+   ============================================================ */
+@container app (min-width:900px){
+  .grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);
+    height:var(--ws-h,560px)}
+  .hero{overflow-y:auto}
+  .detail{min-height:0}
+  /* 列表吃掉剩余高度：不写 flex 就会在最后一行下面留一坨空白；
+     padding-bottom 保证滚到底时最后一张卡不是"被切一半"的样子 */
+  .drows{max-height:none;margin-top:10px;flex:1 1 auto;min-height:0;overflow-y:auto;
+    padding-bottom:8px}
+  /* 剩余空间交给 .h-events 吃（flex:1）。
+     以前这里用 margin-top:auto 把按钮沉底 —— 但 auto margin 的优先级比 flex-grow 高，
+     两个同时存在时列表永远长不大，底下照样一大块空。 */
+  .hero .chips{margin-top:14px}
+}
+@container app (max-width:899px){
+  .grid{gap:12px}
+  .hero{border-radius:min(24px,8%)}
+  .detail{border-radius:min(24px,8%)}
+}
+
+/* ---------- 面板自身的尺寸自适应（不看窗口，只看自己多宽） ---------- */
+@container panel (max-width:480px){
+  .h-title{font-size:clamp(20px,5.4cqi,26px)}
+  .h-num b{font-size:clamp(22px,5cqi,27px)}
+}
+@container panel (max-width:390px){
+  .pill small{display:none}
+  .prow .cap{display:none}
+  .pill{padding:0 10px}
+}
+@container panel (max-width:340px){
+  .row .t2{display:none}
+  .log .tt{font-size:12px}
+  .h-stats{gap:4px 12px}
+  .h-stats span:nth-child(n+5){display:none}
+}
+@container panel (max-width:250px){
+  .row{padding:9px 10px}
+  .row .ico{width:28px}
+  .row .t1{font-size:13px}
+  .row .st{font-size:11px}
+  .mini{gap:6px}
+  .mini b{display:none}
+}
+/* 矮窗口：压缩垂直节奏，别把按钮顶出屏 */
+@media (max-height:700px){
+  .h-kick{margin-top:clamp(8px,1.6cqi,14px)}
+  .h-course{margin-top:8px}
+  .bigtrack{margin-top:12px}
+  .h-stats{margin-top:10px;padding-top:9px}
+  .cta{height:44px;margin-top:12px}
+  .chip{height:36px}
+  .drows{max-height:38dvh}
+}
+
+/* ---------- 手机通知设置（弹窗） ---------- */
+.ndlg{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;
+  background:rgba(0,0,0,.56);padding:18px}
+.ndlg[hidden]{display:none}
+.nbox{width:min(540px,100%);max-height:min(88dvh,760px);overflow-y:auto;background:var(--card);
+  border:1px solid var(--line-strong);border-radius:var(--r-xl);padding:20px;
+  display:flex;flex-direction:column;gap:13px;min-width:0}
+.nhead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.nhead b{font-size:15px;font-weight:500;color:var(--fg)}
+.nhint{margin:0;font-size:12px;line-height:18px;color:var(--fg-2)}
+.nitem{background:var(--row);border:1px solid var(--line);border-radius:var(--r-md);
+  padding:12px 13px;display:flex;flex-direction:column;gap:7px;min-width:0}
+.ntop{display:flex;align-items:center;gap:8px}
+.ntop b{font-size:13px;font-weight:500;color:var(--fg)}
+.ntag{font-size:11px;line-height:16px;color:var(--fg-3);border:1px solid var(--line-strong);
+  border-radius:var(--r-full);padding:0 7px;flex:none}
+.ntag.on{color:var(--ok);border-color:var(--ok)}
+.nsub{font-size:11.5px;line-height:17px;color:var(--fg-3);word-break:break-all}
+.nin{width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--line-strong);
+  border-radius:10px;padding:9px 11px;color:var(--fg);font-size:12.5px;line-height:18px;
+  font-family:inherit;outline:none;min-width:0}
+.nin:focus{border-color:var(--info);box-shadow:0 0 0 2px rgba(47,129,247,.18)}
+.nin::placeholder{color:var(--fg-3)}
+.nfoot{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:4px;flex-wrap:wrap}
+.nstat{font-size:12px;line-height:17px;color:var(--fg-2);margin-right:auto;flex:1;min-width:0}
+.nstate{font-size:12px;line-height:18px;padding:10px 12px;border-radius:10px;
+  background:var(--row);border:1px solid var(--line);color:var(--fg-2)}
+.nstate.ok{color:var(--ok);border-color:rgba(63,185,80,.35);background:rgba(63,185,80,.08)}
+.nstate.warn{color:var(--warn);border-color:rgba(210,153,34,.35);background:rgba(210,153,34,.08)}
+.nsteps{margin:0;padding-left:19px;font-size:12px;line-height:19px;color:var(--fg-2)}
+.nsteps li{margin:2px 0}
+.nsteps code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+  background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:1px 5px;color:var(--fg);word-break:break-all}
+.nlink{font-size:11.5px;line-height:17px;color:var(--info);text-decoration:none;align-self:flex-start}
+.nlink:hover{text-decoration:underline}
+.ndot{width:7px;height:7px;border-radius:50%;background:var(--fg-3);flex:none;margin-left:auto}
+.ndot.on{background:var(--info)}
+.ndot.ok{background:var(--ok)}
+.npick{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.npick .npcap{font-size:11px;color:var(--fg-3);flex:none}
+.npick button{height:30px;padding:0 12px;border-radius:var(--r-full);border:1px solid var(--line-strong);
+  background:transparent;color:var(--fg-2);font-size:12px;font-family:inherit;cursor:pointer;flex:none}
+.npick button:hover{border-color:var(--fg-3);color:var(--fg)}
+.npick button.on{background:rgba(47,129,247,.14);border-color:var(--info);color:var(--fg)}
+.nitem.dim{opacity:.45}
+.nitem.hot{border-color:var(--info)}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <div class="masthead">
+    <span class="mtitle">挂机台</span>
+    <span class="link" id="mastLink">本地运行 · 演示数据</span>
+    <span class="ver" id="verTag" title="版本">v1.0.0</span>
+    <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+    </button>
+  </div>
+
+  <div class="grid">
+
+    <!-- 直观层：现状大卡 -->
+    <section class="panel hero" id="pane-hero">
+      <div class="alert-top" id="alertTop" hidden>
+        <span class="aico" id="aicoTop">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" x2="12" y1="9" y2="13"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>
+        </span>
+        <span class="amain">
+          <span id="alertTopText">被平台拦截</span>
+          <span class="asub" id="alertTopSub"></span>
+        </span>
+      </div>
+      <div class="prow" id="pills"><span class="cap">平台</span></div>
+      <div class="prow" id="tabrow" hidden><span class="cap">标签</span></div>
+      <div class="prow scnrow" id="scns"><span class="cap">不顺利时</span></div>
+      <div class="prow" id="notifyRow"><span class="cap">通知</span>
+        <button class="pill" id="btnNotify" title="设置手机通知">
+          <i></i><b id="notifyName">手机通知</b><small id="notifySub">点此设置</small>
+        </button>
+      </div>
+
+      <div class="h-kick">
+        <span class="h-state live" id="hState">播放中</span>
+        <span class="h-note" id="hNote">1.5x 倍速 · 学习通</span>
+      </div>
+
+      <div class="h-course"><span class="dot"></span><span id="hCourse">—</span></div>
+      <div class="h-title" id="hTask">—</div>
+
+      <div class="bigtrack" id="bar"><i id="barFill"></i></div>
+      <div class="h-num"><b id="vpct">0%</b><span id="vtime">— / —</span></div>
+
+      <div class="h-stats" id="hStats">
+        <span>整体 <b id="stOverall">—</b></span>
+        <span>已播 <b id="stVdone">—</b></span>
+        <span>已用 <b id="stElapsed">—</b></span>
+        <span id="stEtaWrap">预计完成 <b id="stEta">—</b></span>
+        <span>切节 <b id="stSwitch">—</b></span>
+        <span id="stSkip" hidden>跳过 <b id="stSkipN">—</b></span>
+      </div>
+
+      <div class="h-events" id="hEvents" hidden>
+        <div class="he-head">最近动作</div>
+        <ul class="he-list" id="heList"></ul>
+      </div>
+
+      <div class="alert-help" id="alertHelp" hidden>
+        <div class="step"><i class="n">1</i><span>切到<b>刷课用的那个浏览器窗口</b>，找到地址栏是 chaoxing.com 的标签</span></div>
+        <div class="step"><i class="n">2</i><span>照着页面上的图输<b>验证码</b>，点「提交」</span></div>
+        <div class="step"><i class="n">3</i><span>回到这里，最多 5 秒会自动变绿接着刷，<b>不用重启</b></span></div>
+      </div>
+
+      <div class="alert-bar warn" id="alertBar" hidden>
+        <span class="aico" id="aico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></span>
+        <span id="alertText">等待事件</span>
+        <button class="jump" id="alertJump" hidden>去看</button>
+      </div>
+
+      <button class="cta" id="btnPrimary">开始刷课</button>
+      <div class="chips" id="chips"></div>
+    </section>
+
+    <!-- 详细层：分页下钻 -->
+    <section class="panel detail" id="pane-detail">
+      <nav class="dtabs" id="dtabs">
+        <button class="on" data-dt="courses">课程</button>
+        <button data-dt="tasks">任务<span class="bdg" id="tBdg" hidden>0</span></button>
+        <button data-dt="logs">日志</button>
+      </nav>
+      <p class="dlead" id="dLead">—</p>
+      <nav class="tfbar" id="tFilters" hidden></nav>
+      <ul class="drows" id="dList"><li class="row ghost">等待数据…</li></ul>
+      <div class="dfoot" id="dFoot" hidden><button class="ctaGhost" id="btnLog">查看完整日志</button></div>
+    </section>
+
+  </div>
+
+</div>
+
+<div id="nDlg" class="ndlg" hidden>
+  <div class="nbox">
+    <div class="nhead">
+      <b>手机通知</b>
+      <button class="icon-btn" id="nClose" title="关闭">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="nstate" id="nState">还没配</div>
+
+    <div class="npick" id="nPick">
+      <span class="npcap">你用什么收？</span>
+      <button data-pick="bark">iPhone</button>
+      <button data-pick="serverchan">微信收</button>
+      <button data-pick="wecom">企业微信群</button>
+    </div>
+
+    <div class="nitem" id="card-bark">
+      <div class="ntop"><b>Bark</b><span class="ntag">iPhone · 最省事</span><span class="ndot" id="dot-bark"></span></div>
+      <ol class="nsteps">
+        <li>App Store 搜 <b>Bark</b> 装上，免费，不用注册</li>
+        <li>打开它，第一行有一串 <code>https://api.day.app/xxxxxx</code></li>
+        <li>把 <code>xxxxxx</code> 那段复制到下面</li>
+      </ol>
+      <input class="nin" id="in-bark" placeholder="粘贴 xxxxxx 那段字符" autocomplete="off" spellcheck="false">
+      <a class="nlink" href="https://apps.apple.com/app/bark-custom-notifications/id1403753865" target="_blank" rel="noopener">没装 App？点这里去 App Store</a>
+    </div>
+
+    <div class="nitem" id="card-serverchan">
+      <div class="ntop"><b>Server酱</b><span class="ntag">微信收 · 安卓也行</span><span class="ndot" id="dot-serverchan"></span></div>
+      <ol class="nsteps">
+        <li>打开 <code>sct.ftqq.com</code>，微信扫码登录</li>
+        <li>页面上会给你一串 <b>SendKey</b>（SCT 开头）</li>
+        <li>复制到下面。免费每天 5 条，只在出问题时推，够用</li>
+      </ol>
+      <input class="nin" id="in-serverchan" placeholder="粘贴 SCT 开头那串" autocomplete="off" spellcheck="false">
+      <a class="nlink" href="https://sct.ftqq.com" target="_blank" rel="noopener">打开 Server酱 官网</a>
+    </div>
+
+    <div class="nitem" id="card-wecom">
+      <div class="ntop"><b>企业微信机器人</b><span class="ntag">不限量 · 不用装 App</span><span class="ndot" id="dot-wecom"></span></div>
+      <ol class="nsteps">
+        <li>电脑上打开企业微信，随便建一个群（只有自己也行）</li>
+        <li>群里右上角 <b>···</b> → <b>消息推送</b> → 添加</li>
+        <li>复制它给的 <b>Webhook 地址</b> 到下面</li>
+      </ol>
+      <input class="nin" id="in-wecom" placeholder="粘贴 https://qyapi.weixin.qq.com/... 整段" autocomplete="off" spellcheck="false">
+    </div>
+
+    <div class="nitem" id="card-pushdeer">
+      <div class="ntop"><b>PushDeer</b><span class="ntag">可自建 · 折腾党</span><span class="ndot" id="dot-pushdeer"></span></div>
+      <ol class="nsteps">
+        <li>装 PushDeer App（App Store / 应用商店）</li>
+        <li>App 里会显示一串 Key</li>
+        <li>复制到下面</li>
+      </ol>
+      <input class="nin" id="in-pushdeer" placeholder="粘贴 Key" autocomplete="off" spellcheck="false">
+      <a class="nlink" href="https://github.com/easychen/pushdeer" target="_blank" rel="noopener">PushDeer 是什么</a>
+    </div>
+
+    <div class="nfoot">
+      <span class="nstat" id="nStat"></span>
+      <button class="ctaGhost" id="nTest">只测一下</button>
+      <button class="cta" id="nSave">保存并测试</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" style="position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(8px);
+  max-width:min(84vw,560px);padding:10px 18px;border-radius:14px;background:var(--card);
+  border:1px solid var(--line-strong);font-size:13px;line-height:19px;color:var(--fg);
+  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:9"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+
+/* ═══════════════════════════════════════════════════════════════
+   模式开关：本文件一身两职——
+   · 通过 http://127.0.0.1:8787/ 打开（驱动服务） = 实盘模式
+     读 /status.json /tasks.json /courses.json /memory.json，
+     按钮走 /control?cmd=start|pause|resume|stop
+   · 从文件直接打开（file://）或读到不到状态 = 演示模式
+     用 DEMOS 假数据 + 情节按钮，供看版式
+   一个页面两种命，共用同一套渲染函数。
+   ═══════════════════════════════════════════════════════════════ */
+let MODE = 'demo';            // 'demo' | 'live'
+let LIVE_STALE = false;       // 实盘：状态 15 秒没换新 = 驱动断了
+const ADAPTER = {             // 真实 adapter 字段 → 平台卡键名
+  'chaoxing.com': 'chaoxing',
+  'uooc.net.cn': 'uooc'
+};
+const liveData = {            // 实盘补充数据（课程名册 + 记忆进度 + 手工登记的课名）
+  courses: null, coursesAt: 0,
+  memory: null, memoryAt: 0
+};
+const scnsRow = $('#scns');
+
+/* ------------------------------------------------------------
+   平台注册表：一套界面适配所有平台
+   （真实接入时由驱动 /platforms 下发，字段对齐 platforms.describe()）
+   ------------------------------------------------------------ */
+const PLATS = {
+  uooc:      {name:'优课',   color:'#2f81f7', rate:2.0, icon:'video'},
+  chaoxing:  {name:'学习通', color:'#a371f7', rate:1.5, icon:'star'},
+  zhihuishu: {name:'智慧树', color:'#3fb950', rate:1.0, icon:'tree',  planned:true},
+  yuketang:  {name:'雨课堂', color:'#db61a2', rate:1.0, icon:'drop',  planned:true}
+};
+/* 图标：官方 lucide（github.com/lucide-icons/lucide，ISC 许可）的 24×24 线描，
+   只抄 path、外壳仍走我们的 svgOf（1.7 描边）。此前为手描近似版，逐个换成官方版本；
+   键名不动（video/star/tree/drop/book/done/prog/pend/x/next），新增 login/refresh。 */
+const ICONS = {
+  video:  '<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+  star:   '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
+  tree:   '<path d="M8 19a4 4 0 0 1-2.24-7.32A3.5 3.5 0 0 1 9 6.03V6a3 3 0 1 1 6 0v.04a3.5 3.5 0 0 1 3.24 5.65A4 4 0 0 1 16 19Z"/><path d="M12 19v3"/>',
+  drop:   '<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>',
+  book:   '<path d="M12 5v16"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"/>',
+  done:   '<path d="M20 6 9 17l-5-5"/>',
+  prog:   '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  pend:   '<circle cx="12" cy="12" r="10"/>',
+  x:      '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  next:   '<path d="m9 18 6-6-6-6"/>',
+  login:  '<path d="m10 17 5-5-5-5"/><path d="M15 12H3"/><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>',
+  refresh:'<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  alert:  '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>'
+};
+const svgOf = (k,size)=>'<svg width="'+(size||16)+'" height="'+(size||16)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[k]||ICONS.pend)+'</svg>';
+
+/* 课程库：真实接入时来自 courses.json + memory.json 汇总 */
+const COURSES = [
+  {plat:'chaoxing', name:'2026-2027-1 中华民族共同体概论', teacher:'陈博言', done:31, total:40, st:'paused',  upd:'10-22'},
+  {plat:'chaoxing', name:'毛概',                          teacher:'颜善俊', done:9,  total:36, st:'pending', upd:'还没开始'},
+  {plat:'chaoxing', name:'形势与政策20260901',             teacher:'丁黎',   done:12, total:12, st:'done',    upd:'10-20 完成'},
+  {plat:'chaoxing', name:'基础生物化学',                   teacher:'黄宏霞', done:0,  total:28, st:'pending', upd:'还没开始'},
+  {plat:'chaoxing', name:'国家安全教育2025-2026（二）',     teacher:'郑敏慧', done:9,  total:14, st:'pending', upd:'10-18'},
+  {plat:'uooc',     name:'计算机网络',                     teacher:'—',      done:54, total:61, st:'paused',  upd:'10-22'},
+  {plat:'uooc',     name:'Python 程序设计',                teacher:'—',      done:3,  total:26, st:'pending', upd:'10-21'},
+  {plat:'zhihuishu',name:'大学生心理健康',                 teacher:'—',      done:0,  total:0,  st:'pending', upd:'未接入'}
+];
+const STATE_W = {running:'播放中', done:'已完成', pending:'待刷', paused:'已暂停', failed:'失败'};
+const RUNNING_COURSE = {chaoxing:'2026-2027-1 中华民族共同体概论', uooc:'计算机网络'};
+
+/* 两套演示数据：字段名 = 真实 status.json（驱动端换数据源即是真面板） */
+const DEMOS = {
+  chaoxing: {
+    plat:'chaoxing',
+    s:{
+      running:true, paused:false, needs_login:false, pid:2237, os:'macos',
+      tab_url:'https://mooc1.chaoxing.com/mycourse/studentstudy?courseId=265454404',
+      rate_target:1.5,
+      last_action:'12.1 已完成确认 · 排队切到 12.2',
+      session:{elapsed_sec:1164, videos_done:9, switched:11},
+      video:{exists:true, paused:false, ended:false, t:963, d:1802, rate:1.5},
+      quiz:{active:false, kind:null},
+      course:{current_chapter:12, chapters_total:16, chapters_left:4, sections_done:7,
+        sections_total:9, overall_pct:78, current_section:'12.2 Thread类与线程的创建',
+        current_chapter_title:'泛型与集合框架'},
+      ts_str:'2026-10-23 15:07:15',
+      tasks:[
+        {name:'12.1 Java多线程机制', state:'done'},
+        {name:'12.2 Thread类与线程的创建', state:'in_progress'},
+        {name:'12.3 第12章测验', state:'manual', reason:'测验/作业,需要人工处理'},
+        {name:'12.4 泛型', state:'pending'},
+        {name:'13.1 Collection接口与List集合', state:'pending'},
+        {name:'13.2 堆栈、队列、Set和Map集合', state:'pending'},
+        {name:'13.3 第13章测验', state:'pending'}
+      ],
+      events:[
+        {t:'15:07:02', a:'12.1 Java多线程机制 · 已完成确认'},
+        {t:'15:06:31', a:'弹题出现 · 自动选择答案并提交'},
+        {t:'15:04:58', a:'暂停检测 · 已自动恢复播放 (1.5x)'},
+        {t:'15:01:10', a:'12.1 JDBC与数据库的连接 · 已播完'},
+        {t:'14:58:46', a:'系统休眠防护已开启 (caffeinate)'},
+        {t:'14:46:13', a:'连接 Edge 成功 · 识别平台「学习通」'}
+      ]
+    }
+  },
+  uooc: {
+    plat:'uooc',
+    s:{
+      running:true, paused:false, needs_login:false, pid:1188, os:'macos',
+      tab_url:'https://www.uooc.net.cn/learning/course/...',
+      rate_target:2.0,
+      last_action:'6.2 文件传送协议 · 播完切到 6.3',
+      session:{elapsed_sec:742, videos_done:2, switched:2},
+      video:{exists:true, paused:false, ended:false, t:511, d:1420, rate:2.0},
+      quiz:{active:true, kind:'answer'},
+      course:{current_chapter:6, chapters_total:8, chapters_left:2, sections_done:5,
+        sections_total:7, overall_pct:88, current_section:'6.3 简单网络管理协议SNMP',
+        current_chapter_title:'网络安全'},
+      ts_str:'2026-10-23 15:09:40',
+      tasks:[
+        {name:'5.2 用户数据报协议UDP', state:'done'},
+        {name:'5.3 传输控制协议TCP概述', state:'done'},
+        {name:'6.1 域名系统DNS', state:'done'},
+        {name:'6.2 文件传送协议', state:'done'},
+        {name:'6.3 简单网络管理协议SNMP', state:'in_progress'},
+        {name:'6.4 第6章测验', state:'manual', reason:'测验/作业,需要人工处理'},
+        {name:'7.1 网络安全概述', state:'pending'}
+      ],
+      events:[
+        {t:'15:08:12', a:'6.2 文件传送协议 · 已完成确认 (2x)'},
+        {t:'15:07:05', a:'弹题出现 · 正在自动显示答案'},
+        {t:'15:02:44', a:'6.1 域名系统DNS · 切节完成'},
+        {t:'14:57:30', a:'倍速菜单点击「2倍」成功'},
+        {t:'14:56:12', a:'连接 Edge 成功 · 识别平台「优课」'}
+      ]
+    }
+  }
+};
+
+/* ----------
+   情节（演示用）：真实生活里不总是一帆风顺，把三种典型状况都演出来——
+   normal  一切正常（上面两套演示数据）
+   login   登录过期：驱动停住等你，界面要清楚说"等你登录"
+   fail    某几节页面打不开：自动跳过并继续，界面要报告"跳过了几节"
+   切情节时从干净的底稿重建数据，来回切不串味。
+   ---------- */
+const SCENES = [
+  {id:'normal', w:'正常'},
+  {id:'login',  w:'需登录'},
+  {id:'fail',   w:'页面打不开'}
+];
+const BASE = JSON.parse(JSON.stringify(DEMOS));
+
+function buildView(k, scene){
+  const S = JSON.parse(JSON.stringify(BASE[k]));
+  const s = S.s;
+
+  if (scene === 'login'){
+    s.running = false; s.paused = false; s.needs_login = true;
+    s.video = { exists:false };
+    s.quiz = { active:false, kind:null };
+    s.last_action = '登录过期 · 驱动已停在这里等你';
+    s.ts_str = '2026-10-23 15:18:02';
+    s.tasks = (s.tasks||[]).map(t =>
+      t.state==='in_progress' ? {name:t.name, state:'pending'} : t);
+    s.events = [
+      {t:'15:17:40', a:'节页面跳到了登录页 · 判定为登录过期'},
+      {t:'15:17:40', a:'已停止切节 · 等待登录，进度已记住'},
+      {t:'15:02:44', a:'连接 Edge 成功 · 识别平台「'+PLATS[k].name+'」'}
+    ];
+  }
+
+  if (scene === 'fail'){
+    s.video = { exists:false };
+    s.skip = 2;
+    s.quiz = { active:false, kind:null };
+    s.last_action = '2 节页面打不开 · 已自动跳过，继续后面的';
+    s.ts_str = '2026-10-23 15:16:31';
+    let failed = 0;
+    s.tasks = (s.tasks||[]).map(t => {
+      if (failed < 2 && (t.state==='in_progress' || t.state==='pending')){
+        failed++;
+        return {name:t.name, state:'failed', reason:'页面加载失败 · 已自动跳过'};
+      }
+      return t;
+    });
+    s.events = [
+      {t:'15:16:31', a:'节页面 25 秒打不开 · 自动回退并跳过'},
+      {t:'15:16:29', a:'重试 1 次仍打不开 · 标记跳过，继续排后面的'},
+      {t:'15:16:05', a:'进入下一节 · 页面开始加载'}
+    ];
+  }
+  return S;
+}
+
+/* ---------- 主题 ---------- */
+const THEMES = ['dark','light','auto'];
+let themePref = 'dark';
+try{ themePref = localStorage.getItem('uop-theme') || 'dark'; }catch(e){}
+const darkMQ = matchMedia ? matchMedia('(prefers-color-scheme: dark)') : {matches:true};
+function applyTheme(t){
+  themePref = THEMES.includes(t) ? t : 'dark';
+  const eff = themePref==='auto' ? (darkMQ.matches?'dark':'light') : themePref;
+  document.documentElement.dataset.theme = eff;
+  try{ localStorage.setItem('uop-theme', themePref); }catch(e){}
+}
+applyTheme(themePref);
+if (darkMQ.addEventListener) darkMQ.addEventListener('change',()=>applyTheme(themePref));
+$('#themeBtn').onclick = ()=>applyTheme(THEMES[(THEMES.indexOf(themePref)+1)%THEMES.length]);
+
+/* ---------- 工具 ---------- */
+function fmt(sec){
+  sec = Math.max(0, Math.round(sec||0));
+  const m = Math.floor(sec/60), s = sec%60, h = Math.floor(m/60), mm = m%60;
+  return (h?h+':':'') + String(h?mm:m).padStart(h?2:1,'0') + ':' + String(s).padStart(2,'0');
+}
+const shortName = n => (n||'').replace(/^\d+(\.\d+)*\s*/,'').slice(0,60) || n || '—';
+const useful = n => { const x = shortName(n||''); return x.replace(/[\d.\s]/g,'').length>=2 ? x : ''; };
+/* 预计完成：打样口径=平均一节约 15 分钟 ÷ 平台倍速；真实接入后按平台历史均值算 */
+const AVG_SECTION_MIN = 15;
+function predClock(minutes){
+  return new Date(Date.now()+minutes*60000).toTimeString().slice(0,5);
+}
+function logLevel(txt){
+  if(/失败|错误|异常|超时/.test(txt)) return ' lv-err';
+  if(/完成|成功|已播完|确认完成/.test(txt)) return ' lv-ok';
+  if(/等待|确认|弹题|人工|提示/.test(txt)) return ' lv-warn';
+  return '';
+}
+
+/* ---------- 提示框 ---------- */
+let toastT = 0;
+function toast(msg){
+  const t = $('#toast');
+  t.textContent = msg;
+  t.style.opacity = '1';
+  t.style.transform = 'translateX(-50%) translateY(0)';
+  clearTimeout(toastT);
+  toastT = setTimeout(()=>{ t.style.opacity='0'; t.style.transform='translateX(-50%) translateY(8px)'; }, 2600);
+}
+
+/* ------------------------------------------------------------
+   HERO 渲染
+   ------------------------------------------------------------ */
+function renderPills(cur){
+  const row = $('#pills');
+  /* 实盘：驱动会告诉我们哪几家平台开着标签页（V.s.tabs） */
+  const tabs = (MODE === 'live' && V && V.s && V.s.tabs) || {};
+  /* 被拦截状态也要进签名，否则缓存命中、灯不会从绿转红 */
+  const pal = (MODE === 'live' && V && V.s && V.s.alert) || null;
+  /* 内容没变就不重建：按钮每秒被拆装会让你点击落空 */
+  const sig = 'pills|' + MODE + '|' + cur + '|' + (pal ? 'AL' : '') + '|' + Object.keys(PLATS).map(k=>{
+    const P = PLATS[k];
+    return (k===cur ? '*' : '') + k + P.name + (P.planned ? 'x' : '') + (tabs[k] ? 't' : '');
+  }).join(',');
+  if (row.dataset.sig === sig) return;
+  row.dataset.sig = sig;
+  row.innerHTML = '<span class="cap">平台</span>';
+  Object.keys(PLATS).forEach(k=>{
+    const P = PLATS[k];
+    /* 实盘里还没接入的平台（智慧树/雨课堂）不占位置，纯噪音 */
+    if (MODE === 'live' && P.planned) return;
+    const running = k === cur;
+    const opened = !!tabs[k];
+    /* 纯状态灯：不可点、不做跳转。切平台靠浏览器里切标签页，驱动会自己跟过去；
+       双实例并行之后这两个灯就是"谁在跑"的唯一指示，点它没有任何意义。
+       被平台拦住时灯必须转红 —— 绿色"运行中"配一张停手截图是自相矛盾的。 */
+    const al = pal;
+    const blocked = running && al;
+    const b = document.createElement('span');
+    b.className = 'pill' + (running?(blocked?' err':' on'):'') + (P.planned?' nix':'')
+      + (!running && !P.planned && MODE === 'live' && !opened ? ' off' : '');
+    b.innerHTML = '<i></i>' + P.name + '<small></small>';
+    b.querySelector('small').textContent =
+      running ? (blocked ? '被拦截' : '运行中')
+      : P.planned ? '规划中'
+      : MODE === 'live' ? (opened ? '已打开' : '未打开')
+      : '未开启';
+    row.appendChild(b);
+  });
+}
+
+/* 实盘切平台：不重启程序，驱动自己去接管那家的标签页 */
+async function switchTo(k){
+  const P = PLATS[k] || {name:k};
+  toast('正在切到「'+P.name+'」…');
+  try{
+    const r = await fetch('/control?cmd=switch&platform=' + encodeURIComponent(k),
+                          {cache:'no-store'});
+    const d = await r.json();
+    if (!d || !d.ok) toast('切换失败：' + ((d && d.msg) || '驱动没响应'));
+  }catch(e){
+    toast('切换失败：连不上本机驱动');
+  }
+}
+
+/* 同平台开了好几个标签（比如两门课）时，让用户点一下指定刷哪个 */
+function renderTabs(S){
+  const row = $('#tabrow');
+  if (!row) return;
+  const list = (MODE === 'live' && S && S.s && S.s.tab_list) || [];
+  /* 只有"同一家开了不止一个标签"才需要用户挑；否则平台行已经够用了，
+     多一行只是噪音 */
+  const cnt = {};
+  list.forEach(t=>{ cnt[t.key] = (cnt[t.key] || 0) + 1; });
+  if (!list.some(t=>cnt[t.key] > 1)){ row.hidden = true; row.dataset.sig = ''; return; }
+  row.hidden = false;
+  const sig = 'tabs|' + list.map(t=>t.id + (t.current?'*':'')).join(',');
+  if (row.dataset.sig === sig) return;
+  row.dataset.sig = sig;
+  row.innerHTML = '<span class="cap">标签</span>';
+  list.forEach(t=>{
+    const b = document.createElement('button');
+    b.className = 'pill' + (t.current ? ' on' : '');
+    b.style.maxWidth = '190px';
+    b.innerHTML = '<i></i><span class="tt"></span><small></small>';
+    const tt = b.querySelector('.tt');
+    tt.textContent = (t.title || t.name || '标签页');
+    tt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:120px';
+    b.querySelector('small').textContent = t.current ? '正在刷' : t.name;
+    b.title = t.url || '';
+    b.onclick = ()=>{ if (!t.current) selectTab(t.id); };
+    row.appendChild(b);
+  });
+}
+
+async function selectTab(id){
+  toast('正在接管你选的那个标签页…');
+  try{
+    const r = await fetch('/control?cmd=select&target=' + encodeURIComponent(id),
+                          {cache:'no-store'});
+    const d = await r.json();
+    if (!d || !d.ok) toast('切换失败：' + ((d && d.msg) || '驱动没响应'));
+  }catch(e){
+    toast('切换失败：连不上本机驱动');
+  }
+}
+
+/* 情节按钮单独一行：v2 里挤在平台行尾，窄屏会被横向滚动区吞掉，v3 独立成行 */
+function renderScns(){
+  const row = $('#scns');
+  row.innerHTML = '<span class="cap">不顺利时</span>';
+  SCENES.forEach(sc=>{
+    const b = document.createElement('button');
+    b.className = 'pill scn' + (scene===sc.id ? ' on' : '');
+    b.innerHTML = '<b>'+sc.w+'</b>';
+    b.onclick = ()=>{ if (scene!==sc.id) applyDemo(cur, sc.id); };
+    row.appendChild(b);
+  });
+}
+
+/* 状态词统一出口：只信驱动实测的 play_state，不再拿 paused/倍速去猜 */
+function playWord(S){
+  const s = (S && S.s) || {}, v = s.video || {};
+  const PS = s.play_state || '';
+  if (s.needs_login) return '等你登录';
+  if (!s.running) return '已停止';
+  if (s.paused) return '已暂停';
+  if (PS === 'playing') return '播放中';
+  if (PS === 'stalled') return '画面卡住';
+  if (PS === 'loading') return '视频加载中';
+  if (PS === 'ended') return '本节播完';
+  if (PS === 'paused') return '视频被暂停';
+  if (PS === 'novideo') return '没有视频';
+  return v.exists ? '播放中' : '等待中';   /* 老驱动没 play_state 时的兜底 */
+}
+
+function renderHero(S){
+  const s = S.s, c = s.course || {}, v = s.video || {}, se = s.session || {};
+  const P = PLATS[S.plat];
+  document.documentElement.style.setProperty('--plat', P.color);
+
+  /* 状态行：只认驱动实测的 play_state（paused/倍速都会骗人，currentTime 不会）
+     被平台拦截优先级最高：那时 play_state 往往是空的，按后面的分支会显示成"没有视频" */
+  const PS = s.play_state || '';
+  const xs = +s.x_speed || 0;
+  const st = $('#hState');
+  let word='已停止', cls='off';
+  if (s.alert){ word='被平台拦住了'; cls='err'; }
+  else if (MODE === 'live' && LIVE_STALE){ word='连接中断'; cls='off'; }
+  else if (s.needs_login){ word='等你登录'; cls='paused'; }
+  else if (!s.running){ word='已停止'; cls='off'; }
+  else if (s.paused){ word='已暂停'; cls='paused'; }
+  else if (PS === 'playing'){ word='播放中'; cls='live'; }
+  else if (PS === 'stalled'){ word='画面卡住'; cls='paused'; }
+  else if (PS === 'loading'){ word='视频加载中'; cls='paused'; }
+  else if (PS === 'ended'){ word='本节播完'; cls='done'; }
+  else if (PS === 'paused'){ word='视频被暂停'; cls='paused'; }
+  else if (PS === 'novideo'){ word='没有视频'; cls='off'; }
+  else if (v.exists){ word='播放中'; cls='live'; }   /* 老驱动没这个字段时的兜底 */
+  else { word='没有视频'; cls='off'; }
+  st.textContent = word;
+  st.className = 'h-state ' + cls;
+
+  /* 倍速只在真的在播时才报；报的是实测速度，不是设定值 */
+  const note = [];
+  if (s.alert) note.push('已停手 · 弄好会自动继续');
+  else if (s.needs_login) note.push('等登录');
+  if (PS === 'playing' && s.rate_target){
+    note.push(Math.abs(xs - s.rate_target) > 0.35 && xs > 0
+      ? '实测 ' + xs.toFixed(1) + 'x'
+      : s.rate_target + 'x 倍速');
+  } else if (PS === 'stalled'){
+    note.push('时间轴没走');
+  }
+  note.push(P.name);
+  $('#hNote').textContent = note.filter(Boolean).join(' · ');
+
+  /* 课程行 + 大标题。拦截时大标题直接换成"要你干什么" ——
+     hero 中间那块平时写"暂无正在播放的小节"，出事时看着像没事发生。 */
+  $('#hCourse').textContent = RUNNING_COURSE[S.plat] + (c.chapters_total ?
+    (' · 第 '+c.current_chapter+' / '+c.chapters_total+' 章') : '');
+  $('#hTask').textContent = s.alert
+    ? ((s.alert.code ? s.alert.code + ' ' : '') + '去刷课浏览器里输验证码')
+    : (useful(c.current_section) || '暂无正在播放的小节');
+
+  /* 大进度条 + 数字 */
+  /* 大进度条 + 数字（没有视频时给个明白的空态） */
+  const bar = $('#bar');
+  let bcls='bigtrack';
+  if (v.exists){ bcls += (v.ended ? ' done' : ' live'); }
+  bar.className = bcls;
+  const d = v.d||0, t = v.t||0;
+  $('#barFill').style.width = (d>0 ? Math.min(100, t/d*100) : 0)+'%';
+  $('#vpct').textContent = (v.exists && d>0) ? (Math.round(t/d*100)+'%') : '—';
+  $('#vtime').textContent = !v.exists ? '没有正在播的视频'
+    : d>0 ? (fmt(t)+' / '+fmt(d))
+    : (t>0 ? ('已到 '+fmt(t)+' · 总时长没读出来') : '总时长没读出来');
+
+  /* 一行小数：跳过/预计完成按数据来，没有就藏起来 */
+  $('#stOverall').textContent = c.overall_pct!=null ? c.overall_pct+'%' : '—';
+  /* 0 就别写了：刚重启时这两个数一定是 0，显示"已播 0 节"像是没在干活 */
+  $('#stVdone').textContent = se.videos_done ? (se.videos_done+' 节') : '—';
+  $('#stSwitch').textContent = se.switched ? (se.switched+' 次') : '—';
+  $('#stElapsed').textContent = fmt(se.elapsed_sec||0);
+
+  const skipEl = $('#stSkip');
+  if (s.skip){ skipEl.hidden = false; $('#stSkipN').textContent = s.skip+' 节'; }
+  else skipEl.hidden = true;
+
+  const etaWrap = $('#stEtaWrap');
+  if (c.overall_pct!=null && c.overall_pct < 100){
+    const left = (c.sections_total||0) - (c.sections_done||0);
+    etaWrap.hidden = false;
+    $('#stEta').textContent = left>0 ? predClock(Math.max(1, Math.round(left*AVG_SECTION_MIN/(P.rate||1)))) : '—';
+  } else etaWrap.hidden = true;
+
+  /* 事件提示条：出事就不要让人翻页面找。
+     三档 = info(自动处理中，别慌) / warn(要人动手) / err(出事已兜底)；
+     图标跟着档位走：登录过期用 log-in，其余用 circle-alert。 */
+  /* 最近动作：把 hero 拉高后多出来的空间用掉，别在底下留一大块黑 */
+  const evBox = $('#hEvents'), evList = $('#heList');
+  if (evBox && evList){
+    const ev = (s.events || []).slice(0, 9);
+    if (ev.length){
+      evBox.hidden = false;
+      const esig = ev.map(e=>(e.t||'')+(e.a||'')).join('¦');
+      if (evList.dataset.sig !== esig){
+        evList.dataset.sig = esig;
+        evList.innerHTML = '';
+        ev.forEach(e=>{
+          const li = document.createElement('li');
+          li.className = 'he-item';
+          const t = document.createElement('time'); t.textContent = e.t || '';
+          const sp = document.createElement('span'); sp.textContent = e.a || '';
+          li.appendChild(t); li.appendChild(sp);
+          evList.appendChild(li);
+        });
+      }
+    } else evBox.hidden = true;
+  }
+
+  const man = (s.tasks||[]).filter(t=>t.state==='manual').length;
+  const ab = $('#alertBar'), aj = $('#alertJump');
+  /* 致命拦截走置顶大条（超星 9010 / 学习状态异常），其余常规提示留在底部 */
+  const at = $('#alertTop');
+  const ah = $('#alertHelp');
+  if (at){
+    if (s.alert){
+      at.hidden = false;
+      if (ah) ah.hidden = false;
+      $('#alertTopText').textContent = (s.alert.code ? s.alert.code + ' · ' : '') + '被平台拦下来了';
+      $('#alertTopSub').textContent = (s.alert.text || '平台要求人工处理')
+        + ' · 驱动已停手，处理完会自动继续';
+    } else {
+      at.hidden = true;
+      if (ah) ah.hidden = true;
+    }
+  }
+  let tone = 'info';
+  if (s.needs_login) tone = 'warn';
+  if (man) tone = 'warn';
+  if (s.skip) tone = 'err';
+  const msgs = [];
+  if (s.needs_login) msgs.push('登录过期 · 驱动已停下，登录好了点下面的继续');
+  if (s.skip) msgs.push(s.skip+' 个小节页面打不开，已自动跳过并继续后面的');
+  if (s.quiz && s.quiz.active) msgs.push(s.quiz.kind==='answer' ? '弹题出现 · 正在自动显示答案' : '弹题出现 · 等待作答');
+  if (man) msgs.push(man+' 项测验/作业要你人工处理');
+  if (msgs.length){
+    ab.hidden = false;
+    ab.className = 'alert-bar ' + tone;
+    const icoK = s.needs_login ? 'login' : 'alert';
+    $('#aico').innerHTML =
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[icoK]||ICONS.alert)+'</svg>';
+    $('#alertText').textContent = msgs.join(' · ');
+    aj.hidden = !(man || s.skip);      /* 有要人处理的/有跳过的 → 都能跳去任务页看细节 */
+  } else ab.hidden = true;
+
+  const bdg = $('#tBdg');
+  if (bdg){ bdg.hidden = !man; bdg.textContent = man>9 ? '9+' : String(man); }
+
+  /* 主按钮 = 唯一的强操作：开始 / 暂停 / 继续。
+     不再把"正在刷课"写进按钮：那是状态，上面 h-kick 已经写了。
+     做成一个点不动又占着按钮位的假胶囊，只会和下面的停止/小窗挤成一坨。 */
+  const primary = $('#btnPrimary');
+  let tw, mk, act;
+  if (MODE === 'live' && LIVE_STALE){ tw = '连接中断 · 重连中…'; mk = 'off'; act = ''; }
+  else if (s.alert){ tw = '等待人工处理'; mk = 'err'; act = ''; }
+  else if (s.needs_login){ tw = '登录好了 · 继续'; mk = 'warn'; act = 'resume'; }
+  else if (s.running && s.paused){ tw = '继续刷课'; mk = 'warn'; act = 'resume'; }
+  else if (s.running){ tw = '暂停'; mk = 'pause'; act = 'pause'; }
+  else { tw = '开始刷课'; mk = 'start'; act = 'start'; }
+  primary.disabled = !act;
+  primary.className = 'cta ' + mk;
+  const pH = (mk === 'pause' ? '<span class="pi"></span>' : '<span class="d"></span>')
+    + '<span class="tw">' + tw + '</span>';
+  if (primary.innerHTML !== pH) primary.innerHTML = pH;
+  if (MODE === 'live'){
+    primary.onclick = act ? (()=>ctl(act)) : null;
+  } else {
+    primary.onclick = act ? (()=>{
+      if (act === 'pause') toast('演示版：真实版本在这里暂停视频并记住位置');
+      else if (act === 'resume') toast('演示版：继续会经 /control?cmd=resume 下发');
+      else toast('演示版：开始会经 /control?cmd=start 拉起驱动');
+    }) : null;
+  }
+
+  /* 辅按钮动态给：跑=暂停/停止/小窗，暂停=停止/小窗，停=小窗。
+     按钮没变就一并不动，避免你正要点的时候按钮被换掉。 */
+  const wrap = $('#chips');
+  const chipSig = 'chips|' + MODE +
+    (s.skip ? '|retry' : '') + ((s.needs_login || s.running) ? '|stop' : '') + '|pip';
+  if (wrap.dataset.sig !== chipSig){
+    wrap.dataset.sig = chipSig;
+    wrap.innerHTML = '';
+  const add = (label, act, danger)=>{
+    const b = document.createElement('button');
+    b.className = 'chip' + (danger ? ' danger' : '') + (act==='retry' ? ' retry' : '');
+    b.textContent = label;
+    b.onclick = ()=>{
+      if (MODE === 'live'){
+        if (act === 'pause') ctl('pause');
+        else if (act === 'stop'){ if (confirm('确定停止刷课？停止后可用「开始」重新启动。')) ctl('stop'); }
+        else if (act === 'pip') toggleMini();
+        return;
+      }
+      if (act==='pause') toast('演示版：真实版本在这里暂停视频并记住位置');
+      else if (act==='stop') toast('演示版：停止会经 /control?cmd=stop 下发');
+      else if (act==='retry') toast('演示版：重试会重新打开刚跳过的节，经 /control?cmd=retry 下发');
+      else if (act==='pip') toggleMini();
+    };
+    wrap.appendChild(b);
+  };
+  /* 暂停已经收进主按钮，这里只留真正次要的：重试 / 停止 / 小窗 */
+  if (s.skip) add('重试','retry');
+  if (s.needs_login || s.running) add('停止','stop',true);
+  add('小窗','pip');
+  }
+
+  /* 门头：连接状态点 + 状态词带色（未连接灰 / 已连接平台紫 / 等登录橙） */
+  const OSNAME = {macos:'macOS', windows:'Windows', linux:'Linux'};
+  const mconn = (MODE === 'live' && LIVE_STALE) ? ['断连', 'warn']
+    : s.needs_login ? ['等登录', 'warn']
+    : s.running ? ['已连接', 'live'] : ['未连接', 'off'];
+  const mastHtml = '<i class="mdot ' + mconn[1] + '"></i><span class="mk ' + mconn[1] + '">' + mconn[0] + '</span> · ' + P.name + ' · 运行在' + (OSNAME[s.os] || '本机');
+  if ($('#mastLink').innerHTML !== mastHtml) $('#mastLink').innerHTML = mastHtml;
+  document.title = P.name + '挂机 · 挂机台';
+  renderTabs(S);
+}
+
+/* ------------------------------------------------------------
+   DETAIL 渲染：courses / tasks / logs
+   ------------------------------------------------------------ */
+let dTab = 'courses', selCourse = null, tFilter = 'all', tGCourse = 'all';
+/* 演示日志的粗分色：真实接入后以驱动的 level 字段为准 */
+function humanDur(m){
+  m = Math.max(1, Math.round(m||0));
+  const h = Math.floor(m/60), mm = m%60;
+  if (!h) return '约 '+mm+' 分钟';
+  return '约 '+h+' 小时'+(mm ? ' '+mm+' 分' : '');
+}
+
+/* 课程下钻的小节列表是演示数据：名字用"第 N 节"，版式以真实数据为准 */
+function fakeSections(c){
+  if (!c.total) return [{name:'等平台适配后，这里会列出该课的小节', state:'none'}];
+  const runningCourse = c.plat===cur && c.name===RUNNING_COURSE[cur];
+  const rows = [];
+  for (let i=1;i<=Math.min(c.total,14);i++){
+    let st='pending', reason='';
+    if (i<=c.done){ st='done'; }
+    else if (i===c.done+1){
+      if (runningCourse && scene==='fail'){ st='failed'; reason='页面加载失败 · 已自动跳过'; }
+      else if (runningCourse && scene!=='login'){ st='in_progress'; }
+    }
+    else if (i%6===0){ st='manual'; reason='测验/作业 · 要人工'; }
+    rows.push({name:'第 '+i+' 节 · '+(st==='manual'?'测验':'视频'), state:st, reason});
+  }
+  if (c.total>14){
+    rows.push({name:'… 其余 '+(c.total-14)+' 节照常排着', state:'more'});
+  }
+  return rows;
+}
+const SEC_W = {done:['已完成','done'], in_progress:['执行中','running'],
+  pending:['待执行',''], manual:['需人工','manual'], failed:['失败','err'],
+  more:['',''], none:['','']};
+
+/* 实盘的下钻小节，全走真数据——
+   · 当前课：status.memory.sections（真实完成标记）+ status.failures（真实失败原因）
+   · 其它课：memory.json 里该课的 done_sections / failures
+   边界如实说：本地还没有播放记录的课，就说还没有明细。 */
+function realSections(c){
+  const st = V.s;
+  const isCur = (st.tab_url || '').indexOf('courseId=' + c.id) >= 0;
+  const memAll = (liveData.memory && liveData.memory.courses) || {};
+  const fails = isCur ? (st.failures || {})
+    : ((memAll[c.id] || {}).failures || {});
+  let rows;
+  if (isCur){
+    const curSec = (st.course || {}).current_section;
+    rows = ((st.memory && st.memory.sections) || []).map(x=>{
+      let s2 = x.done ? 'done' : (x.n === curSec ? 'in_progress' : 'pending');
+      if (fails[x.n]) s2 = 'failed';
+      else if (!x.done && /测验|作业/.test(x.n)) s2 = 'manual';
+      return {name:x.n, state:s2, reason: fails[x.n] || (s2==='manual' ? '测验/作业 · 要人工' : '')};
+    });
+  } else {
+    const m = memAll[c.id];
+    rows = Object.keys((m && m.done_sections) || {}).map(n => ({name:n, state:'done'}));
+    Object.keys(fails).forEach(n=>{
+      if (!rows.some(r => r.name === n)) rows.push({name:n, state:'failed', reason:fails[n]});
+    });
+    if (!rows.length) rows = [{name:'这门课还没有播放记录 · 先开着它跑一轮', state:'none'}];
+  }
+  if (rows.length > 14){
+    rows = rows.slice(0, 14).concat([{name:'… 其余 ' + (rows.length-14) + ' 个小节照常排着', state:'more'}]);
+  }
+  return rows;
+}
+
+function renderDetail(){
+  const ul = $('#dList');
+  const S = V || DEMOS[cur];
+  /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
+  let sig = 'd|' + dTab + (dTab === 'tasks' ? '/' + tFilter + '/' + tGCourse : '');
+  if (dTab === 'courses'){
+    sig += '|' + COURSES.map(x=>String(x.id)+':'+x.done+':'+(x.total||0)+':'+
+      ((x.plat===cur && x.name===RUNNING_COURSE[x.plat]) ? 'r' : '')).join('.');
+  } else if (dTab === 'course' && selCourse){
+    sig += '|c' + String(selCourse.id) + '|' +
+      JSON.stringify(MODE==='live' ? realSections(selCourse) : fakeSections(selCourse));
+  } else if (dTab === 'tasks'){
+    const tg = (S.s.task_groups||[]).length ? S.s.task_groups
+      : (S.s.tasks||[]).length ? [{tasks: S.s.tasks}] : [];
+    sig += '|' + JSON.stringify(tg);
+  } else {
+    sig += '|' + (S.s.events||[]).map(e=>(e.t||'')+(e.a||'')).join('¦');
+  }
+  if (ul.dataset.sig === sig) return;
+  ul.dataset.sig = sig;
+  ul.innerHTML = '';
+
+  if (dTab === 'courses'){
+    $('#dLead').textContent = COURSES.length + ' 门课 · ' +
+      (MODE==='live' ? '点课程名看已播的小节' : '点课程名看里面的小节');
+    COURSES.forEach(x=>{
+      const CP = PLATS[x.plat];
+      const isRunning = x.plat===cur && x.name===RUNNING_COURSE[cur];
+      const li = document.createElement('li');
+      li.className = 'row';
+      li.style.cursor = 'pointer';
+      li.innerHTML =
+        '<div class="ico">'+svgOf('book')+'</div>' +
+        '<div class="txt"><div class="t1"></div>' +
+          '<div class="t2"><span class="ptag"><i></i><span class="nm"></span></span><span class="tval"></span></div>' +
+          '<div class="mini"><div class="track"><i></i></div><b></b></div>' +
+        '</div>' +
+        '<div class="side"><span class="st"></span>' + svgOf('next',14) + '</div>';
+      li.querySelector('.t1').textContent = x.name;
+      const ptag = li.querySelector('.ptag');
+      ptag.style.color = CP.planned ? 'var(--fg-3)' : CP.color;
+      ptag.querySelector('i').style.background = CP.planned ? 'var(--fg-3)' : CP.color;
+      ptag.querySelector('.nm').textContent = CP.name;
+      li.querySelector('.tval').textContent = (x.teacher && x.teacher!=='—' ? x.teacher+' · ' : '') + x.upd;
+      const pct = x.total ? Math.min(100, Math.round(x.done/x.total*100)) : 0;
+      li.querySelector('.mini .track i').style.width = pct+'%';
+      li.querySelector('.mini .track').className = 'track' +
+        (isRunning ? ' live' : (x.st==='done' ? ' done' : ''));
+      /* 剩余时间：按平台倍速折算，让人一眼看出先刷哪门 */
+      const rem = Math.max(0, (x.total||0) - x.done);
+      li.querySelector('.mini b').textContent = !x.total
+        ? (MODE==='live' ? '已播 ' + x.done + ' 节' : '未接入')
+        : (rem>0 ? '剩 '+rem+' 节 · '+humanDur(rem*AVG_SECTION_MIN/CP.rate)
+                 : (x.done+'/'+x.total+' 节'));
+      const stEl = li.querySelector('.st');
+      stEl.textContent = isRunning ? playWord(V) : (STATE_W[x.st]||'待刷');
+      stEl.className = 'st ' + (isRunning?'running':x.st);
+      li.onclick = ()=>{
+        if (CP.planned){ toast('「'+CP.name+'」下一批接入'); return; }
+        selCourse = x; dTab = 'course'; renderDetail();
+      };
+      ul.appendChild(li);
+    });
+    $('#dFoot').hidden = true;
+  }
+
+  else if (dTab === 'course' && selCourse){
+    const c = selCourse;
+    $('#dLead').textContent = c.name + ' · ' +
+      (c.total ? '('+c.done+'/'+c.total+' 节)' :
+        (MODE==='live' ? '已播 '+c.done+' 节' : '未接入'));
+    const back = document.createElement('li');
+    back.className = 'row ghost';
+    back.textContent = '← 返回全部课程';
+    back.style.cursor = 'pointer';
+    back.onclick = ()=>{ dTab = 'courses'; renderDetail(); };
+    ul.appendChild(back);
+    (MODE==='live' ? realSections(c) : fakeSections(c)).forEach(t=>{
+      const w = SEC_W[t.state] || ['待执行',''];
+      const li = document.createElement('li');
+      li.className = 'row';
+      li.innerHTML =
+        '<div class="ico">'+svgOf(t.state==='done'?'done':(t.state==='in_progress'?'prog':(t.state==='failed'?'x':'pend')))+'</div>' +
+        '<div class="txt"><div class="t1"></div>' + (t.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
+        '<div class="side"><span class="st"></span></div>';
+      li.querySelector('.t1').textContent = t.name;
+      if (t.reason) li.querySelector('.tval').textContent = t.reason;
+      li.querySelector('.st').textContent = w[0] || (t.state==='more'?'—':(t.state==='none'?'—':''));
+      li.querySelector('.st').className = 'st ' + w[1];
+      ul.appendChild(li);
+    });
+    $('#dFoot').hidden = true;
+  }
+
+  else if (dTab === 'tasks'){
+    let groups = taskGroupsOf(S.s);
+    if (tGCourse !== 'all') groups = groups.filter(g=>String(g.key||'') === String(tGCourse));
+    const all = groups.flatMap(g=>g.tasks||[]);
+    const real = all.filter(x=>x.state!=='ignored');
+    const cDone = real.filter(x=>x.state==='done').length;
+    const cMan = real.filter(x=>x.state==='manual').length;
+    const cFail = real.filter(x=>x.state==='failed').length;
+    const cJunk = all.filter(x=>x.state==='ignored').length;
+    /* 过滤：要人工/失败/已忽略只看这一类，一次看完不用翻 */
+    const want = tFilter==='manual' ? 'manual' : tFilter==='fail' ? 'failed'
+      : tFilter==='junk' ? 'ignored' : null;
+    const shown = want
+      ? groups.map(g=>({name:g.name, platform:g.platform, key:g.key, current:g.current,
+          tasks:(g.tasks||[]).filter(x=>x.state===want)}))
+      : groups.map(g=>({name:g.name, platform:g.platform, key:g.key, current:g.current,
+          tasks:(g.tasks||[]).filter(x=>x.state!=='ignored')}));
+    const nShown = shown.flatMap(g=>g.tasks||[]).length;
+    if (!want){
+      $('#dLead').textContent = MODE==='live'
+        ? (real.length + ' 个任务 · ' + groups.length + ' 门课 · 已完成 ' + cDone +
+           (cMan ? ' · 需人工 ' + cMan : '') + (cFail ? ' · 失败 ' + cFail : '') +
+           (cJunk ? ' · 忽略垃圾 ' + cJunk : ''))
+        : ('本章任务 ' + cDone + ' / ' + real.length + ' 完成 · 需人工 ' + cMan);
+    } else {
+      $('#dLead').textContent = '只看' + (want==='manual' ? '要人工' : want==='fail' ? '失败' : '已忽略垃圾') +
+        ' · ' + nShown + ' 项 / 共 ' + real.length + ' 项';
+    }
+    shown.filter(g=>(g.tasks||[]).length).forEach(g=>{
+      /* 课程标题行:平台保持自己的颜色,后面跟描述“已完成 x / 共 y” */
+      const P = Object.entries(PLATS).find(([,p])=>p.name===g.platform);
+      const col = (P && !P[1].planned) ? P[1].color : 'var(--fg-3)';
+      const hd = document.createElement('li');
+      hd.className = 'row ghost grphd';
+      hd.innerHTML =
+        '<span class="pn"><i></i><span class="gn"></span></span><span class="gc"></span>';
+      const i = hd.querySelector('.pn i');
+      i.style.background = col;
+      const gn = hd.querySelector('.gn');
+      gn.textContent = groupNameOf(g);
+      const gd = (g.tasks||[]).filter(x=>x.state==='done').length;
+      const gt = g.tasks.length;
+      hd.querySelector('.gc').textContent =
+        gd + '/' + gt + ' 完成' +
+        (g.current && g.tasks.some(x=>x.state==='in_progress') ? ' · 现在刷 ' + g.current : '');
+      ul.appendChild(hd);
+      g.tasks.forEach(x=>{
+        const w = {done:['已完成','done'], in_progress:['执行中','running'], pending:['待执行',''],
+                   manual:['需人工','manual'], failed:['失败','err'],
+                   ignored:['已忽略','']}[x.state] || ['待执行',''];
+        const li = document.createElement('li');
+        li.className = 'row';
+        li.innerHTML =
+          '<div class="ico">'+svgOf(x.state==='done'?'done':(x.state==='in_progress'?'prog':'pend'))+'</div>' +
+          '<div class="txt"><div class="t1"></div>' + (x.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
+          '<div class="side"><span class="st"></span></div>';
+        li.querySelector('.t1').textContent = x.name;
+        if (x.reason) li.querySelector('.tval').textContent = x.reason;
+        li.querySelector('.st').textContent = w[0];
+        li.querySelector('.st').className = 'st ' + w[1];
+        ul.appendChild(li);
+      });
+    });
+    if (want && !nShown){
+      const li = document.createElement('li');
+      li.className = 'row ghost';
+      li.textContent = want==='manual' ? '没有要人工的项 · 都在自动跑'
+        : want==='fail' ? '没有失败的项' : '没有垃圾信息的残留 · 干净了';
+      ul.appendChild(li);
+    }
+    $('#dFoot').hidden = true;
+  }
+
+  else { /* logs */
+    $('#dLead').textContent = '驱动的最近动作 · 本地日志 driver.log';
+    (S.s.events||[]).forEach(e=>{
+      const li = document.createElement('li');
+      li.className = 'row' + logLevel(e.a||'');
+      li.innerHTML = '<span class="th"></span><span class="tt"></span>';
+      li.querySelector('.th').textContent = e.t||'';
+      li.querySelector('.tt').textContent = e.a||'';
+      ul.appendChild(li);
+    });
+    $('#dFoot').hidden = false;
+  }
+  renderTF(S);
+}
+/* 任务页过滤小条：全部 / 要人工 / 失败 / 已忽略 + 课程下拉，点了立刻只看这一路。
+   垃圾判定/去重在驱动那边做完（数据只有一处真相），这里只负责显示。 */
+function groupNameOf(g){
+  const reg = liveData.names && liveData.names[String(g.key||'')];
+  if (reg) return reg;
+  if (g.name) return g.name;
+  const sc = (liveData.courses && liveData.courses.scanned) || [];
+  const hit = sc.find(x => String(x.courseid) === String(g.key||''));
+  return (hit && (hit.name || hit.course_name)) || ('课程 ' + (g.key || ''));
+}
+function taskGroupsOf(st){
+  if ((st.task_groups||[]).length) return st.task_groups;
+  if ((st.tasks||[]).length){
+    return [{name: st.course_name || RUNNING_COURSE[cur] || '当前课程',
+             platform: st.platform || (PLATS[cur]||{}).name || '',
+             tasks: st.tasks}];
+  }
+  return [];
+}
+function renderTF(S){
+  const bar = $('#tFilters');
+  if (dTab !== 'tasks'){ bar.hidden = true; bar.dataset.sig = ''; return; }
+  const groups = taskGroupsOf(S.s);
+  const all = groups.flatMap(g=>g.tasks||[]);
+  const real = all.filter(x=>x.state!=='ignored');
+  const cMan = real.filter(x=>x.state==='manual').length;
+  const cFail = real.filter(x=>x.state==='failed').length;
+  const cJunk = all.filter(x=>x.state==='ignored').length;
+  const items = [['all','全部',real.length]];
+  if (cMan) items.push(['manual','要人工',cMan]);
+  if (cFail) items.push(['fail','失败',cFail]);
+  if (cJunk) items.push(['junk','已忽略',cJunk]);
+  const sig = 'tf|' + tFilter + '|' + tGCourse + '|' +
+    items.map(i=>i[0]+i[2]).join(',') + '|' + groups.map(g=>String(g.key||'')).join(',');
+  if (bar.dataset.sig === sig) return;
+  bar.dataset.sig = sig;
+  bar.hidden = false;
+  bar.innerHTML = '';
+  if (groups.length > 1){
+    const sel = document.createElement('select');
+    sel.title = '选一门课，只看它的任务';
+    let opts = '<option value="all">全部课程</option>';
+    groups.forEach(g=>{
+      opts += '<option value="' + String(g.key||'') + '">' + groupNameOf(g) + '</option>';
+    });
+    sel.innerHTML = opts;
+    sel.value = tGCourse;
+    if (sel.value !== tGCourse) sel.value = 'all';
+    sel.onchange = ()=>{
+      if (sel.value === tGCourse) return;
+      tGCourse = sel.value;
+      renderDetail();
+    };
+    bar.appendChild(sel);
+  }
+  items.forEach(([key,label,n])=>{
+    const b = document.createElement('button');
+    b.className = tFilter===key ? 'on' : '';
+    b.innerHTML = label + '<span class="n"></span>';
+    b.querySelector('.n').textContent = n;
+    b.onclick = ()=>{
+      if (tFilter === key) return;
+      tFilter = key;
+      renderDetail();
+    };
+    bar.appendChild(b);
+  });
+}
+function setDT(t){
+  dTab = t; selCourse = null;
+  [...$('#dtabs').children].forEach(x=>x.classList.toggle('on', x.dataset.dt===t));
+  renderDetail();
+}
+$('#dtabs').addEventListener('click',e=>{
+  const b = e.target.closest('button[data-dt]');
+  if(!b) return;
+  setDT(b.dataset.dt);
+});
+
+/* ---------- 场景切换 ---------- */
+let cur = 'chaoxing', scene = 'normal', V = null;
+function applyDemo(k, sc){
+  if (k) cur = k;
+  if (sc !== undefined) scene = sc; else if (k) scene = 'normal';
+  V = buildView(cur, scene);
+  dTab = 'courses'; selCourse = null;
+  keepSave();
+  renderPills(cur);
+  renderScns();
+  renderHero(V);
+  renderDetail();
+  keepRestore();
+  fitWorkspace();
+}
+
+/* 轻量实时模拟（进度条会动） */
+setInterval(()=>{
+  if (MODE === 'live'){ pipTick(); return; }
+  const S = V;
+  if (!S){ pipTick(); return; }
+  const v = S.s.video;
+  if (S.s.running && !S.s.paused && v.exists && !v.ended){
+    v.t += (v.rate || S.s.rate_target || 1);
+    if (v.t >= v.d){ v.t = v.d; v.ended = true; }
+    const d = v.d, t = v.t;
+    const fill = $('#barFill'), p = $('#vpct'), tt = $('#vtime'), e = $('#stElapsed');
+    if (fill && d){
+      fill.style.width = Math.min(100, t/d*100)+'%';
+      p.textContent = Math.round(t/d*100)+'%';
+      tt.textContent = fmt(t)+' / '+fmt(d);
+    }
+    if (e) e.textContent = fmt(S.s.session.elapsed_sec + 1);
+    const pr = $('#btnPrimary');
+    if (pr && pr.disabled){
+      const tmEl = pr.querySelector('.tm');
+      if (tmEl) tmEl.textContent = fmt(S.s.session.elapsed_sec + 1);
+    }
+  }
+  pipTick();
+}, 1000);
+
+/* ---------- 手机通知设置 ---------- */
+const NCH = [['bark','key','in-bark'],['serverchan','sendkey','in-serverchan'],
+             ['wecom','webhook','in-wecom'],['pushdeer','key','in-pushdeer']];
+const NLABEL = {bark:'Bark',serverchan:'Server酱',wecom:'企业微信',pushdeer:'PushDeer'};
+
+function fmtStamp(ts){
+  if (!ts) return '';
+  const d = new Date(ts*1000);
+  const p = n => (n<10?'0':'')+n;
+  return p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
+}
+
+async function loadNotify(){
+  try{
+    const r = await fetch('/notify?t='+Date.now(), {cache:'no-store'});
+    const j = await r.json();
+    if (!j || !j.ok){ $('#notifyName').textContent = '读取失败'; return null; }
+    const on = j.channels || [];
+    const nm = $('#notifyName'), sb = $('#notifySub'), pi = $('#btnNotify');
+    if (on.length){
+      nm.textContent = on.map(k=>NLABEL[k]||k).join(' / ');
+      sb.textContent = j.last_test_ok ? '已验证' : '待验证';
+      pi.classList.remove('on','warn');
+      pi.classList.add(j.last_test_ok ? 'on' : 'warn');
+    } else {
+      nm.textContent = '手机通知';
+      sb.textContent = '点此设置';
+      pi.classList.remove('on','warn');
+    }
+    for (const [ch] of NCH){
+      const dot = document.getElementById('dot-' + ch);
+      if (dot) dot.className = 'ndot' + (on.indexOf(ch)>=0 ? (j.last_test_ok?' ok':' on') : '');
+    }
+    renderNState(j);
+    return j;
+  }catch(e){ return null; }
+}
+
+function renderNState(j){
+  const el = $('#nState');
+  if (!el) return;
+  const on = (j && j.channels) || [];
+  const t = (j && j.last_test_ok) || 0;
+  if (!on.length){
+    el.className = 'nstate';
+    el.textContent = '还没配。出问题时只能在电脑上看到——人不在就不知道。';
+  } else if (!t){
+    el.className = 'nstate warn';
+    el.textContent = '已经填了，但还没验证过。点右下角「保存并测试」，发一条到自己手机试试。';
+  } else {
+    el.className = 'nstate ok';
+    el.textContent = '已启用 ' + on.map(k=>NLABEL[k]||k).join(' / ') + '，上次验证通过 ' + fmtStamp(t) + '。';
+  }
+}
+
+function pickChannel(ch){
+  document.querySelectorAll('#nPick button').forEach(b=>{
+    b.classList.toggle('on', b.dataset.pick === ch);
+  });
+  document.querySelectorAll('#nDlg .nitem').forEach(c=>{
+    const mine = (c.id === 'card-' + ch);
+    c.classList.toggle('dim', !mine);
+    c.classList.toggle('hot', mine);
+  });
+  const card = document.getElementById('card-' + ch);
+  if (card && card.scrollIntoView) card.scrollIntoView({block:'nearest', behavior:'smooth'});
+  const inp = document.getElementById('in-' + ch);
+  if (inp) setTimeout(()=>inp.focus(), 130);
+}
+
+async function openNotify(){
+  const j = await loadNotify();
+  if (!j){ toast('读不到设置：请从面板地址打开（不是双击 html 文件）'); return; }
+  const c = j.conf || {};
+  for (const [ch,,id] of NCH){
+    const el = document.getElementById(id);
+    if (el) el.value = c[ch] || '';
+  }
+  $('#nStat').textContent = '';
+  $('#nDlg').hidden = false;
+  const first = (j.channels || [])[0];
+  if (first) pickChannel(first);
+  else {
+    document.querySelectorAll('#nPick button').forEach(b=>b.classList.remove('on'));
+    document.querySelectorAll('#nDlg .nitem').forEach(c=>c.classList.remove('dim','hot'));
+  }
+}
+
+async function saveNotify(){
+  const body = {};
+  for (const [ch,f,id] of NCH){
+    const el = document.getElementById(id);
+    body[ch] = {}; body[ch][f] = el ? el.value.trim() : '';
+  }
+  body.enabled = true;
+  const r = await fetch('/notify', {method:'POST',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  return await r.json();
+}
+
+async function testNotify(){
+  const r = await fetch('/notify/test?t=' + Date.now(), {cache:'no-store'});
+  return await r.json();
+}
+
+$('#btnNotify').onclick = openNotify;
+$('#nClose').onclick = ()=>{ $('#nDlg').hidden = true; };
+$('#nDlg').addEventListener('click', e=>{ if (e.target && e.target.id === 'nDlg') $('#nDlg').hidden = true; });
+document.addEventListener('keydown', e=>{ if (e.key === 'Escape') $('#nDlg').hidden = true; });
+document.querySelectorAll('#nPick button').forEach(b=>{
+  b.onclick = ()=>pickChannel(b.dataset.pick);
+});
+
+$('#nSave').onclick = async ()=>{
+  const st = $('#nStat');
+  st.textContent = '保存中…';
+  try{
+    const j = await saveNotify();
+    if (!j.ok){ st.textContent = ''; toast('保存失败：' + (j.msg || '未知原因')); return; }
+    const filled = (j.channels || []).length;
+    if (!filled){ st.textContent = ''; toast('一个都没填，通知不会发出去'); await loadNotify(); return; }
+    st.textContent = '已保存，正在发测试…';
+    const t = await testNotify();
+    st.textContent = t.ok ? '发出去了，看看手机' : (t.msg || '没发出去');
+    toast(t.ok ? '已保存，手机应该收到了' : '已保存，但测试没发出去');
+    await loadNotify();
+  }catch(e){
+    st.textContent = '';
+    toast('保存没成功，检查面板服务是否还在跑');
+  }
+};
+
+$('#nTest').onclick = async ()=>{
+  const st = $('#nStat');
+  st.textContent = '正在发…';
+  try{
+    const t = await testNotify();
+    st.textContent = t.ok ? '发出去了，看看手机' : (t.msg || '没发出去');
+    toast(st.textContent);
+    await loadNotify();
+  }catch(e){ st.textContent = ''; toast('测试没发出去'); }
+};
+
+setTimeout(loadNotify, 900);
+
+/* 版本号：界面写死一个，后端能报就读回来比一下。
+   对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
+const VER = '1.0.0';
+async function loadVersion(){
+  const el = $('#verTag');
+  if (!el) return;
+  el.textContent = 'v' + VER;
+  try{
+    const r = await fetch('/version?t=' + Date.now(), {cache:'no-store'});
+    if (!r.ok) throw new Error('old');          /* 404 = 后端根本没有这个接口 */
+    const j = await r.json();
+    if (!j || !j.ok || !j.version) throw new Error('old');
+    if (String(j.version) !== VER){
+      el.classList.add('old');
+      el.title = '界面 v' + VER + ' · 后端 v' + j.version + '（不一致，后端要重启）';
+    } else {
+      el.title = '界面与后端都是 v' + VER;
+    }
+  }catch(e){
+    /* 只有"后端旧"才标橙；直接双击 html 打开（没有后端）就不用报警 */
+    if (e && e.message === 'old'){
+      el.classList.add('old');
+      el.title = '后端还在跑旧版本，重启一次面板';
+    }
+  }
+}
+setTimeout(loadVersion, 1000);
+/* 调试/截图用：地址后面加 ?ntf=1 直接弹出通知设置 */
+if (location.search.indexOf('ntf=1') >= 0) setTimeout(openNotify, 1200);
+
+/* ---------- 通用动作（演示里弹提示，实盘里真发命令） ---------- */
+async function ctl(cmd){
+  try{
+    const r = await fetch('/control?cmd=' + cmd + '&t=' + Date.now(), {cache:'no-store'});
+    let j = null; try{ j = await r.json(); }catch(e){}
+    toast(j && j.msg ? (j.msg + (j.ok ? '' : ' · 未生效')) : ('已发: ' + cmd));
+  }catch(e){ toast('命令没有送出去'); }
+}
+$('#btnLog').onclick = ()=>{
+  if (MODE === 'live') window.open('/driver.log', '_blank');
+  else toast('演示版：真实版本会打开 driver.log 的完整滚动日志');
+};
+$('#alertJump').onclick = ()=>setDT('tasks');
+
+/* ---------- 键盘：空格 = 暂停 / 继续 ---------- */
+addEventListener('keydown',e=>{
+  if (e.code!=='Space' || e.target.closest('input,textarea,button')) return;
+  e.preventDefault();
+  if (MODE === 'live'){
+    if (!V || !V.s) return;
+    if (V.s.running && !V.s.paused) ctl('pause');
+    else if (V.s.running && V.s.paused) ctl('resume');
+    return;
+  }
+  toast('演示版：空格 = 暂停 / 继续（真实版本对当前平台生效）');
+});
+
+/* ---------- 保住滚动位置 ----------
+   实盘每秒会重画一遍内容，浏览器在内容被清空的瞬间会把滚动条拽回顶部。
+   做法：滚动一有变动就记下来，每轮重画完再放回去，用户自己的滚动不受干扰。 */
+const keepMap = new WeakMap();
+const keepEls = [];
+function keepInit(){
+  ['.hero', '#dList'].forEach(sel=>{
+    const el = document.querySelector(sel);
+    if (!el || keepEls.includes(el)) return;
+    keepEls.push(el);
+    el.addEventListener('scroll', ()=>{
+      if (el.scrollHeight > el.clientHeight) keepMap.set(el, el.scrollTop);
+    }, {passive:true});
+  });
+}
+function keepSave(){
+  keepEls.forEach(el=>{
+    if (el.scrollHeight > el.clientHeight) keepMap.set(el, el.scrollTop);
+  });
+}
+function keepRestore(){
+  keepEls.forEach(el=>{
+    const y = keepMap.get(el);
+    if (typeof y === 'number' && document.contains(el)) el.scrollTop = y;
+  });
+}
+keepInit();
+
+/* ---------- 高度对齐（宽屏，省力版） ----------
+   原来的写法是：窗口每动一下，就把整张左侧大卡复制一份、塞进页面量高度、再删掉。
+   拖动窗口时这一套一秒要跑几十次，所以卡。
+   省力的道理：量内容高度只跟"宽度"有关——
+   · 光拉高/拉低窗口 → 内容高度根本没变，直接沿用上次结果，一次复制都不做；
+   · 宽度变了才量，而且最快每 120 毫秒量一次，拖动中间借用上一次的结果，停手后补量最终值。 */
+const appEl = document.querySelector('.app');
+function contentWidth(el){
+  const cs = getComputedStyle(el);
+  return el.clientWidth - (parseFloat(cs.paddingLeft)||0) - (parseFloat(cs.paddingRight)||0);
+}
+const isWide = () => contentWidth(appEl) >= 900;
+let lastH = 0, lastW = 0, lastIH = 0, lastNat = 0, lastNatT = 0, natPending = false;
+function measureNat(hero){
+  const clone = hero.cloneNode(true);
+  /* 挂在屏幕外 + fixed：不占版面，不会把整页撑高一瞬 */
+  clone.style.cssText = 'position:fixed;left:-99999px;top:0;visibility:hidden;'
+    + 'height:auto;display:flex;width:' + hero.clientWidth + 'px';
+  document.body.appendChild(clone);
+  const nat = Math.max(hero.scrollHeight, clone.scrollHeight);
+  clone.remove();
+  return nat;
+}
+function fitWorkspace(){
+  const grid = document.querySelector('.grid');
+  const hero = document.querySelector('.hero');
+  if (!grid || !hero) return;
+  if (!isWide()){
+    if (lastH){ document.documentElement.style.removeProperty('--ws-h'); lastH = 0; }
+    lastNat = 0; lastW = innerWidth; lastIH = innerHeight;
+    return;
+  }
+  const cap = Math.max(400, innerHeight - 96);   /* 页脚已删，只扣页头 */
+  if (innerWidth !== lastW || !lastNat){
+    const now = performance.now();
+    if (now - lastNatT < 120){
+      /* 刚量过没多久：先借用上一次的结果，拖完再补量 */
+      if (!natPending){
+        natPending = true;
+        setTimeout(()=>{ natPending = false; fitSoon(); }, 150);
+      }
+    } else {
+      grid.style.height = '';
+      lastNat = measureNat(hero);
+      lastNatT = now;
+    }
+  }
+  const taller = lastIH && innerHeight > lastIH;
+  let h = Math.min(Math.max(lastNat, 470), cap);
+  /* 首屏就用满可用高度：以前只在"用户手动拉高窗口"时才拉到 cap，
+     结果每次打开都是一坨内容上面、下面 400px 黑 —— 别再等人去拉。 */
+  if (!lastH) h = cap;
+  if (taller){
+    /* 拉高：卡片跟着长高，把竖向空间用满（顶部留 130 给页头） */
+    h = cap;
+  } else if (innerWidth >= lastW){
+    /* 拉宽或不动：不许因内容排得开而缩水 */
+    h = Math.max(h, Math.min(lastH, cap));
+  }
+  if (h !== lastH){
+    document.documentElement.style.setProperty('--ws-h', h+'px');
+    keepRestore();
+  }
+  lastH = h; lastW = innerWidth; lastIH = innerHeight;
+}
+let fitFrame = 0;
+function fitSoon(){
+  if (fitFrame) return;
+  fitFrame = requestAnimationFrame(()=>{ fitFrame = 0; fitWorkspace(); });
+}
+if (window.ResizeObserver) new ResizeObserver(fitSoon).observe(appEl);
+addEventListener('resize', fitSoon);
+
+/* ---------- 小窗（置顶） ---------- */
+let pipWin = null;
+const probe = document.createElement('span');
+probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none';
+document.body.appendChild(probe);
+function tok(n, fb){
+  probe.style.color = 'var('+n+')';
+  const v = getComputedStyle(probe).color;
+  return (!v || v.indexOf('var(') >= 0) ? fb : v;
+}
+function palette(){
+  return {
+    bg:tok('--card','#111317'), fg:tok('--fg','#e6e7ea'), dim:tok('--fg-2','#8b919c'),
+    faint:tok('--fg-3','#5f6570'), track:tok('--line-strong','#313540'),
+    ok:tok('--ok','#3fb950'), info:tok('--info','#2f81f7'), warn:tok('--warn','#d29922'),
+    err:tok('--err','#f85149'), plat:tok('--plat','#a371f7')
+  };
+}
+function miniCss(){
+  const T = palette();
+  return 'html,body{margin:0;height:100%;overflow:hidden}' +
+    'body{background:'+T.bg+';color:'+T.fg+';font:400 13px/19px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;' +
+      'display:flex;flex-direction:column;justify-content:center;gap:9px;padding:16px 18px;box-sizing:border-box}' +
+    '.top{display:flex;align-items:center;gap:7px}' +
+    '.dot{width:7px;height:7px;border-radius:50%;flex:none;background:'+T.ok+'}' +
+    '.st{font-size:14px;line-height:20px;font-weight:600}' +
+    '.rate{margin-left:auto;font-size:11px;color:'+T.faint+';font-variant-numeric:tabular-nums}' +
+    '.name{font-size:12px;line-height:17px;color:'+T.dim+';overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '.bar{height:4px;border-radius:99px;background:'+T.track+';overflow:hidden;margin:2px 0}' +
+    '.bar>i{display:block;height:100%;width:0;background:'+T.ok+';transition:width .2s ease}' +
+    '.numrow{display:flex;justify-content:space-between;gap:12px;font-size:11px;line-height:16px;color:'+T.faint+';font-variant-numeric:tabular-nums}' +
+    '.last{font-size:11px;line-height:16px;color:'+T.dim+';overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '.pbtns{display:flex;gap:8px;margin-top:2px}' +
+    '.pbtns button{flex:1;height:30px;border-radius:99px;border:1px solid '+T.track+';color:'+T.dim+';font-size:12px;font-weight:500}' +
+    '.pbtns button:hover:enabled{color:'+T.fg+'}' +
+    '.pbtns button:disabled{opacity:.35;color:'+T.faint+';cursor:default}';
+}
+function miniHtml(){
+  return '<style id="p-css">'+miniCss()+'</style>' +
+    '<div class="top"><span class="dot" id="p-dot"></span><span class="st" id="p-state">—</span>' +
+      '<span class="rate" id="p-rate">—</span></div>' +
+    '<div class="name" id="p-name">—</div>' +
+    '<div class="bar"><i id="p-fill"></i></div>' +
+    '<div class="numrow"><span id="p-time">—</span><span id="p-chap">—</span></div>' +
+    '<div class="last" id="p-last">—</div>' +
+    '<div class="pbtns"><button id="p-pause">暂停</button><button id="p-stop">停止</button></div>';
+}
+function pipTick(){
+  if (!pipWin || pipWin.closed) return;
+  if (!V) return;
+  const d = pipWin.document;
+  const byId = id => d.getElementById(id);
+  if (d.documentElement.dataset.ptheme !== document.documentElement.dataset.theme){
+    d.documentElement.dataset.ptheme = document.documentElement.dataset.theme;
+    const st2 = byId('p-css');
+    if (st2) st2.textContent = miniCss();
+  }
+  const C = palette();
+  const P = PLATS[cur], S = V, v = S.s.video, c = S.s.course;
+  /* 小窗配色只认状态，不认平台：正常播放=绿，暂停/要登录=黄，停止/等待=灰，被平台拦截=红 */
+  const dot = byId('p-dot'); if (dot) dot.style.background = C.ok;
+  /* 被平台拦下来（超星 9010 / 学习状态异常）必须在小窗里一眼看见：标题换掉、点变红、
+     最后一行给出"要你干什么"。这条以前漏了 —— 小窗只显示播放状态，拦截时还是绿的"播放中"。 */
+  const al = S.s.alert;
+  const alText = al ? ((al.code ? (al.code + ' ') : '') + '要你输验证码') : '';
+  const st = byId('p-state');
+  if (st){
+    const live = S.s.play_state === 'playing';
+    st.textContent = al ? ('⛔ ' + alText) : playWord(S);
+    const col = al ? C.err
+      : (S.s.needs_login ? C.warn
+      : (S.s.paused ? C.warn : (live ? C.ok : C.faint)));
+    st.style.color = col;
+    if (dot) dot.style.background = col;
+  }
+  const pb2 = byId('p-pause');
+  if (pb2){
+    pb2.disabled = !S.s.running;
+    pb2.textContent = S.s.paused ? '继续' : '暂停';
+  }
+  const sb2 = byId('p-stop');
+  if (sb2) sb2.disabled = !S.s.running && !S.s.paused;
+  const f = byId('p-fill');
+  if (f){
+    f.style.width = (v.d > 0 ? Math.min(100, v.t / v.d * 100) : 0) + '%';
+    f.style.background = (v.exists && !v.ended && !S.s.paused) ? C.ok : C.faint;
+  }
+  const n = byId('p-name'); if (n) n.textContent = useful(c.current_section) || '—';
+  const t = byId('p-time'); if (t) t.textContent = fmt(v.t) + ' / ' + fmt(v.d);
+  const r = byId('p-rate'); if (r) r.textContent = (v.exists ? ((v.rate||1)+'x') : '') + ' · ' + P.name;
+  const ch = byId('p-chap');
+  if (ch) ch.textContent = c.chapters_total ? ((c.overall_pct||0)+'% · 第 '+c.current_chapter+'/'+c.chapters_total+' 章') : '';
+  const l = byId('p-last');
+  if (l) l.textContent = al ? '已停手 · 切到浏览器输验证码' : (S.s.last_action || '—');
+  /* 拦截时整窗加一圈红内边，缩到很小也能注意到 */
+  if (d.body) d.body.style.boxShadow = al ? ('inset 0 0 0 2px ' + C.err) : 'none';
+}
+async function toggleMini(){
+  if (pipWin && !pipWin.closed){
+    try{ pipWin.close(); }catch(e){}
+    pipWin = null; return;
+  }
+  if (!('documentPictureInPicture' in window)){
+    toast('当前浏览器不支持置顶小窗，请用 Edge/Chrome 116+ 打开本页'); return;
+  }
+  try{ pipWin = await documentPictureInPicture.requestWindow({width:300, height:190}); }
+  catch(e){ toast('打开小窗失败：'+e.message); return; }
+  pipWin.document.body.innerHTML = miniHtml();
+  /* 小窗里的按钮直接改演示状态，主页面跟小窗一起更新 */
+  const pb = pipWin.document.getElementById('p-pause');
+  const sb = pipWin.document.getElementById('p-stop');
+  if (pb) pb.onclick = ()=>{ if(!V) return; V.s.paused = !V.s.paused; renderHero(V); renderDetail(); };
+  if (sb) sb.onclick = ()=>{ if(!V) return; V.s.running = false; V.s.paused = false; renderHero(V); renderDetail(); };
+  pipTick();
+}
+
+/* ---------- 实盘循环 ---------- */
+function matchCourse(st){
+  const m = (st.tab_url || '').match(/courseId=(\d+)/);
+  if (!m) return null;
+  const sc = (liveData.courses && liveData.courses.scanned) || [];
+  return sc.find(x => String(x.courseid) === m[1]) || null;
+}
+function liveCourses(st){
+  const sc = (liveData.courses && liveData.courses.scanned) || [];
+  const memAll = (liveData.memory && liveData.memory.courses) || {};
+  const seen = new Set();
+  const rows = sc.map(x=>{
+    seen.add(String(x.courseid));
+    const m = memAll[x.courseid] || {};
+    const done = Object.keys(m.done_sections || {}).length;
+    const isCur = (st.tab_url || '').indexOf('courseId=' + x.courseid) >= 0;
+    return {
+      plat: cur,
+      id: x.courseid,
+      name: x.name,
+      teacher: (x.teacher && x.teacher !== '') ? x.teacher : '—',
+      done,
+      total: isCur && st.course ? st.course.sections_total : null,
+      st: 'pending',
+      upd: m.updated ? m.updated.slice(5, 10) : '还没开始'
+    };
+  });
+  /* 名单里没有、但确实有任务/学习记录的课也补进来，不能漏掉课程 */
+  (st.task_groups || []).forEach(g=>{
+    const k = String(g.key || '');
+    if (!k || k === 'default' || seen.has(k)) return;
+    seen.add(k);
+    const m = memAll[k] || {};
+    const tks = taskGroupsOf({task_groups: [g]})[0] || g;
+    const done = (tks.tasks || []).filter(x=>x.state==='done').length;
+    rows.push({
+      plat: cur,
+      id: k,
+      name: groupNameOf(g),
+      teacher: (m.teacher && m.teacher !== '') ? m.teacher : '—',
+      done,
+      total: null,
+      st: 'pending',
+      upd: m.updated ? m.updated.slice(5, 10) : '还没开始'
+    });
+  });
+  Object.keys(memAll).forEach(k=>{
+    if (k === 'default' || seen.has(k)) return;
+    const m = memAll[k] || {};
+    const done = Object.keys(m.done_sections || {}).length;
+    if (!done) return;
+    seen.add(k);
+    rows.push({
+      plat: cur,
+      id: k,
+      name: '课程 ' + k,
+      teacher: '—',
+      done,
+      total: null,
+      st: 'pending',
+      upd: m.updated ? m.updated.slice(5, 10) : '还没开始'
+    });
+  });
+  return rows;
+}
+function renderStale(){
+  if (!V) V = {plat:'chaoxing', s:{running:false, needs_login:false,
+    video:{exists:false}, quiz:{active:false}, course:{}, session:{},
+    tasks:[], events:[], os:'macos'}};
+  renderPills(cur); renderHero(V); pipTick();
+}
+async function liveLoop(){
+  let st = null;
+  try{
+    st = await (await fetch('/status.json?t=' + Date.now(), {cache:'no-store'})).json();
+  }catch(e){}
+  if (st && Date.now() - liveData.coursesAt > 5000){
+    liveData.coursesAt = Date.now();
+    try{ liveData.courses = await (await fetch('/courses.json', {cache:'no-store'})).json(); }catch(e){}
+    try{ liveData.memory = await (await fetch('/memory.json', {cache:'no-store'})).json(); }catch(e){}
+    try{ liveData.names = await (await fetch('/course_names.json', {cache:'no-store'})).json(); }catch(e){}
+  }
+  LIVE_STALE = !st || !st.ts || (Date.now()/1000 - st.ts > 15);
+  if (!LIVE_STALE){
+    let td = null;
+    try{ td = await (await fetch('/tasks.json?t=' + Date.now(), {cache:'no-store'})).json(); }catch(e){}
+    if (td && td.tasks && td.tasks.length) st.tasks = td.tasks;
+    if (td && td.groups && td.groups.length) st.task_groups = td.groups;
+    const hit = matchCourse(st);
+    /* 当前刷的是哪家：驱动直接给 platform_key；老版本没有这个字段时才退回按域名猜 */
+    const key = st.platform_key
+              || ADAPTER[(st.adapter || '').toLowerCase()]
+              || 'chaoxing';
+    if (!PLATS[key]) PLATS[key] = {name: st.platform || key, color:'#8b919c', rate: st.rate_target || 1};
+    RUNNING_COURSE[key] = hit ? hit.name : '当前课程';
+    cur = key;
+    COURSES.splice(0, COURSES.length, ...liveCourses(st));
+    V = {plat: key, s: st};
+    keepSave();
+    renderPills(key); renderHero(V); renderDetail(); pipTick();
+    keepRestore();
+    fitSoon();
+    setTimeout(keepRestore, 120); /* 高度对齐跑完后补一次，防抖动收走位置 */
+  } else {
+    keepSave(); renderStale(); keepRestore();
+  }
+  setTimeout(liveLoop, 1000);
+}
+
+/* ---------- 启动：能连上驱动就是实盘，连不上就是演示 ---------- */
+(async () => {
+  let ok = false;
+  try{
+    const r = await fetch('/status.json?t=' + Date.now(), {cache:'no-store'});
+    ok = r.ok;
+  }catch(e){}
+  MODE = ok ? 'live' : 'demo';
+  scnsRow.hidden = ok;
+  if (ok){
+    liveLoop();
+  } else {
+    applyDemo('chaoxing');
+  }
+})();
+</script>
+</body>
+</html>

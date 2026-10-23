@@ -1,0 +1,10 @@
+/* 官方 OpenAI Apps SDK UI 样式（原样取自 @openai/apps-sdk-ui 0.2.x dist）
+   顺序与官方 index.css 一致，去掉了 Tailwind 的 @theme 工具层与 katex。 */
+@import "./base.css";
+@import "./variables-primitive.css";
+@import "./variables-semantic.css";
+@import "./variables-components.css";
+@import "./globals.css";
+@import "./components/button.css";
+@import "./components/badge.css";
+@import "./components/textlink.css";

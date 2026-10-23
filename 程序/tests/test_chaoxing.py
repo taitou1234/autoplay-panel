@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""学习通适配器离线验证。
+
+思路：本地起一个 http 服务托管模拟学习通三层 iframe 的页面，headless Edge 打开 harness.html，
+把 platforms/chaoxing.py 里每段 JS 在**真实的对应 frame** 里跑一遍，结果写进 DOM，
+最后由 `--dump-dom` 抓回来。不依赖 CDP（这里只需要验证选择器/JS 逻辑）。
+
+用法：python3 tests/test_chaoxing.py
+"""
+import http.server
+import json
+import os
+import re
+import socketserver
+import subprocess
+import sys
+import threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+FIXTURE = os.path.join(HERE, "fixture")
+sys.path.insert(0, ROOT)
+
+from platforms.chaoxing import ChaoxingAdapter as CX  # noqa: E402
+
+EDGE = "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+
+ATTRS = ["STATUS_JS", "QUIZ_STATUS_JS", "LOGIN_JS", "PROGRESS_JS", "MEMORY_JS", "NEXT_JS",
+         "CLICK_VIDEO_JS", "CLICK_FIRST_SECTION_JS", "PROMPT_JS", "RESUME_JS", "QUIZ_JS"]
+
+HARNESS = r"""<!doctype html><html><head><meta charset="utf-8"><title>cx-test</title>
+<style>body{font:14px/1.5 -apple-system,monospace}#out{white-space:pre}</style></head><body>
+<pre id="out">running…</pre>
+<div class="prev_ul"><ul><li class="on">1.1 视频</li><li>文档</li><li>章节测验</li></ul></div>
+<div class="chapter_head"><h2 class="xs_head_name">已完成任务点: <span>1</span>/3</h2></div>
+<div id="coursetree">
+  <div class="posCatalog_level">第一讲</div>
+  <div class="posCatalog_select" id="cur1">
+    <span class="posCatalog_name" title="绪论"><em class="posCatalog_sbar">1.1</em> 绪论</span>
+  </div>
+  <div class="posCatalog_select posCatalog_active" id="cur2">
+    <span class="posCatalog_name" title="基本概念"><em class="posCatalog_sbar">1.2</em> 基本概念</span>
+    <input type="hidden" value="1" class="jobUnfinishCount">
+    <span class="catalog_points_yi"><span class="orangeNew">1</span></span>
+  </div>
+  <div class="posCatalog_select" id="cur3">
+    <span class="posCatalog_name" title="章节测验"><em class="posCatalog_sbar">1.3</em> 章节测验</span>
+    <input type="hidden" value="1" class="jobUnfinishCount">
+    <span class="catalog_points_yi"><span class="orangeNew">1</span></span>
+  </div>
+</div>
+<div id="prevNextFocus" class="prevNextFocus clearfix"><div id="prevNextFocusNext" class="prev_next next">下一节</div></div>
+<iframe id="iframe" src="mid.html" style="width:900px;height:520px"></iframe>
+<script>
+var JS = __JS__;
+var out = [], fails = 0, dones = 0;
+function say(ok, name, detail) {
+  if (!ok) fails++;
+  out.push((ok ? "PASS  " : "FAIL  ") + name + (detail === undefined ? "" : "  -> " + JSON.stringify(detail)));
+  document.getElementById("out").textContent = out.join("\n");
+}
+function check(name, ok, detail) { say(ok, name, detail); }
+function r(win, expr) { return win.eval("(" + expr + ")"); }
+function run(win, code) { return win.eval(code); }
+function getFrame(win, sel) {
+  var f = win.document.querySelector(sel);
+  return f ? f.contentWindow : null;
+}
+function clickAt(doc, x, y) {
+  var el = doc.elementFromPoint(x, y);
+  if (!el) return null;
+  (el.closest("div,span,a,i") || el).click();
+  return el.id || el.className || el.tagName;
+}
+
+function boot() {
+  var top_ = window;
+  var mid = getFrame(top_, "#iframe");
+  var vid = mid ? getFrame(mid, ".ans-insertvideo-online") : null;
+  if (!vid || !vid.document.getElementById("video_html5_api")) {
+    document.title = "not-ready"; setTimeout(boot, 300); return;
+  }
+  try { runAll(top_, mid, vid); } catch (e) { check("脚本异常", false, String(e)); }
+  document.title = fails ? "FAIL:" + fails : "OK";
+  document.getElementById("out").textContent = out.join("\n") + "\nDONE";
+}
+
+function runAll(top_, mid, vid) {
+  // 1 顶层：无视频
+  check("顶层 STATUS 返回 null", r(top_, JS.STATUS_JS) === null);
+  check("LOGIN_JS = false", r(top_, JS.LOGIN_JS) === false, r(top_, JS.LOGIN_JS));
+
+  // 2 目录树
+  var prog = JSON.parse(r(top_, JS.PROGRESS_JS));
+  check("sections_total=3", prog.sections_total === 3, prog);
+  check("sections_done=1", prog.sections_done === 1, prog);
+  check("overall_pct=33", prog.overall_pct === 33, prog);
+  var mem = JSON.parse(r(top_, JS.MEMORY_JS));
+  check("memory 3 个节点", mem.sections.length === 3, mem.sections);
+  check("节点1 done", mem.sections[0].done === true);
+  check("节点2 undone", mem.sections[1].done === false);
+  check("current 命中 active 节点", mem.current.indexOf("1.2") === 0, mem.current);
+
+  // 3 导航
+  var nx = r(top_, JS.NEXT_JS);
+  check("NEXT 命中 #prevNextFocusNext", nx && nx.info === "next-button", nx);
+  var cv = r(top_, JS.CLICK_VIDEO_JS);
+  check("CLICK_VIDEO 命中'视频'标签", cv && cv.info === "tab-video", cv);
+
+  // 4 视频在第三层
+  var st = r(vid, JS.STATUS_JS);
+  check("最内层 STATUS 有 video", st && typeof st === "object", st);
+  if (!st) return;
+  ["paused", "ended", "t", "d", "rate", "muted"].forEach(function (k) {
+    check("status." + k + " 存在", Object.prototype.hasOwnProperty.call(st, k), st);
+  });
+  check("duration=600", st.d === 600, st);
+  check("ended=false", st.ended === false, st);
+
+  // 5 倍速 / 静音
+  run(vid, JS.RATE_JS.replace("%s", "1.5"));
+  var st2 = r(vid, JS.STATUS_JS);
+  check("playbackRate=1.5", Math.abs(st2.rate - 1.5) < 0.01, st2.rate);
+  run(vid, JS.MUTE_JS);
+  check("muted=true", r(vid, JS.STATUS_JS).muted === true);
+
+  // 6 弹题
+  vid.__showQuiz();
+  var qs = r(vid, JS.QUIZ_STATUS_JS);
+  check("QUIZ_STATUS active/question", qs.active === true && qs.kind === "question", qs);
+  var c1 = r(vid, JS.QUIZ_JS);
+  check("第一次给选项坐标", !!(c1 && typeof c1.x === "number"), c1);
+  var hit1 = c1 ? clickAt(vid.document, c1.x, c1.y) : null;
+  check("坐标落在选项上", (vid.__opts || []).length === 1, { hit: hit1, opts: vid.__opts });
+  var c2 = r(vid, JS.QUIZ_JS);
+  check("第二次给提交按钮", !!(c2 && typeof c2.x === "number"), c2);
+  var hit2 = c2 ? clickAt(vid.document, c2.x, c2.y) : null;
+  check("提交被点一次", (vid.__submitted || 0) === 1, { hit: hit2, n: vid.__submitted });
+  vid.__hideQuiz();
+
+  // 7 完成判定
+  vid.__t = 599;
+  check("599/600 判 ended", r(vid, JS.STATUS_JS).ended === true);
+
+  // 8 注入脚本
+  try {
+    vid.eval(JS.INJECT);
+    check("inject_chx.js 在视频 frame 执行成功", vid.__CX_AP === true);
+    check("inject 屏蔽了 visibilitychange", (function () {
+      try { vid.document.addEventListener("visibilitychange", function () {}); return true; }
+      catch (e) { return false; }
+    })());
+    check("visibilityState 伪装成 visible", vid.document.visibilityState === "visible");
+  } catch (e) {
+    check("inject_chx.js 执行", false, String(e));
+  }
+}
+
+window.addEventListener("load", function () { setTimeout(boot, 1200); });
+</script></body></html>
+"""
+
+
+def serve():
+    os.chdir(FIXTURE)
+    handler = http.server.SimpleHTTPRequestHandler
+
+    class Quiet(handler):
+        def log_message(self, *a):
+            pass
+
+    srv = socketserver.TCPServer(("127.0.0.1", 0), Quiet)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, port
+
+
+def main():
+    payload = {a: getattr(CX, a) for a in ATTRS}
+    payload["RATE_JS"] = CX.RATE_JS
+    payload["MUTE_JS"] = CX.MUTE_JS
+    payload["INJECT"] = open(os.path.join(ROOT, "inject_chx.js"), encoding="utf-8").read()
+    html = HARNESS.replace("__JS__", json.dumps(payload, ensure_ascii=False))
+    with open(os.path.join(FIXTURE, "harness.html"), "w", encoding="utf-8") as f:
+        f.write(html)
+
+    srv, port = serve()
+    url = "http://127.0.0.1:%d/harness.html" % port
+    proc = subprocess.run([EDGE, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
+                           "--virtual-time-budget=12000", "--dump-dom", url],
+                          capture_output=True, text=True, timeout=90)
+    srv.shutdown()
+    dom = proc.stdout or ""
+    m = re.search(r"<pre id=\"out\">(.*?)</pre>", dom, re.S)
+    text = (m.group(1) if m else dom).replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&")
+    print(text)
+    fails = len(re.findall(r"^FAIL", text, re.M))
+    if "DONE" not in text:
+        print("\n!! harness 没跑完（页面可能没加载出来）")
+        return 2
+    print("\n结果：%s" % ("全部通过" if fails == 0 else "失败 %d 项" % fails))
+    return 0 if fails == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

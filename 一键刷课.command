@@ -1,0 +1,94 @@
+#!/bin/bash
+# ============================================================
+# 【双击运行】Mac 一键启动 · 与 Windows 一键刷课.bat 同一套逻辑
+#   统一入口 launcher.py 负责三件事:调试浏览器 + 看板 + 驱动。
+#   启动时会把「优课」和「学习通」两个页面都开好;
+#   刷哪家在看板上点平台按钮 —— 驱动自己切过去,不用重启、不用带参数。
+#   - 已在跑就不重复起,不打断刷课进度
+#   - 看板固定用 Edge 打开(不走 Safari)
+#   - 调试浏览器配置: ~/Library/Application Support/autoplay-debug-profile
+#     (与 Windows 完全一致;第一次要在这个新窗口里登一次,之后记住)
+# ============================================================
+ROOT="$(cd "$(dirname "$0")" && pwd)"   # 脚本在哪个文件夹,程序就在旁边的「程序」里(换电脑/改名都能跑)
+cd "$ROOT/程序" || { echo "找不到「程序」文件夹: $ROOT/程序"; read -r _; exit 1; }
+EPORT=9222
+WPORT=8787
+DASH="http://127.0.0.1:$WPORT/"
+PLAT="uooc"
+case "$1" in chaoxing|学习通) PLAT="chaoxing";; esac
+EDGEBIN="/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+LOG="$ROOT/程序/launcher.log"
+
+echo "========== 挂机助手 · Mac 一键启动 =========="
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "❌ 没找到 python3。请先安装 Python 3.9+"
+  echo "   下载: https://www.python.org/downloads/macos/"
+  read -r _; exit 1
+fi
+
+open_dash() {
+  if [ -x "$EDGEBIN" ]; then
+    # 用平时那个 Edge(默认配置)开新窗口,不污染刷课专用窗口
+    nohup "$EDGEBIN" --new-window "$DASH" >/dev/null 2>&1 &
+    disown
+  else
+    open "$DASH" >/dev/null 2>&1
+  fi
+}
+
+# ---------- 1) 看板已在跑:只补调试浏览器和看板窗口,收工 ----------
+if curl -s --max-time 1 "$DASH" >/dev/null 2>&1; then
+  echo "[1/2] 看板已在运行,不重复起"
+  if curl -s --max-time 2 "http://127.0.0.1:$EPORT/json/version" >/dev/null 2>&1; then
+    echo "[2/2] 调试浏览器已就绪"
+  else
+    echo "[2/2] 调试浏览器没开,补开..."
+    python3 - "$PLAT" <<'PYEOF'
+import sys
+import launcher
+plat = sys.argv[1] if len(sys.argv) > 1 else "uooc"
+launcher.ensure_browser(launcher.HOME_URL.get(plat, launcher.HOME_URL["uooc"]))
+PYEOF
+  fi
+  open_dash
+  echo ""
+  echo "✅ 全部就绪。看板: $DASH"
+  echo "(本窗口 3 秒后自动关闭)"
+  sleep 3
+  exit 0
+fi
+
+# ---------- 2) 冷启动:后台起统一入口 ----------
+echo "[1/2] 启动(会自己开一个独立的调试浏览器窗口)..."
+AUTOPLAY_OPEN_PANEL=0 AUTOPLAY_PLATFORM="$PLAT" \
+  nohup python3 launcher.py --platform "$PLAT" > "$LOG" 2>&1 &
+disown
+
+ok=0
+for i in $(seq 1 40); do
+  curl -s --max-time 1 "$DASH" >/dev/null 2>&1 && { ok=1; break; }
+  sleep 1
+done
+
+echo "[2/2] 检查启动结果..."
+if [ "$ok" = "1" ]; then
+  open_dash
+  echo ""
+  echo "✅ 全部就绪。接下来:"
+  echo "   1. 在新弹出的那个专用浏览器窗口里登录(优课 / 学习通,两家都开好了)"
+  echo "   2. 进到某一节课的播放页(不是课程目录页)"
+  echo "   3. 看板上点「开始刷课」: $DASH"
+  echo "      要换平台就点看板顶部的「优课 / 学习通」按钮,会自动切过去"
+  echo "   关掉本终端不影响后台。日志: $LOG"
+  echo ""
+  echo "(本窗口 3 秒后自动关闭)"
+  sleep 3
+  exit 0
+fi
+
+echo "❌ 40 秒内没起来。日志最后 25 行:"
+tail -25 "$LOG" 2>/dev/null
+echo "(完整日志: $LOG)按回车关闭本窗口"
+read -r _
+exit 1

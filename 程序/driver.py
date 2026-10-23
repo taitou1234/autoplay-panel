@@ -1,0 +1,2057 @@
+#!/usr/bin/env python3
+"""UOOC auto-resume / auto-continue driver.
+
+Connects to Edge (--remote-debugging-port=9222), injects a resume script, polls
+the video, performs TRUSTED (isTrusted=true) CDP clicks to resume playback,
+dismiss prompts, handle quiz popups and advance to the next section.
+
+Also writes status.json for the local dashboard."""
+import os, sys, time, json, random, collections, re
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cdp import connect, list_targets
+from platforms import get_adapter, all_adapters, get_by_key, key_of, detect
+import sysplat
+import netnotify
+
+try:                  # 版本号以 程序/version.py 为准
+    import version as _v
+    APP_VERSION = _v.VERSION
+except Exception:
+    APP_VERSION = "1.0.0"
+
+PORT = 9222
+HOME_URL = {"uooc": "https://www.uooc.net.cn/",
+            "chaoxing": "https://mooc1.chaoxing.com/"}
+HERE = sysplat.app_dir()      # 数据/日志目录（打包后=exe 同级目录）
+RES = sysplat.res_dir()       # 只读资源目录（inject_*.js 等）
+STATUS_PATH = os.path.join(HERE, "status.json")
+MEMORY_PATH = os.path.join(HERE, "progress.json")
+PERSIST_PATH = os.path.join(HERE, "memory.json")
+TASKS_PATH = os.path.join(HERE, "tasks.json")
+CONTROL_PATH = os.path.join(HERE, "control.json")
+# 阅读类任务（拓展阅读/文档）最多原地挂这么久，超时就放弃等待并跳过（可通过环境变量调）：
+READING_MAX = int(os.environ.get("READING_MAX_MINUTES", "25")) * 60
+READ_RE = None  # 阅读类任务名匹配，_bind_adapter 时按适配器设置
+VERIFY_TIMEOUT = 45          # seconds to wait for the platform to confirm completion
+QUIZ_RE = re.compile(r"测验|作业|考试|测试")
+_CTL = {"paused": False, "reason": "", "seen": 0}
+EVENTS = collections.deque(maxlen=12)
+STARTED_AT = time.time()
+_LOOP = {"n": 0, "vid_ctx": None}
+
+# ---- 平台适配（uooc / chaoxing）------------------------------------------------
+ADP = None
+GUARD = "__UOOC_AP"
+KEYWORD = "uooc.net.cn"
+INJECT = "1"
+STATUS_JS = "null"
+QUIZ_STATUS_JS = "null"
+LOGIN_JS = "false"
+PROGRESS_JS = "null"
+MEMORY_JS = "null"
+NEXT_JS = "null"
+CLICK_VIDEO_JS = "null"
+CLICK_FIRST_SECTION_JS = "null"
+PROMPT_JS = "null"
+RESUME_JS = "null"
+SPEED_JS = "null"
+QUIZ_JS = "null"
+ALERT_JS = "null"
+
+
+def _bind_adapter(adp):
+    """把适配器里的页面 JS / 关键字绑到模块全局，主循环只认这些全局。"""
+    global ADP, GUARD, KEYWORD, INJECT, QUIZ_RE, ALERT_JS
+    global STATUS_JS, QUIZ_STATUS_JS, LOGIN_JS, PROGRESS_JS, MEMORY_JS, NEXT_JS
+    global CLICK_VIDEO_JS, CLICK_FIRST_SECTION_JS, PROMPT_JS, RESUME_JS, SPEED_JS, QUIZ_JS, READ_RE
+    global SCROLL_PDF_JS
+    ADP = adp
+    GUARD = adp.guard
+    KEYWORD = adp.keyword
+    INJECT = adp.inject_text(RES)
+    STATUS_JS = adp.STATUS_JS
+    QUIZ_STATUS_JS = adp.QUIZ_STATUS_JS
+    LOGIN_JS = adp.LOGIN_JS
+    PROGRESS_JS = adp.PROGRESS_JS
+    MEMORY_JS = adp.MEMORY_JS
+    NEXT_JS = adp.NEXT_JS
+    CLICK_VIDEO_JS = adp.CLICK_VIDEO_JS
+    CLICK_FIRST_SECTION_JS = adp.CLICK_FIRST_SECTION_JS
+    SCROLL_PDF_JS = getattr(adp, "SCROLL_PDF_JS", "1")
+    PROMPT_JS = adp.PROMPT_JS
+    RESUME_JS = adp.RESUME_JS
+    SPEED_JS = adp.SPEED_JS
+    QUIZ_JS = adp.QUIZ_JS
+    ALERT_JS = getattr(adp, "ALERT_JS", "null")
+    QUIZ_RE = re.compile(adp.quiz_re)
+    rr = (getattr(adp, "reading_re", "") or "").strip()
+    READ_RE = re.compile(rr) if rr else None
+    _LOOP["vid_ctx"] = None
+    _LOOP["platform"] = adp.name
+    return adp
+
+
+def _title():
+    return (ADP.name if ADP else "优课") + "挂机"
+
+
+def _eval_video(cdp, expr, byref=True):
+    """在“视频所在 frame”里求值。
+
+    单页平台（优课）vid_ctx 恒为 None，走默认 context，跟改造前完全一致；
+    iframe 平台（学习通）用记录下来的 contextId，context 失效时自动退回默认。
+    """
+    cid = _LOOP.get("vid_ctx")
+    if cid is not None:
+        try:
+            return cdp.call("Runtime.evaluate",
+                            {"expression": expr, "contextId": cid, "returnByValue": byref})
+        except Exception:
+            _LOOP["vid_ctx"] = None
+    return cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": byref})
+
+
+def _eval_reader(cdp, expr):
+    """在阅读器（pan-yz 跨域 frame）里求值：从 frame 树里找 pan-yz，开隔离世界执行。"""
+    try:
+        cdp.call("Page.enable")
+        tre = cdp.call("Page.getFrameTree")
+        frs = []
+
+        def walk(n):
+            f = n["frame"]
+            frs.append((f.get("id"), f.get("url") or ""))
+            for ch in (n.get("childFrames") or []):
+                walk(ch)
+
+        walk(tre["frameTree"])
+        for fid, u in frs:
+            if u and "pan-yz" in u:
+                w = cdp.call("Page.createIsolatedWorld", {"frameId": fid, "grantUniversalAccess": True})
+                return cdp.call("Runtime.evaluate",
+                                {"expression": expr, "contextId": w["executionContextId"],
+                                 "returnByValue": True})
+    except Exception:
+        pass
+    return None
+
+
+def _eval_pdf_module(cdp, expr):
+    """在 ananas PDF 模块 frame 里执行表达式。
+
+    其内部 #panView iframe 经 document.domain 放行后可拿到 contentDocument，
+    直接 documentElement.scrollTop 滚到底（实测有效，参考 uxuescript handlePDF）。
+    """
+    try:
+        cdp.call("Page.enable")
+        tre = cdp.call("Page.getFrameTree")
+        frs = []
+
+        def walk(n):
+            f = n["frame"]
+            frs.append((f.get("id"), f.get("url") or ""))
+            for ch in (n.get("childFrames") or []):
+                walk(ch)
+
+        walk(tre["frameTree"])
+        for fid, u in frs:
+            if u and ("ananas/modules/pdf" in u or "ananas/modules/doc" in u):
+                w = cdp.call("Page.createIsolatedWorld", {"frameId": fid})
+                return cdp.call("Runtime.evaluate",
+                                {"expression": expr, "contextId": w["executionContextId"],
+                                 "returnByValue": True})
+    except Exception:
+        pass
+    return None
+
+
+def _eval_first_frame(cdp, expr):
+    """在整棵 frame 树的每个 frame 里建隔离世界执行，返回第一个非空结果。
+
+    用于分诊（这一节到底是视频还是测验/文档）：跨域 iframe 拿不到
+    contentDocument，但隔离世界总能进。出错/全空返回 None。
+    """
+    try:
+        cdp.call("Page.enable")
+        tre = cdp.call("Page.getFrameTree")
+        frs = []
+
+        def walk(n):
+            f = n["frame"]
+            frs.append((f.get("id"), f.get("url") or ""))
+            for ch in (n.get("childFrames") or []):
+                walk(ch)
+
+        walk(tre["frameTree"])
+        for fid, u in frs:
+            try:
+                w = cdp.call("Page.createIsolatedWorld", {"frameId": fid})
+                r = cdp.call("Runtime.evaluate",
+                             {"expression": expr, "contextId": w["executionContextId"],
+                              "returnByValue": True})
+                v = (r or {}).get("result", {}).get("value")
+                if v:
+                    return v
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return None
+
+
+def _task_kind(cdp):
+    """分诊：当前小节里实际是什么。'video'=视频 'work'/'quiz'=测验作业 'doc'=文档 其他回空串。"""
+    js = getattr(ADP, "TASK_KIND_JS", None)
+    if not js or js.strip() == "null":
+        return ""
+    return _eval_first_frame(cdp, js) or ""
+
+
+def _active_section(cdp):
+    """当前激活小节的名字和完成状态（读顶层目录，出错返回空串）。"""
+    try:
+        r = cdp.call("Runtime.evaluate", {"expression": MEMORY_JS, "returnByValue": True})
+        v = (r or {}).get("result", {}).get("value")
+        if isinstance(v, str) and v:
+            v = json.loads(v)
+        if isinstance(v, dict):
+            return (v.get("current") or ""), bool(v.get("current_done"))
+    except Exception:
+        pass
+    return "", False
+
+
+
+
+
+# memory: current section + finished state of each visible section
+
+
+
+# when a chapter row is active/expanded, click its first section (11.1 etc.)
+
+
+
+# video.js native speed menu: click the '2倍' item, or the rate button to open the menu
+
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def emit(action):
+    EVENTS.appendleft({"t": time.strftime("%H:%M:%S"), "a": action})
+    _LOOP["last_action"] = action
+    _LOOP["last_action_ts"] = time.time()
+
+
+# ---- 播放真相 -----------------------------------------------------------------
+# `paused` 和 `playbackRate` 都会撒谎：视频元素可以 paused=false、rate=1.5，
+# 实际 currentTime 一秒都不走（媒体管线卡死时就是这样）。唯一可信的证据是
+# currentTime 真的在增长。看板上"播放中 / 1.5x"必须由这里说了算。
+_TRUTH = collections.deque(maxlen=10)
+PLAY_STATE_WORDS = {"playing": "播放中", "stalled": "画面卡住", "paused": "视频被暂停",
+                    "loading": "视频加载中", "ended": "本节播完", "novideo": "没有视频"}
+
+
+def truth_update(st, reset=False):
+    """按最近 8 秒 currentTime 的实际增长判断状态。
+
+    返回 (state, speed)：speed 是实测每秒推进几秒（不是设定的 playbackRate）。
+    """
+    if reset:
+        _TRUTH.clear()
+        return "novideo", 0.0
+    now = time.time()
+    if not st:
+        return "novideo", 0.0
+    if st.get("ended"):
+        return "ended", 0.0
+    t = st.get("t")
+    if t is None:
+        return "novideo", 0.0
+    _TRUTH.append((now, float(t), bool(st.get("paused"))))
+    if len(_TRUTH) < 2:
+        return ("paused" if st.get("paused") else "loading"), 0.0
+    while len(_TRUTH) > 2 and now - _TRUTH[0][0] > 8:
+        _TRUTH.popleft()
+    span = _TRUTH[-1][0] - _TRUTH[0][0]
+    moved = _TRUTH[-1][1] - _TRUTH[0][1]
+    if span < 1.0:
+        return ("paused" if st.get("paused") else "loading"), 0.0
+    if moved >= 0.6:
+        return "playing", max(0.0, moved / span)
+    if st.get("paused"):
+        return "paused", 0.0
+    if not st.get("d"):
+        return "loading", 0.0
+    return "stalled", 0.0
+
+
+def write_status(extra=None):
+    st = {
+        "running": _LOOP.get("running", True),
+        "pid": os.getpid(),
+        "ts": time.time(),
+        "ts_str": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "started_at": time.strftime("%H:%M:%S", time.localtime(STARTED_AT)),
+        "loop": _LOOP["n"],
+        "connected": _LOOP.get("connected", False),
+        "tab_url": _LOOP.get("tab_url", ""),
+        "platform": _LOOP.get("platform", (ADP.name if ADP else "")),
+        "platform_key": _LOOP.get("platform_key", ""),
+        "tabs": _LOOP.get("tabs", {}),
+        "tab_list": _LOOP.get("tab_list", []),
+        "adapter": (getattr(ADP, "keyword", "") if ADP else ""),
+        "rate_target": (ADP.rate if ADP else None),
+        # 实测出来的真相，前端只认这两个字段，不再自己猜
+        "play_state": _LOOP.get("play_state", ""),
+        "play_word": PLAY_STATE_WORDS.get(_LOOP.get("play_state", ""), ""),
+        "x_speed": round(_LOOP.get("x_speed", 0.0), 2),
+        "os": ("windows" if sysplat.IS_WIN else ("macos" if sysplat.IS_MAC else "linux")),
+        "video": _LOOP.get("video", {"exists": False}),
+        "quiz": _LOOP.get("quiz", {"active": False, "kind": None}),
+        "needs_login": _LOOP.get("needs_login", False),
+        "alert": _LOOP.get("alert"),
+        "rest_until": _LOOP.get("rest_until", 0),
+        "paused": _CTL["paused"],
+        "pause_reason": _CTL["reason"],
+        "tasks": _LOOP.get("tasks", []),
+        "task_groups": _LOOP.get("task_groups", []),
+        "failures": _LOOP.get("failures", {}),
+        "course": _LOOP.get("course"),
+        "course_name": _LOOP.get("course_name", ""),
+        "memory": _LOOP.get("memory"),
+        "session": {"elapsed_sec": int(time.time() - STARTED_AT),
+                    "videos_done": _LOOP.get("videos_done", 0),
+                    "switched": _LOOP.get("switched", 0)},
+        "last_action": _LOOP.get("last_action", ""),
+        "last_action_ts": _LOOP.get("last_action_ts", 0),
+        "events": list(EVENTS),
+    }
+    if extra:
+        st.update(extra)
+    try:
+        tmp = STATUS_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f, ensure_ascii=False)
+        sysplat.replace_retry(tmp, STATUS_PATH)
+    except Exception:
+        pass
+
+
+def read_control():
+    try:
+        with open(CONTROL_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        ts = float(d.get("ts", 0))
+        if ts > _CTL["seen"]:
+            _CTL["seen"] = ts
+            return d.get("cmd")
+    except Exception:
+        pass
+    return None
+
+
+def notify(title, msg):
+    """桌面通知（macOS osascript / Windows toast）；失败静默，不影响主循环。"""
+    sysplat.notify(title, msg)
+
+
+def push(title, msg, level="info"):
+    """桌面 + 手机一起发。level: info / warn / alert（alert 会穿透专注模式）。
+
+    手机这头完全取决于 notify.json 里填了哪个通道；没填就只弹桌面。
+    任何失败都吞掉 —— 通知不能反过来搞挂刷课。
+    """
+    try:
+        notify(_title(), msg)
+    except Exception:
+        pass
+    try:
+        pname = ADP.name if ADP else ""
+        head = "挂机助手 · " + pname if pname else "挂机助手"
+        netnotify.send("%s · %s" % (head, title), msg, level=level)
+    except Exception:
+        pass
+
+
+# 拦截页在子 frame 里的 URL 特征。2026-10-23 的漏报根因就在这里：
+# 超星 9010 不是弹窗、不换主页面地址，而是把 /antispiderShowVerify.ac 塞进一个 iframe，
+# 主 frame 的 location.href 仍是 studentstudy、innerText 里一个字都没有 9010。
+# 只查主 frame 的写法等于永远抓不到。
+FRAME_ALERT_RE = re.compile(r"antispider|showVerify|processVerify|riskcheck", re.I)
+# 内容区 404：验证码过了之后超星会把内容 iframe 甩到 /visit/courses/list 这种
+# 票据已经过期的地址，外层页面和右侧目录都正常，只有中间视频区显示
+# 「很抱歉，您所浏览的页面不存在！（404）」。整页重载一次就好，不需要人管。
+# 2026-10-23 用户手工输完验证码后踩到，当时驱动只会干等阅读时长。
+FRAME_BROKEN_RE = re.compile(r"visit/courses/list", re.I)
+RELOAD_MAX = 3          # 连续坏最多自动重载几次，再多就转人工，免得无限刷新
+# 子 frame 的 JS 兜底扫描降频用（快路径是 URL，慢路径只防平台改路径）
+_ALERT_SCAN = {"n": 0}
+
+
+def _all_frames(cdp):
+    """当前页面所有 frame 的 (frameId, url)。子 frame 的真实地址只有这里能看到。"""
+    try:
+        t = cdp.call("Page.getFrameTree", timeout=6)
+    except Exception:
+        return []
+    out = []
+
+    def walk(node):
+        f = (node or {}).get("frame") or {}
+        out.append((f.get("id") or "", f.get("url") or ""))
+        for ch in (node.get("childFrames") or []):
+            walk(ch)
+
+    walk((t or {}).get("frameTree") or {})
+    return out
+
+
+def _run_alert_js(cdp, ctx_id=None):
+    """在指定执行上下文（None=主 frame 主世界）跑平台自己的 ALERT_JS。"""
+    try:
+        p = {"expression": ALERT_JS, "returnByValue": True}
+        if ctx_id is not None:
+            p["contextId"] = ctx_id
+        r = cdp.call("Runtime.evaluate", p, timeout=6)
+        v = (r or {}).get("result", {}).get("value")
+        return v if isinstance(v, dict) else None
+    except Exception:
+        return None
+
+
+def check_alert(cdp, contexts=None):
+    """平台有没有把我们拦下来（超星 9010 验证页 / 学习状态异常）。
+
+    返回 dict 就代表"被拦住了"，主循环要整轮什么都不做。
+    探测本身出错一律当成"没被拦"，绝不能让检查动作把主循环弄挂。
+
+    三层判断，从最可靠到兜底：
+      1. frame 树里的 URL —— 子 frame 的 /antispiderShowVerify.ac 只有这里看得到；
+      2. 主 frame 跑 ALERT_JS（平台自己维护的文字规则）；
+      3. 各子 frame 跑 ALERT_JS，防平台换路径（降频，3 轮一次，别拖慢主循环）。
+    """
+    if not ALERT_JS or ALERT_JS == "null":
+        return None
+
+    # 1) URL 认人：不用跨域执行 JS，子 frame 也跑不掉
+    for _fid, _u in _all_frames(cdp):
+        if _u and FRAME_ALERT_RE.search(_u):
+            return {"kind": "verify", "code": "9010",
+                    "text": "操作异常，需要输入图片验证码", "url": _u[:140]}
+
+    # 2) 主 frame 文字兜底
+    v = _run_alert_js(cdp, None)
+    if v:
+        return v
+
+    # 3) 子 frame 兜底：context 由 setup() 收集，这里只挑主世界用
+    _ALERT_SCAN["n"] = (_ALERT_SCAN.get("n") or 0) + 1
+    if contexts and _ALERT_SCAN["n"] % 3 == 0:
+        for cid in list(contexts.keys())[:8]:
+            v = _run_alert_js(cdp, cid)
+            if v:
+                v.setdefault("frame", True)
+                return v
+    return None
+
+
+def check_broken(cdp):
+    """内容区是不是被甩到 404 了。坏了返回那个地址，正常返回 None。
+
+    只认 frame 树里的 URL：正常 studentstudy 页不会嵌 /visit/courses/list，
+    一旦出现就说明验证码回跳把内容区带跑了。
+    """
+    for _fid, _u in _all_frames(cdp):
+        if _u and FRAME_BROKEN_RE.search(_u):
+            return _u
+    return None
+
+
+def grab_shot(cdp, tag="alert"):
+    """把当前页面截一张图存到程序目录 —— 出事之后还能回看现场。
+
+    调试版 CDP 能截图但页面可能已经跳走，所以调用方要尽早调。失败返回空串。
+    """
+    try:
+        r = cdp.call("Page.captureScreenshot", {"format": "png"}, timeout=10)
+        data = (r or {}).get("data")
+        if not data:
+            return ""
+        import base64
+        name = "shot-%s-%s.png" % (tag, time.strftime("%m%d-%H%M%S"))
+        path = os.path.join(HERE, name)
+        with open(path, "wb") as f:
+            f.write(base64.b64decode(data))
+        log("[截图] 已保存:", name)
+        return path
+    except Exception:
+        return ""
+
+
+# 随机停顿的档位（秒）。真人切下一节其实就几秒，只有"去干别的"才会离开几分钟，
+# 所以节间给得很短；休息频率也用节数控制，不是每节都停。
+REST_SECTION = (6, 20)        # 每节之间
+REST_BREAK = (90, 240)        # 阶段性休息 1.5 ~ 4 分钟
+REST_COURSE = (20, 50)        # 换课程之后
+REST_EVERY = (5, 8)           # 每 5~8 节休息一次
+
+
+def schedule_rest(kind="section"):
+    """安排一次停顿（只是写个截止时间，真正的等待在主循环里做）。
+
+    停顿期间仍然每秒刷新状态、照常响应停止/暂停指令，所以随时能叫停。
+    """
+    try:
+        now = time.time()
+        if kind == "course":
+            wait = random.uniform(*REST_COURSE)
+        elif kind == "break":
+            wait = random.uniform(*REST_BREAK)
+        else:
+            cnt = _LOOP.get("_rest_cnt", 0) + 1
+            every = _LOOP.get("_rest_every") or random.randint(*REST_EVERY)
+            _LOOP["_rest_every"] = every
+            if cnt >= every:
+                _LOOP["_rest_cnt"] = 0
+                _LOOP["_rest_every"] = random.randint(*REST_EVERY)
+                wait = random.uniform(*REST_BREAK)
+            else:
+                _LOOP["_rest_cnt"] = cnt
+                wait = random.uniform(*REST_SECTION)
+        _LOOP["rest_until"] = now + wait
+        log("[停顿] %.0f 秒后继续（%s）" % (wait, kind))
+        return wait
+    except Exception:
+        return 0
+
+
+def _course_names():
+    """courses.json 里扫到的课程 courseId -> 名称,外加 course_names.json 手工登记表。"""
+    names = {}
+    try:
+        with open(os.path.join(HERE, "courses.json"), "r", encoding="utf-8") as f:
+            scanned = (json.load(f) or {}).get("scanned", []) or []
+        names = {str(x.get("courseid", "")): (x.get("name") or "") for x in scanned}
+    except Exception:
+        names = {}
+    try:
+        with open(os.path.join(HERE, "course_names.json"), "r", encoding="utf-8") as f:
+            reg = json.load(f) or {}
+        if isinstance(reg, dict):
+            for k, v in reg.items():
+                if isinstance(v, str) and v.strip() and k not in ("说明", "例子"):
+                    names[str(k)] = v.strip()
+    except Exception:
+        pass
+    return names
+
+
+# 从页面上认课名：先按常见位置找，找不到再退回页面标题（学习通的通用标题“学生学习页面”会被拒掉）
+COURSE_NAME_JS = """(function(){
+  var sels = ['.course-name','.course_name','#courseName','.course-title','.coursename',
+              '.courseinfo .name','.crumb .name','.bread .name','.path .name',
+              '#courseTitle','.courseInfo .name','.info .name','.layui-nav .cName'];
+  for (var i=0;i<sels.length;i++){
+    var e = document.querySelector(sels[i]);
+    if (e){ var t = (e.textContent||'').trim(); if (t) return t; }
+  }
+  return (document.title||'').trim();
+})()"""
+
+
+def _cleanup_course_name(t):
+    """标题常带站点后缀（“高等数学 - 优课联盟”），把站点尾巴剥掉。"""
+    t = str(t or "").strip()
+    if not t:
+        return ""
+    parts = re.split(r"\s+[-—|]\s+", t)
+    if len(parts) > 1:
+        if any(re.search(r"优课|学习通|超星|MOOC|mooc|平台|课堂|在线", p) for p in parts[1:]):
+            t = parts[0]
+    return t.strip()
+
+
+def _name_looks_real(s):
+    """像课名：有汉字/字母、不太长、不是纯数字、不含页面杂词。"""
+    s = re.sub(r"\s+", " ", str(s or "")).strip()
+    if not s or len(s) > 60:
+        return ""
+    if re.fullmatch(r"[0-9\s.\-#/·]+", s):
+        return ""
+    if not re.search(r"[\u4e00-\u9fffA-Za-z]", s):
+        return ""
+    if re.search(r"学生学习|挂机|登录|新建标签|播放中|http", s):
+        return ""
+    return s
+
+
+def learn_course_name(cdp, sig):
+    """页面里认出的课名登记到 course_names.json。
+    只填“还没有名字”的键：你手写登记过的名字永远不会被自动覆盖。"""
+    key = str(sig or "")
+    if not key:
+        return
+    try:
+        r = cdp.call("Runtime.evaluate", {"expression": COURSE_NAME_JS, "returnByValue": True})
+        nm = _cleanup_course_name((r or {}).get("result", {}).get("value") or "")
+        nm = _name_looks_real(nm)
+        if not nm:
+            return
+        try:
+            with open(os.path.join(HERE, "course_names.json"), "r", encoding="utf-8") as f:
+                reg = json.load(f) or {}
+        except Exception:
+            reg = {}
+        if not isinstance(reg, dict):
+            reg = {}
+        if reg.get(key) not in (None, ""):
+            return
+        reg[key] = nm
+        tmp = os.path.join(HERE, "course_names.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(reg, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, os.path.join(HERE, "course_names.json"))
+        _LOOP["course_name"] = nm
+        log("[课名] 已从页面识别并登记:", nm, "(" + key + ")")
+        emit("已识别课程名:" + nm)
+    except Exception:
+        pass
+
+
+def _plain_title(s):
+    """标题删掉数字/标点后什么都不剩 = 平台占位项（章节没名字）。"""
+    return re.sub(r"[\d\s.·：:、,\-—_]+", "", str(s or "")) == ""
+
+
+def build_tasks(mem, failures):
+    tasks = []
+    cur = (mem or {}).get("current", "")
+    for s in (mem or {}).get("sections", []) or []:
+        name = s.get("n", "")
+        if s.get("done"):
+            state, reason = "done", ""
+        elif QUIZ_RE.search(name):
+            state, reason = "manual", "测验/作业,需要人工处理"
+        elif name == cur:
+            state, reason = "in_progress", ""
+        elif name in failures:
+            # 只有「平台自己没给名字、驱动又确认加载不出来」的占位项才自动忽略；
+            # 有正经名字的小节哪怕失败过也保留原样，等待重试。
+            if _plain_title(name):
+                state, reason = "ignored", "平台占位项(章节没名字)· 已自动确认忽略"
+            else:
+                state, reason = "failed", failures.get(name, "")
+        else:
+            state, reason = "pending", ""
+        tasks.append({"name": name, "state": state, "reason": reason})
+    return tasks
+
+
+def write_tasks(mem, failures, sig=None, platform=None):
+    """任务按『课程』分组写到 tasks.json,不同课程不串在一起。
+
+    groups 里每项 = 一门课的全部小节(key=courseId,name=课名,platform=平台)。
+    旧版是所有课糊成的一条平表,第一次跑会尽量按 memory 拆回各课,拆不动的
+    进『旧记录』组;之后每门课刷的时候自己那组会整体刷新。
+    """
+    try:
+        names = _course_names()
+        ckey = str(sig or "") or "default"
+        cgroup = {
+            "key": ckey,
+            "name": names.get(str(sig or ""), "") or (_LOOP.get("course_name") or "") or "当前课程",
+            "platform": platform or _LOOP.get("platform", ""),
+            "current": (mem or {}).get("current", ""),
+            "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "tasks": build_tasks(mem, failures),
+        }
+        # quiz/homework sections are never "failed"; they need manual handling
+        for t in cgroup["tasks"]:
+            if QUIZ_RE.search(t.get("name", "")) and t.get("state") == "failed":
+                t["state"] = "manual"
+                t["reason"] = "测验/作业,需要人工处理"
+        old = None
+        try:
+            with open(TASKS_PATH, "r", encoding="utf-8") as f:
+                old = json.load(f) or {}
+        except Exception:
+            old = None
+        groups = []
+        if old and isinstance(old.get("groups"), list):
+            for g in old["groups"]:
+                if isinstance(g, dict) and g.get("key") not in (None, "", cgroup["key"]):
+                    groups.append(g)
+        elif old and old.get("tasks"):  # 旧版平表:按名字对回 memory 里各课,拆不动的留"旧记录"
+            known = {}
+            try:
+                with open(PERSIST_PATH, "r", encoding="utf-8") as f:
+                    for k, c in ((json.load(f) or {}).get("courses", {}) or {}).items():
+                        nms = set(c.get("done_sections", {}) or {}) | set(c.get("failures", {}) or {})
+                        for n in nms:
+                            known.setdefault(n, k)
+            except Exception:
+                pass
+            misc = []
+            for t in old.get("tasks", []) or []:
+                k = known.get(t.get("name", ""))
+                if k:
+                    g = next((g for g in groups if g["key"] == k), None)
+                    if not g:
+                        g = {"key": k, "name": names.get(str(k), "") or "",
+                             "platform": "", "current": "", "updated": old.get("updated", ""),
+                             "tasks": []}
+                        groups.append(g)
+                    g["tasks"].append(t)
+                else:
+                    misc.append(t)
+            # 名字对不上的,再按章节号归:比如“10.6 第10章测验”归到有小节“10.x”的那门课。
+            # 小数编号("1.1")只归到同样用小数编号的组,避免和“1 第一讲”这种课串号。
+            for t in list(misc):
+                m2 = re.match(r"\s*(\d+(?:\.\d+)?)", t.get("name", ""))
+                if not m2:
+                    continue
+                base = m2.group(1).split(".")[0]
+                pat = (r"\s*%s\." % re.escape(base)) if "." in m2.group(1) \
+                    else (r"\s*%s(\s|第)" % re.escape(m2.group(1)))
+                g2 = next((g for g in groups
+                           if g["key"] != "_legacy"
+                           and any(re.match(pat, x.get("name", "")) for x in g.get("tasks", []))), None)
+                if g2 is not None:
+                    if t.get("state") == "in_progress":
+                        t["state"] = "pending"
+                    g2["tasks"].append(t)
+                    misc.remove(t)
+            misc.sort(key=lambda t: t.get("name", ""))
+            if misc:
+                groups.append({"key": "_legacy", "name": "旧记录(没分到课)", "platform": "",
+                               "current": "", "updated": old.get("updated", ""),
+                               "tasks": misc})
+        # 同内容的无名/占位组只留一份（像「当前课程/default」这种陈旧组）。
+        # 比对只看小节名字：占位组的状态总是有过期的，按状态比会漏掉真重复。
+        def _gsig(g):
+            return "|".join(t.get("name", "") for t in g.get("tasks", []))
+        def _placeholder(g):
+            return (not g.get("name")) or g.get("name") == "当前课程" \
+                or str(g.get("key", "")) == "default"
+        seen_sig = set()
+        kept = [None] * len(groups)
+        for idx, g in enumerate(groups):
+            if _placeholder(g):
+                continue
+            seen_sig.add(_gsig(g))
+            kept[idx] = g
+        for idx, g in enumerate(groups):
+            if kept[idx] is None and _placeholder(g):
+                s = _gsig(g)
+                if s not in seen_sig:
+                    seen_sig.add(s)
+                    kept[idx] = g
+        groups = [g for g in kept if g is not None]
+        for g in groups:
+            g.setdefault("name", "")
+            g.setdefault("platform", "")
+            g.setdefault("key", "unknown")
+        # “旧记录”组里,名字已经在某个课程组里出现的,去掉,免得两边都显示
+        lg = next((g for g in groups if g["key"] == "_legacy"), None)
+        if lg:
+            seen = {t.get("name", "") for g in groups if g is not lg for t in g.get("tasks", [])}
+            lg["tasks"] = [t for t in lg.get("tasks", []) if t.get("name", "") not in seen]
+            if not lg["tasks"]:
+                groups.remove(lg)
+        # 当前课排最前,其余按最后更新时间倒序
+        groups.insert(0, cgroup)
+        groups[1:] = sorted(groups[1:], key=lambda g: g.get("updated") or "", reverse=True)
+        flat = [t for g in groups for t in g.get("tasks", [])]
+        failures = {k: v for k, v in (failures or {}).items() if not QUIZ_RE.search(k)}
+        data = {"updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "current": (mem or {}).get("current", ""),
+                "platform": platform or _LOOP.get("platform", ""),
+                "groups": groups,
+                "tasks": flat,
+                "failures": failures}
+        tmp = TASKS_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        sysplat.replace_retry(tmp, TASKS_PATH)
+        _LOOP["tasks"] = flat
+        _LOOP["task_groups"] = groups
+    except Exception:
+        pass
+
+
+def save_memory(sig, href, section, mem, failures):
+    """Per-course memory: last position + completed sections, persisted across restarts."""
+    try:
+        data = {}
+        try:
+            with open(PERSIST_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f) or {}
+        except Exception:
+            data = {}
+        courses = data.setdefault("courses", {})
+        key = sig or "default"
+        c = courses.setdefault(key, {})
+        if section:
+            c["last_section"] = section
+        if href:
+            c["last_hash"] = href
+        c["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        done = c.setdefault("done_sections", {})
+        for s in (mem or {}).get("sections", []) or []:
+            if s.get("done"):
+                done[s.get("n", "")] = True
+        # failures 是全局收集的，直接整份写会让每门课都背上一堆不属于自己的失败记录
+        # （垃圾串课就是这么来的）。只记本课出现过的小节。
+        known = {s.get("n", "") for s in (mem or {}).get("sections", []) or []} | set(done)
+        c["failures"] = {k: v for k, v in (failures or {}).items() if k in known}
+        tmp = PERSIST_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        sysplat.replace_retry(tmp, PERSIST_PATH)
+    except Exception:
+        pass
+
+
+def click(cdp, x, y):
+    x, y = round(float(x), 1), round(float(y), 1)
+    cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+    time.sleep(random.uniform(0.04, 0.12))
+    cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y,
+             "button": "left", "buttons": 1, "clickCount": 1})
+    time.sleep(random.uniform(0.05, 0.11))
+    cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y,
+             "button": "left", "buttons": 0, "clickCount": 1})
+
+
+def setup(cdp, contexts):
+    # 注意：Runtime.executionContextCreated 的 params 形如 {"context": {"id": 3, ...}}，
+    # 早前版本误取 params["id"]，导致 contexts 永远是空的 —— iframe 平台（学习通）因此
+    # 完全无法工作（只在默认 context 里注入）。这里按 CDP 规范取 context.id。
+    def on_ctx(params, obj=None):
+        ctx = (params or {}).get("context") or {}
+        # 只登记主世界。调试工具（Page.createIsolatedWorld 等）会创建 isolated 上下文，
+        # 它们共享同一份 DOM（STATUS_JS 也会命中同一个 <video>），如果把它们记进 contexts，
+        # 暂停/静音/倍速会发到隔离世界——window.__CX_HOLD 标记主世界看不见，暂停会被自动续播脚本秒解除。
+        aux = ctx.get("auxData") or {}
+        if aux.get("type") == "isolated":
+            return
+        cid = ctx.get("id", params.get("id") if params else None)
+        if cid is not None:
+            # 只登记，不要在这里调 cdp.call —— 回调跑在读线程上，同步调用会自己等自己（死锁）。
+            # 注入由主循环统一做（见 main 里的 contexts 遍历）。
+            contexts[cid] = ctx
+
+    def on_destroyed(params, obj=None):
+        params = params or {}
+        contexts.pop(params.get("executionContextId", params.get("id")), None)
+
+    cdp.on("Runtime.executionContextCreated", on_ctx)
+    cdp.on("Runtime.executionContextDestroyed", on_destroyed)
+    cdp.call("Page.enable")
+    cdp.call("Runtime.enable")
+    return on_ctx, on_destroyed
+
+
+def _page_tabs():
+    """调试实例里所有可接管的网页标签（排除看板自身的 127.0.0.1 页面）。"""
+    try:
+        tabs = [t for t in list_targets(PORT) if t.get("type") == "page"]
+    except Exception:
+        return []
+    return [t for t in tabs
+            if not (t.get("url") or "").lower().startswith(("http://127.0.0.1", "http://localhost"))]
+
+
+def tabs_by_platform():
+    """{平台key: [tab, ...]}，只收 URL 认得出平台的标签。"""
+    out = {}
+    for t in _page_tabs():
+        k = detect(t.get("url"))
+        if k:
+            out.setdefault(k, []).append(t)
+    return out
+
+
+def find_tab(platform=None, prefer_url=None):
+    """挑一个可控制的标签页。
+
+    platform 给了就只在那家的标签里挑（没有就返回 None，让调用方决定要不要开一个）；
+    不给就全平台一起挑，命中 url_hints 的优先、再按 prefer_hints 排优先级。
+    prefer_url 是"尽量留在原来的标签页"的提示。
+    """
+    tabs = _page_tabs()
+    if platform:
+        pool = [t for t in tabs if detect(t.get("url")) == platform]
+        prefer = [h.lower() for h in getattr(get_by_key(platform) or object, "prefer_hints", ())]
+    else:
+        hint_list, prefer = [], []
+        for a in all_adapters():
+            hint_list.extend([h.lower() for h in a.url_hints])
+            prefer.extend([h.lower() for h in getattr(a, "prefer_hints", ())])
+        # 只认得出平台的标签页才接管。拿优课的选择器去糊别的站，比"没找到"更糟。
+        pool = [t for t in tabs if any(h in (t.get("url") or "").lower() for h in hint_list)]
+    if not pool:
+        return None
+    if prefer_url:
+        same = [t for t in pool if (t.get("url") or "") == prefer_url]
+        if same:
+            return same[0]
+    pool.sort(key=lambda t: (-sum(1 for p in prefer if p in (t.get("url") or "").lower()),
+                             t.get("url") or ""))
+    return pool[0]
+
+
+PROBE_JS = r"""(function(){
+  if (!window.__AP_HOOK) {
+    window.__AP_HOOK = 1; window.__AP_ACT = 0;
+    ['mousemove','mousedown','keydown','wheel','scroll','touchstart','pointerdown']
+      .forEach(function(e){
+        window.addEventListener(e, function(){ window.__AP_ACT = Date.now(); }, true);
+      });
+  }
+  return JSON.stringify({vis: document.visibilityState, act: window.__AP_ACT || 0});
+})()"""
+
+
+def tab_probe(t):
+    """(是否可见, 距离用户上次在这页操作过了几秒)。
+
+    光看 visibilityState 不够：调试实例开两个窗口时，两个标签都报 visible，
+    所以再挂一个输入探针 —— 真正有人在动的那个才配叫"当前标签"。
+    act 为 0 表示这个页面还没被注入过探针（第一轮），当成很久以前。
+    """
+    try:
+        c = connect(t["webSocketDebuggerUrl"])
+    except Exception:
+        return (False, 1e9)
+    try:
+        r = c.call("Runtime.evaluate", {"expression": PROBE_JS, "returnByValue": True}, timeout=3)
+        v = json.loads((r or {}).get("result", {}).get("value") or "{}")
+        act = v.get("act") or 0
+        age = (time.time() * 1000 - act) / 1000.0 if act else 1e9
+        return (v.get("vis") == "visible", age)
+    except Exception:
+        return (False, 1e9)
+    finally:
+        try:
+            c.ws.sock.close()
+        except Exception:
+            pass
+
+
+def self_activity(cdp):
+    """当前接管的标签页：用户多久以前在这里操作过（秒）。"""
+    try:
+        r = cdp.call("Runtime.evaluate", {"expression": PROBE_JS, "returnByValue": True}, timeout=3)
+        v = json.loads((r or {}).get("result", {}).get("value") or "{}")
+        act = v.get("act") or 0
+        return (time.time() * 1000 - act) / 1000.0 if act else 1e9
+    except Exception:
+        return 1e9
+
+
+def tab_visible(t):
+    """这个标签页是不是用户眼前那个（active tab）。
+
+    CDP 的 /json/list 不给"哪个是激活的"，只能连上去问 visibilityState。
+    连一次几十毫秒，只在需要判断"用户是不是切走了"时才调。
+    """
+    try:
+        c = connect(t["webSocketDebuggerUrl"])
+    except Exception:
+        return False
+    try:
+        r = c.call("Runtime.evaluate", {"expression": "document.visibilityState",
+                                        "returnByValue": True}, timeout=3)
+        return (r or {}).get("result", {}).get("value") == "visible"
+    except Exception:
+        return False
+    finally:
+        try:
+            c.ws.sock.close()
+        except Exception:
+            pass
+
+
+def pick_tab(platform):
+    """在同平台的标签里挑最该刷的那个：用户眼前 > 刷课页 > 目录页。"""
+    pool = [t for t in _page_tabs() if detect(t.get("url")) == platform]
+    if not pool:
+        return None
+    if len(pool) == 1:
+        return pool[0]
+    for t in pool:                       # 用户正看着哪个就刷哪个
+        if tab_visible(t):
+            return t
+    return find_tab(platform=platform)
+
+
+def first_target():
+    """启动时挑第一个要接管的标签页：优先用户眼前那个，其次刷课页。"""
+    tabs = [t for t in _page_tabs() if detect(t.get("url"))]
+    if not tabs:
+        return None
+    if len(tabs) > 1:
+        for t in tabs:
+            if tab_visible(t):
+                return t
+    return find_tab()
+
+
+def open_tab(url):
+    """在调试实例里新开一个标签页（CDP HTTP /json/new，新版必须 PUT）。"""
+    import urllib.request
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for method in ("PUT", "GET"):
+        try:
+            req = urllib.request.Request("http://127.0.0.1:%d/json/new?%s" % (PORT, url),
+                                         method=method)
+            with opener.open(req, timeout=6) as r:
+                if r.status == 200:
+                    log("[标签] 已新开:", url)
+                    return True
+        except Exception:
+            continue
+    log("[标签] /json/new 打不开（浏览器版本限制），请手动在新窗口输入:", url)
+    return False
+
+
+def main():
+    sysplat.fix_console()
+    log("挂机助手 v%s 启动（端口 %d）" % (APP_VERSION, PORT))
+    # 防休眠：macOS 走 caffeinate 子进程，Windows 走 SetThreadExecutionState。
+    if sysplat.prevent_sleep():
+        log("[防休眠] 已持有电源断言（%s）" % sysplat.sleep_state().get("why"))
+    else:
+        log("[防休眠] 获取失败，机器可能休眠导致视频卡住")
+    write_status({"connected": False})
+    target = None
+    for _ in range(40):
+        try:
+            target = first_target()
+        except Exception:
+            pass
+        if target:
+            break
+        time.sleep(1)
+    if not target:
+        log("ERROR: no Edge debug tab reachable on port", PORT)
+        write_status({"connected": False, "error": "no tab"})
+        return
+    cdp = None
+    contexts = {}
+    on_ctx = on_destroyed = None
+
+    def attach(t):
+        """连上标签页 → 按页面 URL 绑平台适配器 → 前置注入。
+
+        切换平台、标签页被关、用户在地址栏换站，全部走这一个入口。
+        """
+        nonlocal cdp, contexts, on_ctx, on_destroyed
+        try:
+            if cdp is not None:
+                cdp.ws.sock.close()
+        except Exception:
+            pass
+        cdp = connect(t["webSocketDebuggerUrl"])
+        contexts = {}
+        on_ctx, on_destroyed = setup(cdp, contexts)
+        adp = get_adapter(t.get("url")) or get_by_key(_LOOP.get("platform_key") or "chaoxing")
+        _bind_adapter(adp)
+        _LOOP["tab_url"] = (t.get("url") or "")[:120]
+        _LOOP["target_id"] = t.get("id")
+        _LOOP["platform"] = adp.name
+        _LOOP["platform_key"] = key_of(adp)
+        _LOOP["vid_ctx"] = None
+        _LOOP.pop("alert", None)      # 换了标签页/平台，旧的拦截状态作废，重新判
+        # 前置注入：每个新文档（含所有 iframe）在页面脚本跑之前就带上我们的脚本。
+        # 学习通播放器是 iframe 里初始化的，晚一步再注入就赶不上剥离 crossorigin。
+        try:
+            cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": INJECT})
+        except Exception as e:
+            log("[注入] 前置注册失败:", e)
+        log("connected tab:", _LOOP["tab_url"][:70])
+        log("[平台] %s  倍速 %.2g  iframe=%s" % (adp.name, adp.rate, adp.needs_iframe))
+        return adp
+
+    def scan_tabs(tabs=None):
+        """刷新"哪几家平台开着 / 具体开了哪几个标签页"给看板用。"""
+        try:
+            tabs = tabs if tabs is not None else _page_tabs()
+            cur_id = _LOOP.get("target_id")
+            by, lst = {}, []
+            for t in tabs:
+                k = detect(t.get("url"))
+                if not k:
+                    continue
+                adp_k = get_by_key(k)
+                by.setdefault(k, (t.get("url") or "")[:90])
+                lst.append({"id": t.get("id"), "key": k,
+                            "name": getattr(adp_k, "name", k) if adp_k else k,
+                            "title": (t.get("title") or "")[:38],
+                            "url": (t.get("url") or "")[:120],
+                            "current": t.get("id") == cur_id})
+            _LOOP["tabs"] = by
+            _LOOP["tab_list"] = lst
+        except Exception:
+            pass
+
+    def do_switch(key):
+        """切到指定平台：先找它的标签页，没有就新开一个，然后重连 + 重绑适配器。"""
+        nonlocal last_video_click_ts, last_end_ts, last_prompt_ts, last_quiz_ts
+        nonlocal last_resume_ts, last_speed_ts, last_kind_ts, last_manskip_ts, last_flip_ts
+        want = get_by_key(key)
+        if want is None:
+            emit("切换失败：不认识平台「%s」" % key)
+            return False
+        t = pick_tab(key_of(want))
+        if t is None:
+            log("[切换] %s 没开标签页，新开一个首页" % want.name)
+            open_tab(HOME_URL.get(key_of(want), ""))
+            for _ in range(15):
+                time.sleep(1)
+                t = pick_tab(key_of(want))
+                if t:
+                    break
+        if t is None:
+            emit("切换失败：打不开「%s」页面，请手动开一下" % want.name)
+            log("[切换] 没等到 %s 的标签页" % want.name)
+            return False
+        attach(t)
+        # 换平台 = 一切从头算：旧平台的上次操作/卡点/失败记录都不能带过来
+        for k in ("video", "quiz", "course", "memory", "tasks", "task_groups", "verify",
+                  "finished_all", "no_video_since", "advance_ts", "kind", "reading_since",
+                  "_page_ident", "_ident_since", "resume_checked", "dead_end",
+                  "novid_cycles", "failures", "course_sig", "wait_unlock", "_work_alert",
+                  "quiz_streak", "course_name", "_login_alerted",
+                  "alert", "rest_until", "_stall_first", "_stall_pushed", "_rest_cnt", "_rest_word"):
+            _LOOP.pop(k, None)
+        _CTL["paused"] = False
+        _CTL["reason"] = ""
+        truth_update(None, reset=True)      # 换平台后旧的推进采样全部作废
+        _LOOP["play_state"] = ""
+        _LOOP["x_speed"] = 0.0
+        last_video_click_ts = 0
+        last_end_ts = last_prompt_ts = last_quiz_ts = last_resume_ts = 0
+        last_speed_ts = last_kind_ts = last_manskip_ts = 0
+        last_flip_ts = 0.0
+        scan_tabs()
+        emit("已切换到「%s」" % want.name)
+        log("[切换] 现在刷:", want.name, "|", _LOOP["tab_url"][:60])
+        notify(_title(), "已切换到「%s」，继续刷课" % want.name)
+        return True
+
+    def _self_visible():
+        """兼容旧调用：现在语义是"用户最近是不是就在这个页面上活动"。"""
+        return self_activity(cdp) < 15
+
+    def follow_tabs():
+        """跟着用户走：标签页被关 / 换站 / 点了另一个标签页，都自动接管。"""
+        try:
+            cur_id = _LOOP.get("target_id")
+            tabs = _page_tabs()
+            scan_tabs(tabs)          # 顺手把标签页清单写给看板
+            cur = next((t for t in tabs if t.get("id") == cur_id), None)
+            if cur is None:
+                pk = _LOOP.get("platform_key") or ""
+                t = find_tab(platform=pk) or find_tab()
+                if t is None:
+                    _LOOP["connected"] = False
+                    return
+                log("[跟随] 原标签页没了，改接管:", (t.get("url") or "")[:60])
+                attach(t)
+                _LOOP["connected"] = True
+                emit("标签页已更换，重新接管")
+                return
+            # 用户跑去另一个标签页动手了 → 跟过去。
+            # 判据是"那个页 15 秒内有过鼠标/键盘"，而且要明显比当前页新。
+            # 只看 visibilityState 不行：调试实例开两个窗口时两边都报 visible。
+            if time.time() - _LOOP.get("_follow_switch_ts", 0) > 20:
+                mine = self_activity(cdp)
+                best, best_age = None, 1e9
+                for t in tabs:
+                    if t.get("id") == cur_id or not detect(t.get("url")):
+                        continue
+                    _vis, age = tab_probe(t)
+                    if age < best_age:
+                        best, best_age = t, age
+                if best is not None and best_age < 15 and best_age + 5 < mine:
+                    log("[跟随] 你在别的标签页动了手，改接管:",
+                        (best.get("url") or "")[:60])
+                    attach(best)
+                    truth_update(None, reset=True)
+                    _LOOP["_follow_switch_ts"] = time.time()
+                    emit("已跟随你切换的标签页")
+                    return
+            newk = detect(cur.get("url"))
+            if newk and newk != _LOOP.get("platform_key"):
+                log("[跟随] 页面变成 %s，换适配器" % newk)
+                attach(cur)
+                truth_update(None, reset=True)
+                _LOOP["vid_ctx"] = None
+                _LOOP["video"] = {"exists": None}
+                _LOOP["verify"] = None
+                _LOOP["finished_all"] = False
+                emit("页面已切到「%s」" % (ADP.name if ADP else newk))
+        except Exception as e:
+            log("[跟随] 检查标签页失败:", e)
+
+    adp = attach(target)
+    _LOOP["connected"] = True
+    _CTL["seen"] = time.time()
+    try:
+        with open(TASKS_PATH, "r", encoding="utf-8") as f:
+            _LOOP["failures"] = (json.load(f) or {}).get("failures", {}) or {}
+    except Exception:
+        _LOOP["failures"] = {}
+    _LOOP["no_video_since"] = 0
+    scan_tabs()
+    emit("已连接课程页面")
+
+    # 记忆只用于记录,不再自动跳转。
+    # 旧逻辑会 location.hash = last_hash 把页面拽回上次那一节,用户手动切课/切节后
+    # 一重启驱动就被拖回旧位置(表现为"还是已经刷完的课程")。现在完全跟随当前页面。
+    try:
+        with open(PERSIST_PATH, "r", encoding="utf-8") as f:
+            _memdata = json.load(f) or {}
+        cur = cdp.call("Runtime.evaluate", {"expression":
+            "JSON.stringify({sig:(location.hash||'').split('/')[1]||'',hash:location.hash,hasVideo:!!document.querySelector('video')})",
+            "returnByValue": True})
+        cinfo = json.loads(cur["result"]["value"]) if cur and cur.get("result", {}).get("value") else {}
+        entry = (_memdata.get("courses", {}) or {}).get(cinfo.get("sig") or "default")
+        if entry and entry.get("last_section"):
+            log("[记忆] 该课程上次停在:", entry.get("last_section"), "| 当前页面优先,不自动跳转")
+    except Exception:
+        pass
+
+    last_end_ts = 0
+    last_prompt_ts = 0
+    last_quiz_ts = 0
+    last_resume_ts = 0
+    last_speed_ts = 0
+    last_video_click_ts = 0
+    last_idle_ts = time.time()
+    last_flip_ts = 0.0
+    last_kind_ts = 0.0
+    last_manskip_ts = 0.0
+    _LOOP["videos_done"] = _LOOP.get("videos_done", 0)
+    _LOOP["switched"] = _LOOP.get("switched", 0)
+    viewport = None
+    while True:
+        _LOOP["n"] += 1
+        try:
+            # 每 8 秒看一眼标签页：被关了、或用户在地址栏换了平台，都自动跟过去
+            if time.time() - _LOOP.get("_follow_ts", 0) > 8:
+                _LOOP["_follow_ts"] = time.time()
+                follow_tabs()
+            cmd = read_control()
+            # 看板上点「标签页」= 直接接管那一个（同平台开了多个时靠它指定）
+            if isinstance(cmd, str) and cmd.startswith("select:"):
+                _tid = cmd.split(":", 1)[1].strip()
+                _t = next((x for x in _page_tabs() if x.get("id") == _tid), None)
+                if _t:
+                    log("[选择] 手动指定标签页:", (_t.get("url") or "")[:60])
+                    attach(_t)
+                    truth_update(None, reset=True)
+                    _LOOP["_follow_switch_ts"] = time.time()
+                    scan_tabs()
+                    emit("已切到你选的标签页")
+                else:
+                    emit("那个标签页已经关掉了")
+                write_status()
+                time.sleep(0.5)
+                continue
+            # 看板上点平台 = 切到那家的标签页接着刷，不用重启整个程序
+            if isinstance(cmd, str) and cmd.startswith("switch"):
+                _k = cmd.split(":", 1)[1].strip() if ":" in cmd else ""
+                log("[控制] 收到切换指令:", _k)
+                if _k and do_switch(_k):
+                    write_status()
+                    time.sleep(1)
+                    continue
+                write_status()
+            if cmd == "stop":
+                emit("已停止(手动)")
+                _LOOP["running"] = False
+                write_status()
+                log("[控制] 收到停止指令,驱动退出")
+                return
+            elif cmd == "pause":
+                _CTL["paused"] = True; _CTL["reason"] = "手动暂停"
+                try:
+                    _eval_video(cdp, ADP.PAUSE_JS)
+                except Exception:
+                    pass
+                emit("已暂停"); log("[控制] 手动暂停")
+            elif cmd == "resume":
+                _CTL["paused"] = False; _CTL["reason"] = ""
+                try:
+                    _eval_video(cdp, ADP.UNPAUSE_JS)
+                except Exception:
+                    pass
+                emit("已继续"); log("[控制] 手动继续")
+            # —— 平台风控拦截（超星 9010 验证码等）：优先级最高，命中就整轮什么都不做 ——
+            # 为什么必须放在所有动作之前：验证页里没有 video，旧逻辑会以为"视频丢了"，
+            # 40 秒后跑去点"找视频"，白折腾几分钟还可能点到别的章节。
+            _al = check_alert(cdp, contexts)
+            if _al:
+                if not _LOOP.get("alert"):
+                    _shot = grab_shot(cdp, "alert")
+                    _LOOP["alert"] = {
+                        "kind": _al.get("kind") or "verify",
+                        "code": _al.get("code") or "",
+                        "text": _al.get("text") or "被平台拦截",
+                        "url": (_al.get("url") or "")[:140],
+                        "since": time.time(),
+                        "shot": os.path.basename(_shot) if _shot else "",
+                    }
+                    _CTL["paused"] = True
+                    _CTL["reason"] = _LOOP["alert"]["text"]
+                    emit("⚠️ " + _LOOP["alert"]["text"] + "，已停手")
+                    log("[告警] 平台拦截:", _al)
+                    push("被平台拦下来了",
+                         "%s\n已自动停手，请到这个窗口人工处理。%s" %
+                         (_LOOP["alert"]["text"],
+                          ("\n现场截图：" + _LOOP["alert"]["shot"]) if _LOOP["alert"]["shot"] else ""),
+                         level="alert")
+                write_status()
+                time.sleep(3)
+                continue
+            elif _LOOP.get("alert"):
+                _old = _LOOP.pop("alert") or {}
+                if _CTL["reason"] == _old.get("text"):
+                    _CTL["paused"] = False
+                    _CTL["reason"] = ""
+                emit("拦截已解除，继续刷课")
+                log("[告警] 已恢复:", _old.get("text"))
+                push("拦截已解除", "页面恢复正常，继续刷课。", level="info")
+
+            # —— 内容区 404（验证码过完之后常见）：整页重载自愈 ——
+            # 只在没被拦截时处理：拦截状态下重载会把用户正在输的验证码刷掉。
+            _bk = check_broken(cdp)
+            if _bk and not _LOOP.get("alert"):
+                _rn = (_LOOP.get("_reload_cnt") or 0) + 1
+                _LOOP["_reload_cnt"] = _rn
+                if _rn <= RELOAD_MAX:
+                    log("[恢复] 内容区 404，整页重载 (%d/%d): %s" % (_rn, RELOAD_MAX, _bk[:90]))
+                    emit("页面 404，正在重新加载")
+                    try:
+                        cdp.call("Page.reload", {"ignoreCache": True}, timeout=15)
+                    except Exception as e:
+                        log("[恢复] 重载失败:", e)
+                    write_status()
+                    time.sleep(8)      # 给页面把字目录和播放器重新拉回来
+                    continue
+                # 重载几次依旧坏 → 停手，别再空转
+                _shot = grab_shot(cdp, "alert")
+                _LOOP["alert"] = {
+                    "kind": "broken",
+                    "code": "404",
+                    "text": "页面打不开(404)，重载 %d 次都没恢复" % RELOAD_MAX,
+                    "url": _bk[:140],
+                    "since": time.time(),
+                    "shot": os.path.basename(_shot) if _shot else "",
+                }
+                _CTL["paused"] = True
+                _CTL["reason"] = _LOOP["alert"]["text"]
+                emit("⚠️ " + _LOOP["alert"]["text"])
+                log("[告警] 404 自愈失败:", _bk)
+                push("页面打不开了", "%s\n重载 %d 次没恢复，请手动看一下这个窗口。"
+                     % (_bk[:100], RELOAD_MAX), level="alert")
+                write_status()
+                time.sleep(3)
+                continue
+            elif _LOOP.get("_reload_cnt"):
+                _LOOP["_reload_cnt"] = 0   # 页面正常了，计数清零
+
+            # —— 随机停顿：每节之间 / 阶段性休息，让节奏像人 ——
+            _rest = _LOOP.get("rest_until", 0)
+            if _rest and time.time() < _rest:
+                _left = int(_rest - time.time())
+                if _LOOP.get("_rest_word") != _left // 30:
+                    _LOOP["_rest_word"] = _left // 30
+                    emit("休息一下（还剩 %d 分 %d 秒）" % (_left // 60, _left % 60))
+                    log("[停顿] 还剩 %d 秒" % _left)
+                write_status()
+                time.sleep(1)
+                continue
+            elif _rest:
+                _LOOP["rest_until"] = 0
+                _LOOP["_rest_word"] = None
+                emit("休息结束，继续刷课")
+                log("[停顿] 休息结束")
+
+            # —— 闯关/测验"等待人工"模式：不点任何东西（免得打扰人在答题），
+            #    每 30 秒看一眼目录；人把测验做完（或目录进度变了）就自动继续。超时 90 分钟才放弃。
+            if _LOOP.get("wait_unlock"):
+                _wu = _LOOP["wait_unlock"]
+                _wcur, _wdone = _active_section(cdp)
+                if _wdone or (_wcur and _wcur != (_wu.get("section") or "")):
+                    _LOOP.pop("wait_unlock", None)
+                    _LOOP["_page_ident"] = None
+                    _LOOP["_ident_since"] = None
+                    emit("关卡已过,自动继续")
+                    log("[等待] 解锁:", _wcur or _wu.get("section"))
+                    notify(_title(), "关卡已过,继续刷课:" + (_wcur or _wu.get("section") or ""))
+                elif time.time() - _wu["since"] > 5400:
+                    _LOOP.pop("wait_unlock", None)
+                    _CTL["paused"] = True
+                    _CTL["reason"] = "等待人工超过 90 分钟,已暂停"
+                    emit("⚠️ 等待人工超时,已暂停")
+                    notify(_title(), "等了 90 分钟还没解锁,驱动已暂停,请检查课程页面")
+                    log("[等待] 超时放弃:", _wu.get("section"))
+                    write_status(); time.sleep(3); continue
+                else:
+                    if time.time() - (_wu.get("_hb") or 0) > 30:
+                        _wu["_hb"] = time.time()
+                        emit("等待人工完成:%s" % (_wu.get("section") or "当前关卡"))
+                        log("[等待] 仍在等人工(测验/关卡):", _wu.get("section"))
+                        write_status()
+                    time.sleep(3); continue
+            try:
+                r0 = cdp.call("Runtime.evaluate", {"expression": "window.%s?1:0" % GUARD, "returnByValue": True})
+                if not (r0 and r0.get("result", {}).get("value")):
+                    cdp.call("Runtime.evaluate", {"expression": INJECT, "returnByValue": True})
+                    log("injected into default context")
+            except Exception:
+                pass
+            for cid in list(contexts.keys()):
+                try:
+                    r = cdp.call("Runtime.evaluate", {"expression": "window.%s?1:0" % GUARD,
+                             "contextId": cid, "returnByValue": True})
+                    if not (r and r.get("result", {}).get("value")):
+                        cdp.call("Runtime.evaluate", {"expression": INJECT, "contextId": cid,
+                                 "returnByValue": True})
+                except Exception:
+                    pass
+
+            st = None
+            ended = False
+            for cid in list(contexts.keys()):
+                try:
+                    r = cdp.call("Runtime.evaluate", {"expression": STATUS_JS, "contextId": cid,
+                             "returnByValue": True})
+                    val = r and r.get("result", {}).get("value")
+                    if val:
+                        st = val
+                        _LOOP["vid_ctx"] = cid if (ADP and ADP.needs_iframe) else None
+                        if val.get("ended"):
+                            ended = True
+                        break
+                except Exception:
+                    pass
+            if st is None:
+                try:
+                    r = cdp.call("Runtime.evaluate", {"expression": STATUS_JS, "returnByValue": True})
+                    st = r and r.get("result", {}).get("value")
+                    if st:
+                        _LOOP["vid_ctx"] = None
+                    if st and st.get("ended"):
+                        ended = True
+                except Exception:
+                    pass
+            # 健康检查:所有 evaluate 都被内层 try/except 吞掉,连接变成僵尸时
+            # st 会永远是 None,死循环"无视频/跳过"。读线程已退出即判定僵尸连接,强制重连。
+            if st is None:
+                alive = True
+                try:
+                    alive = bool(cdp._reader.is_alive())
+                except Exception:
+                    alive = False
+                if not alive:
+                    raise ConnectionError("CDP 读线程已退出(僵尸连接),强制重连")
+            if st:
+                _LOOP["video"] = {"exists": True, "paused": st.get("paused"),
+                                  "ended": st.get("ended"), "t": st.get("t"),
+                                  "d": st.get("d"), "rate": st.get("rate"),
+                                  "muted": st.get("muted")}
+                sig = st.get("sig")
+                if sig and _LOOP.get("course_sig") and sig != _LOOP["course_sig"]:
+                    _LOOP["finished_all"] = False
+                    _LOOP["verify"] = None
+                    _LOOP["advance_ts"] = 0
+                    _LOOP["no_video_since"] = 0
+                    _LOOP["resume_checked"] = False
+                    emit("检测到切换课程,已重置进度状态")
+                    log("[课程] 检测到切换课程,重置进度状态")
+                    schedule_rest("course")
+                if sig:
+                    _LOOP["course_sig"] = sig
+                if _LOOP.get("finished_all") and not st.get("ended"):
+                    _LOOP["finished_all"] = False
+                    emit("检测到新播放,恢复推进")
+            else:
+                _LOOP["video"] = {"exists": False}
+            if st and _LOOP.get("wait_unlock"):
+                _LOOP.pop("wait_unlock", None)
+                emit("卡点已过,继续刷课")
+                log("[等待] 检测到视频页面,退出等待模式")
+            if not st:
+                try:
+                    lg = cdp.call("Runtime.evaluate", {"expression": LOGIN_JS, "returnByValue": True})
+                    need = bool(lg and lg.get("result", {}).get("value"))
+                    _LOOP["needs_login"] = need
+                    if need and not _LOOP.get("_login_alerted"):
+                        _LOOP["_login_alerted"] = True
+                        _CTL["paused"] = True
+                        _CTL["reason"] = "登录已失效,请重新登录"
+                        emit("⚠️ 登录失效,已自动暂停")
+                        push("登录失效了", "请在刷课浏览器窗口重新登录，登录后会自动继续。", level="alert")
+                except Exception:
+                    pass
+            else:
+                _LOOP["needs_login"] = False
+                _LOOP["_login_alerted"] = False
+                if _CTL["paused"] and _CTL["reason"].startswith("登录"):
+                    _CTL["paused"] = False; _CTL["reason"] = ""
+                    emit("登录已恢复,自动继续")
+            # no video -> (a) resource page: click 视频; (b) active chapter: click its first section
+            if (not st) and (not _LOOP.get("needs_login")) and (not _CTL["paused"]) and time.time() - last_video_click_ts > 5:
+                # 结构分诊：这一节里实际是什么（视频/测验作业/文档）？整棵 frame 树问一圈，4 秒最多问一次
+                if time.time() - last_kind_ts > 4:
+                    last_kind_ts = time.time()
+                    _LOOP["kind"] = _task_kind(cdp)
+                _kind = _LOOP.get("kind", "")
+                # 先读一眼当前小节：阅读类任务在此分支一次性处理完（挂时长 + 自动翻页 + 完成后点下一节）。
+                # 不能反复点当前节——那会重载阅读页打断计时。
+                _name_now, _done_hint = _active_section(cdp)
+                _is_reading_now = bool(READ_RE and _name_now and READ_RE.search(_name_now)
+                                       and not (QUIZ_RE.search(_name_now) if _name_now else False))
+                # 标题看不出来但页面里确实是文档浏览器的 → 也按阅读挂时长处理
+                if not _is_reading_now and _kind == "doc":
+                    _is_reading_now = True
+                if _is_reading_now:
+                    if not _LOOP.get("reading_since"):
+                        _LOOP["reading_since"] = time.time()
+                        last_flip_ts = 0.0
+                        _eval_reader(cdp, "document.documentElement.setAttribute('data-cxpage','0');'ok'")
+                        emit("阅读任务,自动挂阅读时长")
+                        log("[阅读] 进入阅读任务:", _name_now)
+                        notify(_title(), "进入阅读任务,自动挂时长:" + _name_now)
+                    if _done_hint and (time.time() - _LOOP["reading_since"]) > READING_MAX:
+                        log("[阅读] 挂了 %d 分钟仍未完成,跳过" % (READING_MAX // 60))
+                        emit("阅读挂时超限,跳过")
+                        _LOOP["reading_since"] = None
+                        try:
+                            r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                            coord = r and r.get("result", {}).get("value")
+                            if coord and coord.get("x"):
+                                click(cdp, coord["x"], coord["y"])
+                                _LOOP["advance_ts"] = time.time()
+                        except Exception:
+                            pass
+                        last_video_click_ts = time.time()
+                        continue
+                    if _done_hint:
+                        _LOOP["reading_since"] = None
+                        emit("阅读任务完成确认,进入下一节")
+                        log("[阅读] 平台确认阅读完成:", _name_now)
+                        try:
+                            r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                            coord = r and r.get("result", {}).get("value")
+                            if coord and coord.get("x"):
+                                click(cdp, coord["x"], coord["y"])
+                                _LOOP["advance_ts"] = time.time()
+                        except Exception:
+                            pass
+                        last_video_click_ts = time.time()
+                        continue
+                    # 等待完成：把阅读容器直接滚到底（学习通以“读过底部”+阅读时长授予任务点）。
+                    # 参考 uxuescript 的 handlePDF：重复 scrollTo，正常网速下无翻页一说。
+                    if time.time() - last_flip_ts > 12:
+                        last_flip_ts = time.time()
+                        fr = _eval_pdf_module(cdp, SCROLL_PDF_JS)
+                        fv = (fr or {}).get("result", {}).get("value")
+                        if fv:
+                            log("[阅读] 滚到底:", str(fv)[:50])
+                    # 阅读期间也要刷新状态文件，防止看门狗把正常挂时长的驱动当卡死重启
+                    if time.time() - _LOOP.get("_last_dw_ts", 0) > 8:
+                        _LOOP["_last_dw_ts"] = time.time()
+                        write_status()
+                    if time.time() - _LOOP.get("_last_dw_log", 0) > 25:
+                        _LOOP["_last_dw_log"] = time.time()
+                        log("[阅读] 挂阅读时长 (%ds, %s)" % (time.time() - _LOOP["reading_since"], _name_now))
+                    time.sleep(0.4)
+                    continue
+                # —— 非视频任务分诊：页面里确实是测验/作业页 → 记一笔、提醒人工，然后试着点下一节 ——
+                if _kind in ("work", "quiz"):
+                    _mf = _name_now or (_LOOP.get("memory") or {}).get("current", "")
+                    if _mf and _LOOP.get("_work_alert") != _mf:
+                        _LOOP["_work_alert"] = _mf
+                        _LOOP.setdefault("failures", {})[_mf] = "测验/作业/资料页面,需人工"
+                        emit("非视频任务,提醒人工:" + _mf)
+                        notify(_title(), "非视频任务需要人工:" + _mf)
+                        log("[分诊] 非视频任务(%s):" % _kind, _mf)
+                    if time.time() - last_manskip_ts > 90:
+                        last_manskip_ts = time.time()
+                        try:
+                            nr = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                            nc = nr and nr.get("result", {}).get("value")
+                            if nc and nc.get("x"):
+                                click(cdp, nc["x"], nc["y"]); emit("跳过非视频任务")
+                                _LOOP["advance_ts"] = time.time()
+                        except Exception:
+                            pass
+                    last_video_click_ts = time.time()
+                    time.sleep(0.4)
+                    continue
+                # —— 卡点检测：页面 90 秒纹丝不动 + 还有下一节可点 + 当前节没做完 →
+                #    大概率是优课闯关锁（做完这节才解锁下一节）或弹窗挡路。转"等待人工"，
+                #    不再瞎点以免打断人做测验；人做完后由顶部的等待轮询自动继续。
+                try:
+                    _ir = cdp.call("Runtime.evaluate", {"expression": "(location.href||'').slice(-140)", "returnByValue": True})
+                    _page_now = (_ir or {}).get("result", {}).get("value") or ""
+                except Exception:
+                    _page_now = ""
+                if _page_now:
+                    if _page_now == _LOOP.get("_page_ident"):
+                        if not _LOOP.get("_ident_since"):
+                            _LOOP["_ident_since"] = time.time()
+                    else:
+                        _LOOP["_page_ident"] = _page_now
+                        _LOOP["_ident_since"] = time.time()
+                _stall = time.time() - (_LOOP.get("_ident_since") or time.time())
+                if _stall > 90 and not _LOOP.get("wait_unlock"):
+                    _cur, _done = _active_section(cdp)
+                    if _cur and not _done and not QUIZ_RE.search(_cur):
+                        try:
+                            _nr = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                            _nc = _nr and _nr.get("result", {}).get("value")
+                        except Exception:
+                            _nc = None
+                        if _nc and _nc.get("x"):
+                            _LOOP["wait_unlock"] = {"since": time.time(), "section": _cur}
+                            emit("疑似闯关卡点,等待人工:" + _cur)
+                            notify(_title(), "可能被闯关卡住:" + _cur + "。请人工完成上面的测验/题目,我会每30秒检查一次并自动继续")
+                            log("[等待] 页面 90 秒未动,疑似闯关,转入等待人工:", _cur)
+                            last_video_click_ts = time.time()
+                            write_status()
+                            time.sleep(3)
+                            continue
+                try:
+                    vr = cdp.call("Runtime.evaluate", {"expression": CLICK_VIDEO_JS, "returnByValue": True})
+                    vc = vr and vr.get("result", {}).get("value")
+                    if vc and vc.get("x"):
+                        log("section page -> click 视频 resource")
+                        click(cdp, vc["x"], vc["y"]); emit("加载视频资源"); last_video_click_ts = time.time()
+                    else:
+                        sr = cdp.call("Runtime.evaluate", {"expression": CLICK_FIRST_SECTION_JS, "returnByValue": True})
+                        sc = sr and sr.get("result", {}).get("value")
+                        if sc and sc.get("x"):
+                            log("chapter expanded -> click first section:", sc.get("info"))
+                            click(cdp, sc["x"], sc["y"]); emit("进入下一章首节"); last_video_click_ts = time.time()
+                except Exception:
+                    pass
+            if (not st) and (not _LOOP.get("needs_login")) and (not _CTL["paused"]):
+                if not _LOOP.get("no_video_since"):
+                    _LOOP["no_video_since"] = time.time()
+                elif time.time() - _LOOP["no_video_since"] > 40:
+                    f = (_LOOP.get("memory") or {}).get("current", "")
+                    if f:
+                        _LOOP.setdefault("failures", {})[f] = ("测验/作业(需人工)" if QUIZ_RE.search(f)
+                                                              else "页面加载失败/无视频")
+                        log("[异常] 长时间无视频,标记失败并尝试跳过:", f)
+                        if QUIZ_RE.search(f):
+                            emit("遇到非视频小节,提醒人工:" + f)
+                            notify(_title(), "遇到测验/作业:" + f)
+                        else:
+                            emit("页面加载失败,尝试跳过")
+                            notify(_title(), "任务加载失败:" + f)
+                    if f and QUIZ_RE.search(f):
+                        _LOOP["quiz_streak"] = _LOOP.get("quiz_streak", 0) + 1
+                        if _LOOP["quiz_streak"] >= 2 and not _LOOP.get("wait_unlock"):
+                            # 停在测验上不动 → 不硬暂停了，转"等待人工"：人把测验做完自动继续
+                            _LOOP["quiz_streak"] = 0
+                            _LOOP["wait_unlock"] = {"since": time.time(), "section": f}
+                            emit("⚠️ 遇到测验/作业:" + f + ",等待人工完成后自动继续")
+                            log("[等待] 停在测验任务上,转入等待人工:", f)
+                            notify(_title(), "遇到测验:" + f + "。请人工完成,我每30秒检查一次,做完自动继续")
+                            write_status()
+                            time.sleep(3)
+                            continue
+                    else:
+                        _LOOP["quiz_streak"] = 0
+                    _LOOP["no_video_since"] = 0
+                    # 兜底：真的长时间（3 分钟）没有视频才停。原来按"轮数"算，
+                    # 每轮 3 秒，4 轮 ≈ 12 秒就暂停，页面抖一下就"卡住"了。
+                    if not _LOOP.get("_novid_since"):
+                        _LOOP["_novid_since"] = time.time()
+                    if time.time() - _LOOP["_novid_since"] > 180:
+                        _CTL["paused"] = True
+                        _CTL["reason"] = "连续 3 分钟没有任何视频(可能只剩测验/页面异常),已暂停"
+                        emit("⚠️ 连续无视频,已自动暂停")
+                        log("[暂停] 连续 3 分钟找不到可播视频,自动暂停")
+                        notify(_title(), "连续 3 分钟无视频,已自动暂停,请检查页面")
+                        _LOOP["_novid_since"] = 0
+                        write_status()
+                        time.sleep(3)
+                        continue
+                    advanced = False
+                    try:
+                        r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                        coord = r and r.get("result", {}).get("value")
+                        if coord and coord.get("x"):
+                            click(cdp, coord["x"], coord["y"]); emit("跳过异常任务")
+                            _LOOP["advance_ts"] = time.time()
+                            advanced = True
+                    except Exception:
+                        pass
+                    # 找不到"下一个未完成任务"：先看课程是不是真做完了，
+                    # 还有任务点就绝不判"全刷完"——之前这里直接暂停，页面一抖就再也不动，
+                    # 用户看到的就是"卡住了刷不了"。
+                    if advanced:
+                        _LOOP["dead_end"] = 0
+                    else:
+                        _LOOP["dead_end"] = _LOOP.get("dead_end", 0) + 1
+                        if _LOOP["dead_end"] >= 3:
+                            _c = _LOOP.get("course") or {}
+                            _left = (_c.get("sections_total") or 0) - (_c.get("sections_done") or 0)
+                            if _left > 0:
+                                _LOOP["dead_end"] = 0
+                                _LOOP["novid_cycles"] = 0
+                                emit("没找到下一节，但还有 %d 个任务点 —— 请在浏览器里点进任意一节" % _left)
+                                log("[重试] 还有 %d 个任务点没做，不判定结束，10 秒后再试" % _left)
+                                time.sleep(10)
+                            else:
+                                _CTL["paused"] = True
+                                _CTL["reason"] = "本课程已无剩余可刷任务(仅剩测验/作业)"
+                                emit("⚠️ 本课程已无剩余视频任务,已自动暂停")
+                                log("[完成] 连续 %d 次找不到下一个未完成任务,自动暂停" % _LOOP["dead_end"])
+                                notify(_title(), "本课程已无剩余视频任务,已自动暂停")
+            elif st:
+                _LOOP["no_video_since"] = 0
+                _LOOP["dead_end"] = 0
+                _LOOP["novid_cycles"] = 0
+                _LOOP.pop("_novid_since", None)
+            try:
+                qs = _eval_video(cdp, ADP.QUIZ_STATUS_JS)
+                _LOOP["quiz"] = (qs and qs.get("result", {}).get("value")) or {"active": False, "kind": None}
+            except Exception:
+                pass
+
+            # keep it silent (background playback must not disturb the user)
+            if st and st.get("muted") is False:
+                try:
+                    _eval_video(cdp, ADP.MUTE_JS)
+                    emit("已静音")
+                except Exception:
+                    pass
+
+            if st:
+                log("video paused=%s ended=%s %s/%s rate=%s quiz=%s" % (
+                    st.get("paused"), st.get("ended"), st.get("t"), st.get("d"), st.get("rate"),
+                    (_LOOP["quiz"] or {}).get("kind")))
+
+            # ---- 播没播，由实测推进说了算（paused/rate 都会骗人）----
+            _ps, _xs = truth_update(st)
+            _LOOP["play_state"] = _ps
+            _LOOP["x_speed"] = _xs
+
+            # ---- 卡住 5 分钟就喊人（自救逻辑在后面，这里只负责通知）----
+            if st and _ps == "stalled" and not _CTL["paused"]:
+                if not _LOOP.get("_stall_first"):
+                    _LOOP["_stall_first"] = time.time()
+                elif (time.time() - _LOOP["_stall_first"] > 300) and not _LOOP.get("_stall_pushed"):
+                    _LOOP["_stall_pushed"] = True
+                    log("[卡住] 5 分钟没推进，已通知")
+                    push("视频卡住了", "已经 5 分钟没有推进，正在自动重试。一直不动多半是网络或平台限流。",
+                         level="warn")
+            elif _ps != "stalled":
+                _LOOP["_stall_first"] = 0
+                _LOOP["_stall_pushed"] = False
+
+            # ---- 卡住自救：实测确认没推进 25 秒，才动手 ----
+            if st and _ps == "stalled" and not _CTL["paused"]:
+                _lk = _LOOP.get("_stall") or {}
+                if not _lk.get("since"):
+                    _LOOP["_stall"] = {"since": time.time(), "tries": 0}
+                elif time.time() - _lk["since"] > 25:
+                    _tries = _lk.get("tries", 0)
+                    _LOOP["_stall"] = {"since": time.time(), "tries": _tries + 1}
+                    if _tries == 0:
+                        log("[卡死] 25 秒没推进，重启播放管线")
+                        emit("视频卡住 → 重启播放")
+                        try:
+                            _eval_video(cdp, "var v=document.querySelector('video');"
+                                             "if(v){try{v.pause();setTimeout(function(){v.play()},200)}catch(e){}}")
+                        except Exception:
+                            pass
+                    elif _tries == 1:
+                        log("[卡死] 仍未推进，往前 seek 1 秒")
+                        emit("视频卡住 → 微调进度")
+                        try:
+                            _eval_video(cdp, "var v=document.querySelector('video');"
+                                             "if(v){try{v.currentTime=v.currentTime+1;v.play()}catch(e){}}")
+                        except Exception:
+                            pass
+                    elif _tries >= 2 and not _LOOP.get("_stall_warned"):
+                        # 不再瞎折腾：这基本是浏览器自己的媒体管线坏了，只有重开窗口能救
+                        _LOOP["_stall_warned"] = True
+                        emit("⚠️ 视频一直不动：关掉刷课浏览器窗口重开")
+                        notify(_title(), "视频一直不动，多半是刷课那个浏览器窗口卡了。"
+                                         "关掉它，重新双击一键刷课就好。")
+                        log("[卡死] 两招都无效，判定浏览器媒体管线异常，已提醒用户重开窗口")
+            else:
+                _LOOP.pop("_stall", None)
+
+            # ---- 加载不出来也要说话：一直 loading 说明这个浏览器拿不到视频流 ----
+            if st and _ps == "loading":
+                _ls = _LOOP.get("_load_since")
+                if not _ls:
+                    _LOOP["_load_since"] = _ls = time.time()
+                if time.time() - _ls > 90 and not _LOOP.get("_load_warned"):
+                    _LOOP["_load_warned"] = True
+                    emit("⚠️ 视频 90 秒还没加载出来：关掉刷课浏览器窗口重开")
+                    notify(_title(), "视频一直加载不出来。关掉刷课那个浏览器窗口，"
+                                     "重新双击一键刷课就好。")
+                    log("[加载] 90 秒没拿到视频元数据，判断浏览器取流失败，已提醒用户")
+            else:
+                _LOOP.pop("_load_since", None)
+                _LOOP.pop("_load_warned", None)
+
+            # 4b) 把倍速顶到目标值。优课走原生菜单（TRUSTED 点击），学习通直接改 playbackRate。
+            target_rate = ADP.rate if ADP else 2.0
+            if st and (not _CTL["paused"]) and st.get("rate") is not None and st.get("rate") < target_rate - 0.01 and time.time() - last_speed_ts > 6:
+                last_speed_ts = time.time()
+                done_speed = False
+                if SPEED_JS and SPEED_JS.strip() != "null":
+                    try:
+                        cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 180, "y": 280})
+                    except Exception:
+                        pass
+                    time.sleep(0.25)
+                    r = cdp.call("Runtime.evaluate", {"expression": SPEED_JS, "returnByValue": True})
+                    a = r and r.get("result", {}).get("value")
+                    if a and a.get("act") == "item":
+                        click(cdp, a["x"], a["y"]); done_speed = True
+                        log("set %.2gx (native menu item)" % target_rate); emit("已设置 %g 倍速(原生菜单)" % target_rate)
+                    elif a and a.get("act") == "btn":
+                        click(cdp, a["x"], a["y"]); time.sleep(0.35)
+                        r2 = cdp.call("Runtime.evaluate", {"expression": SPEED_JS, "returnByValue": True})
+                        a2 = r2 and r2.get("result", {}).get("value")
+                        if a2 and a2.get("act") == "item":
+                            click(cdp, a2["x"], a2["y"]); done_speed = True
+                            log("set %.2gx (native menu item)" % target_rate); emit("已设置 %g 倍速(原生菜单)" % target_rate)
+                if not done_speed:
+                    try:
+                        _eval_video(cdp, ADP.rate_js())
+                        log("set rate -> %.2g (direct)" % target_rate); emit("已设置 %g 倍速" % target_rate)
+                    except Exception:
+                        pass
+
+            if ended and ((_LOOP.get("memory") or {}).get("current")) and (not _CTL["paused"]) and (not _LOOP.get("finished_all")) and (time.time() - _LOOP.get("advance_ts", 0) > 10):
+                ver = _LOOP.get("verify")
+                cur_name = (_LOOP.get("memory") or {}).get("current", "")
+                if ver and ver.get("name") and ver["name"] != cur_name:
+                    _LOOP["verify"] = None
+                    ver = None
+                if not ver:
+                    _LOOP["verify"] = {"name": cur_name, "since": time.time()}
+                    log("[核验] 视频播完,等待平台确认完成:", cur_name)
+                    emit("等待平台确认完成…")
+                    try:
+                        _eval_video(cdp, ADP.CLEAR_OVERLAY_JS)
+                    except Exception:
+                        pass
+                else:
+                    elapsed = time.time() - ver["since"]
+                    if (_LOOP.get("memory") or {}).get("current_done"):
+                        _LOOP["verify"] = None
+                        emit("平台已确认完成")
+                        log("[核验] 完成确认:", ver.get("name"))
+                        try:
+                            _eval_video(cdp, ADP.CLEAR_OVERLAY_JS)
+                        except Exception:
+                            pass
+                        r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                        coord = r and r.get("result", {}).get("value")
+                        if coord and coord.get("x"):
+                            log("[核验] 进入下一节")
+                            click(cdp, coord["x"], coord["y"]); emit("进入下一节")
+                            _LOOP["advance_ts"] = time.time()
+                            _LOOP["videos_done"] = _LOOP.get("videos_done", 0) + 1
+                            _LOOP["switched"] = _LOOP.get("switched", 0) + 1
+                            schedule_rest("section")
+                        else:
+                            _LOOP["finished_all"] = True
+                            tks = build_tasks(_LOOP.get("memory"), _LOOP.get("failures", {}))
+                            cnt = {"done": 0, "failed": 0, "manual": 0, "pending": 0, "in_progress": 0}
+                            for t in tks:
+                                cnt[t["state"]] = cnt.get(t["state"], 0) + 1
+                            emit("已完成全部可刷小节")
+                            log("[完成] 本轮统计:", cnt)
+                            notify(_title(), "本轮结束:完成%d,失败%d,待人工%d" %
+                                   (cnt["done"], cnt["failed"], cnt["manual"]))
+                            push("本轮刷完了",
+                                 "完成 %d 节，失败 %d 节，待人工处理 %d 节。" %
+                                 (cnt["done"], cnt["failed"], cnt["manual"]), level="info")
+                    elif elapsed > VERIFY_TIMEOUT:
+                        _LOOP["verify"] = None
+                        f = ver.get("name") or cur_name
+                        _LOOP.setdefault("failures", {})[f] = "等待平台确认超时"
+                        emit("确认超时,标记失败")
+                        log("[核验] 超时未确认,标记失败:", f)
+                        notify(_title(), "任务确认超时:" + f)
+                        try:
+                            r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                            coord = r and r.get("result", {}).get("value")
+                            if coord and coord.get("x"):
+                                click(cdp, coord["x"], coord["y"]); emit("跳过失败任务")
+                                _LOOP["advance_ts"] = time.time()
+                            else:
+                                _LOOP["finished_all"] = True
+                        except Exception:
+                            pass
+
+            # quiz overlay may appear DURING playback (video keeps playing) -> handle it
+            if st and (not _CTL["paused"]) and time.time() - last_quiz_ts > 2:
+                try:
+                    qr = _eval_video(cdp, ADP.QUIZ_JS)
+                    qc = qr and qr.get("result", {}).get("value")
+                    if qc and qc.get("x"):
+                        log("quiz overlay -> click option/confirm")
+                        click(cdp, qc["x"], qc["y"]); last_quiz_ts = time.time(); emit("弹题 → 自动作答")
+                except Exception:
+                    pass
+
+            if st and st.get("paused") and not ended and (not _CTL["paused"]):
+                handled = False
+                if time.time() - last_prompt_ts > 20:
+                    r = _eval_video(cdp, ADP.PROMPT_JS)
+                    p = r and r.get("result", {}).get("value")
+                    if p and p.get("x"):
+                        log("resume prompt -> click:", p.get("info"))
+                        click(cdp, p["x"], p["y"]); last_prompt_ts = time.time()
+                        emit("点掉继续观看提示"); handled = True
+                if not handled and time.time() - last_resume_ts > 5:
+                    # iframe 平台（学习通）先直接起播：RESUME_JS 给的是 frame 内坐标，
+                    # Input.dispatchMouseEvent 用顶层视口坐标去点必然打偏，表现为
+                    # "日志一直 paused -> click play to resume，但时间一动不动"。
+                    if ADP and ADP.needs_iframe:
+                        try:
+                            pr = _eval_video(cdp, ADP.PLAY_JS)
+                            pv = (pr or {}).get("result", {}).get("value")
+                            if pv == "playing":
+                                last_resume_ts = time.time()
+                                log("paused -> play() in video frame")
+                                emit("暂停 → 自动续播")
+                                handled = True
+                            elif pv not in (None, "novideo"):
+                                log("paused -> play() 被挡:", pv)
+                        except Exception:
+                            pass
+                    if not handled:
+                        r = _eval_video(cdp, ADP.RESUME_JS)
+                        u = r and r.get("result", {}).get("value")
+                        if u and u.get("x"):
+                            log("paused -> click play to resume")
+                            click(cdp, u["x"], u["y"]); last_resume_ts = time.time()
+                            emit("暂停 → 自动续播"); handled = True
+
+            if time.time() - last_idle_ts > random.uniform(22, 40):
+                if viewport is None:
+                    try:
+                        r = cdp.call("Runtime.evaluate", {"expression":
+                                 "JSON.stringify({w:innerWidth,h:innerHeight})", "returnByValue": True})
+                        viewport = json.loads(r["result"]["value"]) if r else None
+                    except Exception:
+                        viewport = None
+                if viewport:
+                    x = random.uniform(viewport["w"] * 0.3, viewport["w"] * 0.7)
+                    y = random.uniform(viewport["h"] * 0.4, viewport["h"] * 0.7)
+                    cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": round(x, 1),
+                             "y": round(y, 1)})
+                last_idle_ts = time.time()
+
+            try:
+                pr = cdp.call("Runtime.evaluate", {"expression": PROGRESS_JS, "returnByValue": True})
+                pv = pr and pr.get("result", {}).get("value")
+                _LOOP["course"] = json.loads(pv) if pv else None
+            except Exception:
+                pass
+            try:
+                mr = cdp.call("Runtime.evaluate", {"expression": MEMORY_JS, "returnByValue": True})
+                mv = mr and mr.get("result", {}).get("value")
+                _LOOP["memory"] = json.loads(mv) if mv else None
+                if _LOOP.get("memory"):
+                    mem = dict(_LOOP["memory"]); mem["ts_str"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                    with open(MEMORY_PATH, "w", encoding="utf-8") as f:
+                        json.dump(mem, f, ensure_ascii=False)
+                    _sig_now = str((st or {}).get("sig", "") or "")
+                    _LOOP["course_name"] = _course_names().get(_sig_now, "") or ""
+                    if not _LOOP["course_name"]:
+                        learn_course_name(cdp, _sig_now)  # 页面里认课名,登记后下次直接命中
+                    write_tasks(_LOOP.get("memory"), _LOOP.get("failures", {}),
+                                (st or {}).get("sig"),
+                                _LOOP.get("platform", (ADP.name if ADP else "")))
+                    save_memory((st or {}).get("sig"), (st or {}).get("hash"),
+                                (mem.get("current") or ""), _LOOP.get("memory"),
+                                _LOOP.get("failures", {}))
+            except Exception:
+                pass
+            if (not _LOOP.get("resume_checked")) and st and (not _CTL["paused"]):
+                _LOOP["resume_checked"] = True
+                _LOOP["verify"] = None
+                # 只有"这一节的视频确实播完"才跳过;否则尊重用户刚点开的那一节
+                _done_now = bool(
+                    st.get("ended")
+                    or ((st.get("d") or 0) > 0 and (st.get("t") or 0) / float(st["d"]) >= 0.95)
+                )
+                if (_LOOP.get("memory") or {}).get("current_done") and _done_now:
+                    try:
+                        rr = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                        rc = rr and rr.get("result", {}).get("value")
+                        if rc and rc.get("x"):
+                            log("resume: current section finished -> skip to next unfinished")
+                            click(cdp, rc["x"], rc["y"]); emit("跳过已刷完的小节")
+                            _LOOP["advance_ts"] = time.time()
+                    except Exception:
+                        pass
+            write_status()
+            time.sleep(3)
+        except Exception as e:
+            _LOOP["reconn_fail"] = _LOOP.get("reconn_fail", 0) + 1
+            log("[连接异常] 与页面通信失败,4 秒后自动重连(第 %d 次)。原因: %s" % (_LOOP["reconn_fail"], e))
+            _LOOP["connected"] = False
+            emit("连接断开,自动重连中(若持续失败请检查刷课 Edge 窗口)")
+            if _LOOP["reconn_fail"] == 5:
+                notify(_title(), "连续重连失败,请检查刷课 Edge 窗口是否还在")
+                emit("连续重连失败,请检查刷课 Edge 窗口")
+            write_status()
+            time.sleep(4)
+            try:
+                t = find_tab(platform=_LOOP.get("platform_key") or None) or find_tab()
+                if t:
+                    try:
+                        cdp.ws.sock.close()
+                    except Exception:
+                        pass
+                    cdp = connect(t["webSocketDebuggerUrl"])
+                    contexts.clear()
+                    on_ctx, on_destroyed = setup(cdp, contexts)
+                    _LOOP["connected"] = True
+                    _LOOP["reconn_fail"] = 0
+                    _LOOP["tab_url"] = (t.get("url") or "")[:120]
+                    _LOOP["target_id"] = t.get("id")
+                    _new = get_adapter(t.get("url"))
+                    if _new is not None and (ADP is None or _new.name != ADP.name):
+                        _bind_adapter(_new)
+                        log("[平台] 切换适配器:", _new.name)
+                    if _new is not None:
+                        _LOOP["platform"] = _new.name
+                        _LOOP["platform_key"] = key_of(_new)
+                    _LOOP["no_video_since"] = 0
+                    _LOOP["video"] = {"exists": None}
+                    _LOOP["resume_checked"] = False
+                    emit("已重新连接")
+                    log("[恢复] 已重新连接页面:", _LOOP["tab_url"][:60])
+            except Exception as e2:
+                log("reconnect failed:", e2)
+
+
+if __name__ == "__main__":
+    main()

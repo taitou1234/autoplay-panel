@@ -1,0 +1,30 @@
+# ---- 运行产物 ----
+__pycache__/
+*.py[cod]
+*.log
+*.pid
+*.png
+*.jpg
+*.zip
+.DS_Store
+caffeinate.log
+
+# ---- 用户数据（课程/进度/推送密钥，含隐私，不入库）----
+程序/memory.json
+程序/progress.json
+程序/tasks.json
+程序/status.json
+程序/courses.json
+程序/course_names.json
+程序/notify.json
+程序/control.json
+
+# ---- 调试残留 ----
+程序/_probe*.py
+程序/_verify*.py
+程序/_dashcheck.py
+程序/probe-*.py
+程序/.backup-*/
+程序/archive/
+程序/old*/
+程序/ui/probe*.html
