@@ -255,6 +255,9 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .alert-bar .jump{margin-left:auto;flex:none;font-size:12px;font-weight:600;color:inherit;
   text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
 .alert-bar[hidden]{display:none}
+/* 内容少时把提示条 / 主按钮整组沉到底：空白集中在一处，而不是散在各段之间 */
+.hero > .alert-bar:not([hidden]){margin-top:auto}
+.hero > .alert-bar[hidden] + .cta{margin-top:auto}
 
 /* ---------- 情节行：平台行下面独立一行，窄屏也不许被横向滚动吞掉 ---------- */
 .scnrow{margin-top:3px}
@@ -288,12 +291,15 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .cta.warn .tw{color:var(--warn)}
 .cta.err .tw{color:var(--err)}
 .chips{display:flex;gap:8px;margin-top:14px}
-/* 最近动作：吃掉 hero 拉高后的剩余空间 —— 有内容填，才不会底下空一大截 */
-.h-events{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;
-  margin-top:14px;border-top:1px solid var(--line);padding-top:11px}
+/* 最近动作：以前 flex:1 无限拉伸，条目只有几条时列表里空出两百多像素，
+   看着像"页面断了"。改成限高后，多出来的空间统一交给下面的空白区，
+   由 alert-bar / 主按钮 margin-top:auto 沉底 —— 读起来是有意的留白，不是漏渲染。 */
+.h-events{flex:0 1 auto;min-height:0;display:flex;flex-direction:column;
+  margin-top:14px;border-top:1px solid var(--line);padding-top:11px;
+  max-height:clamp(150px,30dvh,300px)}
 .h-events[hidden]{display:none}
 .he-head{font-size:11px;line-height:16px;color:var(--fg-3);margin-bottom:5px;flex:none}
-.he-list{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;
+.he-list{flex:0 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;
   gap:4px;margin:0;padding:0 2px 2px 0;scrollbar-width:none}
 .he-list::-webkit-scrollbar{display:none}
 .he-item{display:flex;gap:8px;font-size:12px;line-height:17px;color:var(--fg-2);min-width:0}
@@ -339,11 +345,16 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
 .drows{display:flex;flex-direction:column;gap:8px;margin-top:10px;
   flex:1;min-height:0;overflow-y:auto;padding-right:4px;
+  padding-bottom:8px;   /* 没有这个，滚到底时最后一张卡会被容器下沿切一半 */
   max-height:clamp(300px,48dvh,640px)}
 .drows::-webkit-scrollbar{width:6px;height:6px}
 .drows::-webkit-scrollbar-track{background:transparent}
 .drows::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
 .drows{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+.drows.scrollable:not(.atend){
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),transparent)}
+.h-stats > span[hidden]{display:none}
 
 .row{
   display:flex;align-items:center;gap:12px;flex:none;
@@ -559,10 +570,10 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 
       <div class="h-stats" id="hStats">
         <span>整体 <b id="stOverall">—</b></span>
-        <span>已播 <b id="stVdone">—</b></span>
+        <span id="stVdoneWrap">已播 <b id="stVdone">—</b></span>
         <span>已用 <b id="stElapsed">—</b></span>
         <span id="stEtaWrap">预计完成 <b id="stEta">—</b></span>
-        <span>切节 <b id="stSwitch">—</b></span>
+        <span id="stSwitchWrap">切节 <b id="stSwitch">—</b></span>
         <span id="stSkip" hidden>跳过 <b id="stSkipN">—</b></span>
       </div>
 
@@ -690,7 +701,13 @@ const $ = s => document.querySelector(s);
    一个页面两种命，共用同一套渲染函数。
    ═══════════════════════════════════════════════════════════════ */
 let MODE = 'demo';            // 'demo' | 'live'
-let LIVE_STALE = false;       // 实盘：状态 15 秒没换新 = 驱动断了
+let LIVE_STALE = false;       // 实盘：状态 15 秒没换新 = 驱动不上报了
+let LIVE_LAST = null;         // 最后一次读到的状态（stale 时靠它继续显示，别把界面刷成一片「—」）
+/* 驱动不上报 ≠ 连接中断。用户按了「停止」，status.json 就再也不会更新，
+   这时必须显示「已停止」并且「开始刷课」要能点 —— 否则等于把人锁死在面板外面。
+   只有「上一次状态说还在跑、但已经不刷新了」才是真掉线。 */
+function liveDead(){ return MODE === 'live' && LIVE_STALE; }
+function liveStopped(){ return liveDead() && (!LIVE_LAST || !LIVE_LAST.running); }
 const ADAPTER = {             // 真实 adapter 字段 → 平台卡键名
   'chaoxing.com': 'chaoxing',
   'uooc.net.cn': 'uooc'
@@ -925,8 +942,11 @@ function renderPills(cur){
   const tabs = (MODE === 'live' && V && V.s && V.s.tabs) || {};
   /* 被拦截状态也要进签名，否则缓存命中、灯不会从绿转红 */
   const pal = (MODE === 'live' && V && V.s && V.s.alert) || null;
+  /* 驱动不上报也要进签名，否则平台灯一直绿着"运行中"，跟底下"已停止"打架 */
+  const dead = liveDead(), stopped = liveStopped();
   /* 内容没变就不重建：按钮每秒被拆装会让你点击落空 */
-  const sig = 'pills|' + MODE + '|' + cur + '|' + (pal ? 'AL' : '') + '|' + Object.keys(PLATS).map(k=>{
+  const sig = 'pills|' + MODE + '|' + cur + '|' + (pal ? 'AL' : '')
+    + '|' + (dead ? (stopped ? 'S' : 'D') : '') + '|' + Object.keys(PLATS).map(k=>{
     const P = PLATS[k];
     return (k===cur ? '*' : '') + k + P.name + (P.planned ? 'x' : '') + (tabs[k] ? 't' : '');
   }).join(',');
@@ -945,11 +965,13 @@ function renderPills(cur){
     const al = pal;
     const blocked = running && al;
     const b = document.createElement('span');
-    b.className = 'pill' + (running?(blocked?' err':' on'):'') + (P.planned?' nix':'')
+    b.className = 'pill' + (running?(blocked?' err':(dead?' off':' on')):'') + (P.planned?' nix':'')
       + (!running && !P.planned && MODE === 'live' && !opened ? ' off' : '');
     b.innerHTML = '<i></i>' + P.name + '<small></small>';
     b.querySelector('small').textContent =
-      running ? (blocked ? '被拦截' : '运行中')
+      running ? (blocked ? '被拦截'
+                : dead ? (stopped ? '已停止' : '没响应')
+                : '运行中')
       : P.planned ? '规划中'
       : MODE === 'live' ? (opened ? '已打开' : '未打开')
       : '未开启';
@@ -1054,7 +1076,8 @@ function renderHero(S){
   const st = $('#hState');
   let word='已停止', cls='off';
   if (s.alert){ word='被平台拦住了'; cls='err'; }
-  else if (MODE === 'live' && LIVE_STALE){ word='连接中断'; cls='off'; }
+  else if (liveStopped()){ word='已停止'; cls='off'; }
+  else if (liveDead()){ word='连接中断'; cls='off'; }
   else if (s.needs_login){ word='等你登录'; cls='paused'; }
   else if (!s.running){ word='已停止'; cls='off'; }
   else if (s.paused){ word='已暂停'; cls='paused'; }
@@ -1094,8 +1117,9 @@ function renderHero(S){
   /* 大进度条 + 数字 */
   /* 大进度条 + 数字（没有视频时给个明白的空态） */
   const bar = $('#bar');
+  /* 底色只认"真的在跑"：停了/断连时留一条绿进度，读起来像还在刷 */
   let bcls='bigtrack';
-  if (v.exists){ bcls += (v.ended ? ' done' : ' live'); }
+  if (v.exists && s.running){ bcls += (v.ended ? ' done' : ' live'); }
   bar.className = bcls;
   const d = v.d||0, t = v.t||0;
   $('#barFill').style.width = (d>0 ? Math.min(100, t/d*100) : 0)+'%';
@@ -1106,9 +1130,13 @@ function renderHero(S){
 
   /* 一行小数：跳过/预计完成按数据来，没有就藏起来 */
   $('#stOverall').textContent = c.overall_pct!=null ? c.overall_pct+'%' : '—';
-  /* 0 就别写了：刚重启时这两个数一定是 0，显示"已播 0 节"像是没在干活 */
+  /* 0 就别占位了：刚重启/刚停下这两个数一定是 0，
+     留两个"已播 —　切节 —"在那儿只是噪音 */
   $('#stVdone').textContent = se.videos_done ? (se.videos_done+' 节') : '—';
   $('#stSwitch').textContent = se.switched ? (se.switched+' 次') : '—';
+  const vdW = $('#stVdoneWrap'), swW = $('#stSwitchWrap');
+  if (vdW) vdW.hidden = !se.videos_done;
+  if (swW) swW.hidden = !se.switched && !(s.skip);
   $('#stElapsed').textContent = fmt(se.elapsed_sec||0);
 
   const skipEl = $('#stSkip');
@@ -1184,14 +1212,17 @@ function renderHero(S){
   } else ab.hidden = true;
 
   const bdg = $('#tBdg');
-  if (bdg){ bdg.hidden = !man; bdg.textContent = man>9 ? '9+' : String(man); }
+  /* 角标写真实条数：写成"9+"的时候，旁边提醒条正说着"35 项"，两处对不上 */
+  if (bdg){ bdg.hidden = !man; bdg.textContent = man>99 ? '99+' : String(man); }
 
   /* 主按钮 = 唯一的强操作：开始 / 暂停 / 继续。
      不再把"正在刷课"写进按钮：那是状态，上面 h-kick 已经写了。
      做成一个点不动又占着按钮位的假胶囊，只会和下面的停止/小窗挤成一坨。 */
   const primary = $('#btnPrimary');
   let tw, mk, act;
-  if (MODE === 'live' && LIVE_STALE){ tw = '连接中断 · 重连中…'; mk = 'off'; act = ''; }
+  /* 停了就让人能再开始：/control?cmd=start 自己会把驱动拉起来 */
+  if (liveStopped()){ tw = '开始刷课'; mk = 'start'; act = 'start'; }
+  else if (liveDead()){ tw = '驱动没响应 · 去重启刷课程序'; mk = 'off'; act = ''; }
   else if (s.alert){ tw = '等待人工处理'; mk = 'err'; act = ''; }
   else if (s.needs_login){ tw = '登录好了 · 继续'; mk = 'warn'; act = 'resume'; }
   else if (s.running && s.paused){ tw = '继续刷课'; mk = 'warn'; act = 'resume'; }
@@ -1246,7 +1277,7 @@ function renderHero(S){
 
   /* 门头：连接状态点 + 状态词带色（未连接灰 / 已连接平台紫 / 等登录橙） */
   const OSNAME = {macos:'macOS', windows:'Windows', linux:'Linux'};
-  const mconn = (MODE === 'live' && LIVE_STALE) ? ['断连', 'warn']
+  const mconn = liveDead() ? (liveStopped() ? ['已停止', 'off'] : ['断连', 'warn'])
     : s.needs_login ? ['等登录', 'warn']
     : s.running ? ['已连接', 'live'] : ['未连接', 'off'];
   const mastHtml = '<i class="mdot ' + mconn[1] + '"></i><span class="mk ' + mconn[1] + '">' + mconn[0] + '</span> · ' + P.name + ' · 运行在' + (OSNAME[s.os] || '本机');
@@ -1370,8 +1401,10 @@ function renderDetail(){
       li.querySelector('.tval').textContent = (x.teacher && x.teacher!=='—' ? x.teacher+' · ' : '') + x.upd;
       const pct = x.total ? Math.min(100, Math.round(x.done/x.total*100)) : 0;
       li.querySelector('.mini .track i').style.width = pct+'%';
+      /* 同上：绿色进度条 = 真在跑。停了还留一条绿，跟右边的"已停止"打架 */
       li.querySelector('.mini .track').className = 'track' +
-        (isRunning ? ' live' : (x.st==='done' ? ' done' : ''));
+        (isRunning && V && V.s && V.s.running && !liveDead() ? ' live'
+          : (x.st==='done' ? ' done' : ''));
       /* 剩余时间：按平台倍速折算，让人一眼看出先刷哪门 */
       const rem = Math.max(0, (x.total||0) - x.done);
       li.querySelector('.mini b').textContent = !x.total
@@ -1379,8 +1412,10 @@ function renderDetail(){
         : (rem>0 ? '剩 '+rem+' 节 · '+humanDur(rem*AVG_SECTION_MIN/CP.rate)
                  : (x.done+'/'+x.total+' 节'));
       const stEl = li.querySelector('.st');
+      /* 当前课的灯跟主状态走：驱动停了就不能给绿色"已停止" */
+      const runningNow = isRunning && V && V.s && V.s.running && !liveDead();
       stEl.textContent = isRunning ? playWord(V) : (STATE_W[x.st]||'待刷');
-      stEl.className = 'st ' + (isRunning?'running':x.st);
+      stEl.className = 'st ' + (isRunning ? (runningNow ? 'running' : 'off') : x.st);
       li.onclick = ()=>{
         if (CP.planned){ toast('「'+CP.name+'」下一批接入'); return; }
         selCourse = x; dTab = 'course'; renderDetail();
@@ -1504,6 +1539,16 @@ function renderDetail(){
     $('#dFoot').hidden = false;
   }
   renderTF(S);
+  requestAnimationFrame(()=>markScroll(ul));
+}
+
+/* 列表还有更多时底部渐隐。
+   之前最后一张卡被容器下沿硬切一半，看着像没渲染完；淡出读作"下面还有"。 */
+function markScroll(el){
+  if (!el) return;
+  const over = el.scrollHeight - el.clientHeight > 6;
+  el.classList.toggle('scrollable', over);
+  el.classList.toggle('atend', over && (el.scrollHeight - el.scrollTop - el.clientHeight) < 8);
 }
 /* 任务页过滤小条：全部 / 要人工 / 失败 / 已忽略 + 课程下拉，点了立刻只看这一路。
    垃圾判定/去重在驱动那边做完（数据只有一处真相），这里只负责显示。 */
@@ -1773,7 +1818,7 @@ setTimeout(loadNotify, 900);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.0.1';
+const VER = '1.0.2';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -1928,6 +1973,10 @@ function fitSoon(){
 }
 if (window.ResizeObserver) new ResizeObserver(fitSoon).observe(appEl);
 addEventListener('resize', fitSoon);
+
+/* 右侧列表滚动时重算"还有更多"渐隐（列表元素是常驻的，监听挂一次就够） */
+$('#dList').addEventListener('scroll', e=>markScroll(e.currentTarget), {passive:true});
+addEventListener('resize', ()=>markScroll($('#dList')));
 
 /* ---------- 小窗（置顶） ---------- */
 let pipWin = null;
@@ -2110,25 +2159,30 @@ function liveCourses(st){
   });
   return rows;
 }
-function renderStale(){
-  if (!V) V = {plat:'chaoxing', s:{running:false, needs_login:false,
-    video:{exists:false}, quiz:{active:false}, course:{}, session:{},
-    tasks:[], events:[], os:'macos'}};
-  renderPills(cur); renderHero(V); pipTick();
+/* 名册类数据（课程表 / 进度记忆 / 手工课名）5 秒拉一次，跟状态刷不刷新无关。
+   以前只在「驱动活着」时才拉，一按停止右侧课程表就永远停在「等待数据…」。 */
+async function loadSide(){
+  if (Date.now() - liveData.coursesAt < 5000) return;
+  liveData.coursesAt = Date.now();
+  try{ const c = await (await fetch('/courses.json?t='+Date.now(), {cache:'no-store'})).json();
+       if (c) liveData.courses = c; }catch(e){}
+  try{ const m = await (await fetch('/memory.json?t='+Date.now(), {cache:'no-store'})).json();
+       if (m) liveData.memory = m; }catch(e){}
+  try{ const n = await (await fetch('/course_names.json?t='+Date.now(), {cache:'no-store'})).json();
+       if (n) liveData.names = n; }catch(e){}
 }
+
 async function liveLoop(){
   let st = null;
   try{
     st = await (await fetch('/status.json?t=' + Date.now(), {cache:'no-store'})).json();
   }catch(e){}
-  if (st && Date.now() - liveData.coursesAt > 5000){
-    liveData.coursesAt = Date.now();
-    try{ liveData.courses = await (await fetch('/courses.json', {cache:'no-store'})).json(); }catch(e){}
-    try{ liveData.memory = await (await fetch('/memory.json', {cache:'no-store'})).json(); }catch(e){}
-    try{ liveData.names = await (await fetch('/course_names.json', {cache:'no-store'})).json(); }catch(e){}
-  }
   LIVE_STALE = !st || !st.ts || (Date.now()/1000 - st.ts > 15);
-  if (!LIVE_STALE){
+  if (st) LIVE_LAST = st;
+
+  /* 平台 / 当前课 / 任务清单：断没断都要算。
+     以前这些只在「驱动活着」时才更新，一停就把 hero 刷成空壳、课程表也空了。 */
+  if (st){
     let td = null;
     try{ td = await (await fetch('/tasks.json?t=' + Date.now(), {cache:'no-store'})).json(); }catch(e){}
     if (td && td.tasks && td.tasks.length) st.tasks = td.tasks;
@@ -2141,15 +2195,19 @@ async function liveLoop(){
     if (!PLATS[key]) PLATS[key] = {name: st.platform || key, color:'#8b919c', rate: st.rate_target || 1};
     RUNNING_COURSE[key] = hit ? hit.name : '当前课程';
     cur = key;
-    COURSES.splice(0, COURSES.length, ...liveCourses(st));
-    V = {plat: key, s: st};
-    keepSave();
-    renderPills(key); renderHero(V); renderDetail(); pipTick();
-    keepRestore();
+  }
+  await loadSide();
+  /* 读不到状态就别清列表：留着上一次的，比给一片空白强 */
+  if (st) COURSES.splice(0, COURSES.length, ...liveCourses(st));
+  V = {plat: cur, s: st || {running:false, needs_login:false, video:{exists:false},
+    quiz:{active:false}, course:{}, session:{}, tasks:[], events:[], os:'macos'}};
+
+  keepSave();
+  renderPills(cur); renderHero(V); renderDetail(); pipTick();
+  keepRestore();
+  if (!LIVE_STALE){
     fitSoon();
     setTimeout(keepRestore, 120); /* 高度对齐跑完后补一次，防抖动收走位置 */
-  } else {
-    keepSave(); renderStale(); keepRestore();
   }
   setTimeout(liveLoop, 1000);
 }
