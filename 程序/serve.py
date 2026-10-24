@@ -397,8 +397,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     conf["pace"] = body.get("pace")
                 if body.get("finish_action") in ("finish", "skip"):
                     conf["finish_action"] = body.get("finish_action")
-                if "risk_adapt" in body:
-                    conf["risk_adapt"] = bool(body.get("risk_adapt"))
                 conf["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
                 if write_settings(conf):
                     return self._json({"ok": True, "conf": conf,

@@ -776,12 +776,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
     </div>
     <p class="nhint">平台在播到 90% 左右就记完成、发任务点。「看完再走」把尾巴也放完再翻页，行为最像真人；「90% 就走」随机停 3~10 秒直接切下一节，整体快一些。</p>
 
-    <div class="npick">
-      <span class="npcap">风控自适应</span>
-      <button data-risk="1" class="on">打开（默认）</button>
-      <button data-risk="0">关掉</button>
-    </div>
-    <p class="nhint">被平台拦（如 9010 验证）就记一笔，并看最近几次的间隔：隔得越近说明盯得越紧，就自动降挡——最长 4 小时内按「1.5x + 悠着点」走，到点自动回到你设的档。拦住时会推手机告诉你要到几点恢复。嫌它多管闲事也可以关掉，关掉就完全不动你的设置。</p>
+    <p class="nhint">每被平台拦一次（如 9010 验证）就记一笔：几点、距上一次隔多久、当时几倍速。它只记账，不替你改速度、改节奏——间隔变化自己一眼能看出来，怎么调偏好决定权在你。</p>
     <div class="rbox" id="riskBox"></div>
 
     <div class="nfoot">
@@ -1996,7 +1991,7 @@ setTimeout(loadNotify, 900);
 /* ================= 刷课偏好（sDlg） =================
    单源在 settings.json；驱动每轮自己读，≤3 秒生效。
    面板只负责：拉取 → 高亮 → 保存 → 把当前偏好写进粒面小字。 */
-const SETT = {rate: 0, allow_sound: false, pace: 'normal', finish: 'finish', risk_adapt: true};
+const SETT = {rate: 0, allow_sound: false, pace: 'normal', finish: 'finish'};
 function settWord(){
   const bits = [];
   bits.push(SETT.rate ? SETT.rate + 'x' : '跟平台');
@@ -2010,7 +2005,6 @@ function renderSett(){
   document.querySelectorAll('#sDlg [data-sound]').forEach(b=>b.classList.toggle('on', (+b.dataset.sound) === (SETT.allow_sound?1:0)));
   document.querySelectorAll('#sDlg [data-pace]').forEach(b=>b.classList.toggle('on', b.dataset.pace === SETT.pace));
   document.querySelectorAll('#sDlg [data-finish]').forEach(b=>b.classList.toggle('on', b.dataset.finish === SETT.finish));
-  document.querySelectorAll('#sDlg [data-risk]').forEach(b=>b.classList.toggle('on', (+b.dataset.risk) === (SETT.risk_adapt?1:0)));
   const sub = $('#setSub');
   if (sub) sub.textContent = settWord();
 }
@@ -2022,7 +2016,6 @@ async function loadSett(){
     SETT.allow_sound = !!c.allow_sound;
     SETT.pace = (c.pace === 'fast' || c.pace === 'slow') ? c.pace : 'normal';
     SETT.finish = c.finish_action === 'skip' ? 'skip' : 'finish';
-    SETT.risk_adapt = c.risk_adapt === undefined ? true : !!c.risk_adapt;
     renderSett();
   }catch(e){/* 面板没后端（演示）就保持默认 */}
 }
@@ -2051,26 +2044,20 @@ function renderRisk(){
   const r = (st && st.risk) || {};
   const total = r.total || 0;
   let ico, ttl, sub, cls = '';
-  if (r.active){
-    ico = '🛡️'; cls = '';
-    ttl = '正在防风控：1.5 倍速 + 悠着点节奏';
-    sub = (r.until && r.until*1000 > Date.now())
-      ? ('到 ' + new Date(r.until*1000).toTimeString().slice(0,5) + ' 自动恢复你在上面设的档')
-      : '';
-  } else if (total){
+  if (total){
     ico = '✅'; cls = ' ok';
-    ttl = '没在降挡 · 一切按你的偏好走';
+    ttl = '一共被拦 ' + total + ' 次 · 只记账，不动你的档';
     sub = '最近一次被拦 ' + agoWord(r.last);
   } else {
-    ico = '·'; cls = ' idle';
+    ico = '✅'; cls = ' ok';
     ttl = '还没被拦过，就这么顺畅地刷';
-    sub = '出现 9010 验证这类拦截时会自动开始记录和降挡';
+    sub = '被拦时会自动开始记录，速度节奏永远是你说了算';
   }
   const chips = [];
   if (total) chips.push('<span class="rs">共拦 ' + total + ' 次</span>');
   if (r.avg_gap_min != null) chips.push('<span class="rs">平均隔 ' + Math.round(r.avg_gap_min) + ' 分</span>');
   if (r.min_gap_min != null) chips.push('<span class="rs">最紧隔 ' + Math.round(r.min_gap_min) + ' 分</span>');
-  if (r.active) chips.push('<span class="rs">第 ' + (r.level || 1) + ' 档</span>');
+  if (r.last && r.last.t) chips.push('<span class="rs">最近 ' + r.last.t + '</span>');
 
   const recs = (r.records && r.records.length ? r.records : (r.last ? [r.last] : []));
   const tl = riskMini(recs.slice(-4).reverse()).map((it, i)=>{
@@ -2093,24 +2080,18 @@ function agoWord(last){
   if (m < 60*10) return Math.round(m/60) + ' 小时前';
   return ((last.t || '').split(' ')[0]) + ' 那天';
 }
-/* 一级提醒条：降挡中=醒目黄；有史但没降挡=灰白低调行；什么都没有=不占地方 */
+/* 一级提醒条：有记录就一行（灰白低调），没有就不占地方。只报数据，不管束行为。 */
 function renderRiskStrip(){
   const el = $('#riskStrip');
   if (!el) return;
   const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
   const r = (st && st.risk) || {};
-  if (r.active && r.note){
-    el.hidden = false;
-    el.className = 'riskStrip';
-    el.title = '点开看风控记录';
-    el.innerHTML = '<i class="rsdot"></i><span><b>防风控中</b> · 1.5 倍速 + 悠着点' +
-      (r.until ? (' · 到 ' + new Date(r.until*1000).toTimeString().slice(0,5) + ' 恢复你的设置') : '') + '</span><span class="rs-x">点开 ›</span>';
-  } else if (r.total && r.last){
+  if (r.total && r.last){
     el.hidden = false;
     el.className = 'riskStrip idle';
-    el.title = '点开看风控记录';
-    el.innerHTML = '<i class="rsdot grey"></i><span>上次被拦 ' + agoWord(r.last) + ' · 一共 ' + r.total +
-      ' 次' + (r.avg_gap_min != null ? (' · 平时隔 ' + Math.round(r.avg_gap_min) + ' 分拦一次') : '') + '</span><span class="rs-x">点开 ›</span>';
+    el.title = '点开看拦截记录';
+    el.innerHTML = '<i class="rsdot grey"></i><span>' +
+      r.note + ' · 最近 ' + (r.last.t || '') + '</span><span class="rs-x">点开 ›</span>';
   } else {
     el.hidden = true;
     el.innerHTML = '';
@@ -2133,7 +2114,6 @@ document.querySelectorAll('#sDlg [data-rate]').forEach(b=>b.onclick = ()=>{ SETT
 document.querySelectorAll('#sDlg [data-sound]').forEach(b=>b.onclick = ()=>{ SETT.allow_sound = b.dataset.sound === '1'; renderSett(); });
 document.querySelectorAll('#sDlg [data-pace]').forEach(b=>b.onclick = ()=>{ SETT.pace = b.dataset.pace; renderSett(); });
 document.querySelectorAll('#sDlg [data-finish]').forEach(b=>b.onclick = ()=>{ SETT.finish = b.dataset.finish; renderSett(); });
-document.querySelectorAll('#sDlg [data-risk]').forEach(b=>b.onclick = ()=>{ SETT.risk_adapt = b.dataset.risk === '1'; renderSett(); });
 $('#sSave').onclick = async ()=>{
   const st = $('#sStat');
   st.textContent = '保存中…';
@@ -2141,8 +2121,7 @@ $('#sSave').onclick = async ()=>{
     const r = await fetch('/settings/save', {method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({rate: SETT.rate, allow_sound: SETT.allow_sound,
-                            pace: SETT.pace, finish_action: SETT.finish,
-                            risk_adapt: SETT.risk_adapt})});
+                            pace: SETT.pace, finish_action: SETT.finish})});
     const j = await r.json();
     if (j && j.ok){ st.textContent = ''; toast('已生效（约 3 秒内跟上看板一致）：' + settWord()); renderSett(); }
     else { st.textContent = ''; toast('没保存上：' + ((j && j.msg) || '未知原因')); }
@@ -2152,7 +2131,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.2.1';
+const VER = '1.2.2';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
