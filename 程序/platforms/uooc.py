@@ -5,6 +5,8 @@
 页面结构：Angular 单页，左侧 `.basic` 列表（chapter / complete / uncomplete），
 播放器 video.js（.vjs-*），弹题层 `.quizLayer` 挂在 layui 里。
 """
+import json
+
 from .base import Adapter
 
 
@@ -15,7 +17,10 @@ GUARD = "__UOOC_AP"
 RATE = 2.0
 NEEDS_IFRAME = False
 INJECT_FILE = "inject.js"
-QUIZ_RE_PATTERN = r"测验|作业|考试|测试|问卷|调查|实训|实验|讨论"
+# 什么类型的小节一律不自动进（要人工）。NEXT_JS / CLICK_FIRST_SECTION_JS 里的
+# 判定都用这一份词表（json 塞进 new RegExp），跟 driver 侧的 Quiz 判定同源，
+# 三处各写一套必然跑偏——“报告”类小节就是当年漏的（2026-10-24 统一）
+QUIZ_RE_PATTERN = r"测验|作业|考试|测试|问卷|调查|实训|实验|讨论|报告"
 
 # 分诊：这一节里实际是什么。优课是 Angular 单页：有 <video> 就是视频页，
 # 有 .quizLayer 是弹题层，只剩 .basic 目录行就是课程目录页。
@@ -79,7 +84,7 @@ MEMORY_JS = r"""
     var cl=e.classList; if(!cl) return;
     if(cl.contains('ng-scope')||cl.contains('chapter')) return;
     if(!(cl.contains('complete')||cl.contains('uncomplete'))) return;
-    secs.push({n:(e.textContent||'').trim().replace(/\s+/g,' ').slice(0,20), done:cl.contains('complete')});
+    secs.push({n:(e.textContent||'').trim().replace(/\s+/g,' ').slice(0,24), done:cl.contains('complete')});
   });
   var ai=-1; for(var i=0;i<rows.length;i++){ if(/active/.test((rows[i].className||'').toString())){ai=i;break;} }
   var cur='', curDone=false;
@@ -96,7 +101,7 @@ NEXT_JS = r"""
     try{ if(window.angular){ var sc=angular.element(el).scope(); if(sc&&sc.sectionItem){ return String(sc.sectionItem.learn_task_cnt)!=='0'; } } }catch(x){}
     var cl=el.classList; return !!(cl&&(cl.contains('complete')||cl.contains('uncomplete')));
   }
-  var QUIZ=/测验|作业|考试|测试|讨论|实验|问卷|调查|实训|报告/;
+  var QUIZ=new RegExp(__QUIZ_WORDS__);
   var rows=[].slice.call(document.querySelectorAll('.basic'));
   var ai=-1; for(var i=0;i<rows.length;i++){ if(/active/.test((rows[i].className||'').toString())){ai=i;break;} }
   for(var j=ai+1;j<rows.length;j++){
@@ -109,7 +114,7 @@ NEXT_JS = r"""
   }
   return null;
 })()
-"""
+""".replace("__QUIZ_WORDS__", json.dumps(QUIZ_RE_PATTERN, ensure_ascii=False))
 
 
 CLICK_VIDEO_JS = r"""
@@ -136,7 +141,7 @@ CLICK_FIRST_SECTION_JS = r"""
     try{ if(window.angular){ var sc=angular.element(el).scope(); if(sc&&sc.sectionItem){ return String(sc.sectionItem.learn_task_cnt)!=='0'; } } }catch(x){}
     var cl=el.classList; return !!(cl&&(cl.contains('complete')||cl.contains('uncomplete')));
   }
-  var QUIZ=/测验|作业|考试|测试/;
+  var QUIZ=new RegExp(__QUIZ_WORDS__);
   var rows=[].slice.call(document.querySelectorAll('.basic'));
   var ci=-1;
   for(var i=0;i<rows.length;i++){ var cl=rows[i].classList; if(cl&&cl.contains('chapter')&&/active/.test((rows[i].className||'').toString())){ci=i;} }
@@ -153,7 +158,7 @@ CLICK_FIRST_SECTION_JS = r"""
   }
   return null;
 })()
-"""
+""".replace("__QUIZ_WORDS__", json.dumps(QUIZ_RE_PATTERN, ensure_ascii=False))
 
 
 PROMPT_JS = ("(function(){function c(e){var r=e.getBoundingClientRect();return {x:r.left+r.width/2,"
@@ -263,11 +268,15 @@ class UoocAdapter(Adapter):
     ALERT_JS = ALERT_JS
 
     MUTE_JS = "var v=document.querySelector('video'); if(v){v.muted=true;}"
-    RATE_JS = "document.querySelector('video').playbackRate=%s;"
-    PAUSE_JS = ("var v=document.querySelector('video'); window.__UOOC_PAUSED=true; if(v){try{v.__uoocPlay=v.play; "
-                "v.play=function(){if(window.__UOOC_PAUSED){return Promise.resolve();} return v.__uoocPlay();}; "
+    RATE_JS = "var v=document.querySelector('video'); if(v){v.playbackRate=%s;}"
+    # 幂等设计：连按两次暂停不会把包装函数套进包装函数（之前第二次暂停会把
+    # v.__uoocPlay 存成旧的 wrapper，恢复时一调用就无限递归，视频永远救不回来）
+    PAUSE_JS = ("var v=document.querySelector('video'); window.__UOOC_PAUSED=true; if(v){try{"
+                "if(!v.__uoocHold){v.__uoocPlay=v.play; v.__uoocHold=1; "
+                "v.play=function(){if(window.__UOOC_PAUSED){return Promise.resolve();} return v.__uoocPlay();};} "
                 "v.pause();}catch(e){}}")
-    UNPAUSE_JS = ("var v=document.querySelector('video'); window.__UOOC_PAUSED=false; if(v){try{if(v.__uoocPlay){v.play=v.__uoocPlay;} "
+    UNPAUSE_JS = ("var v=document.querySelector('video'); window.__UOOC_PAUSED=false; if(v){try{"
+                  "if(v.__uoocHold){v.play=v.__uoocPlay; v.__uoocHold=0; v.__uoocPlay=null;} "
                   "v.play();}catch(e){}}")
     # 关掉 layui 遮罩/弹层（优课弹题用 layui）
     CLEAR_OVERLAY_JS = ("try{[].slice.call(document.querySelectorAll('.layui-layer-shade')).forEach(function(s){s.style.display='none';});"

@@ -703,6 +703,7 @@ const $ = s => document.querySelector(s);
 let MODE = 'demo';            // 'demo' | 'live'
 let LIVE_STALE = false;       // 实盘：状态 15 秒没换新 = 驱动不上报了
 let LIVE_LAST = null;         // 最后一次读到的状态（stale 时靠它继续显示，别把界面刷成一片「—」）
+let _staleCount = 0;          // 连续拿不到状态的起始时刻（0=没有失败的轮次）
 /* 驱动不上报 ≠ 连接中断。用户按了「停止」，status.json 就再也不会更新，
    这时必须显示「已停止」并且「开始刷课」要能点 —— 否则等于把人锁死在面板外面。
    只有「上一次状态说还在跑、但已经不刷新了」才是真掉线。 */
@@ -1592,11 +1593,17 @@ function renderTF(S){
   if (groups.length > 1){
     const sel = document.createElement('select');
     sel.title = '选一门课，只看它的任务';
-    let opts = '<option value="all">全部课程</option>';
+    // 课程名来自平台页面采集（可能带 < > " 等字符），不能拼 innerHTML，
+    // 一律 createElement + textContent
+    const first = document.createElement('option');
+    first.value = 'all'; first.textContent = '全部课程';
+    sel.appendChild(first);
     groups.forEach(g=>{
-      opts += '<option value="' + String(g.key||'') + '">' + groupNameOf(g) + '</option>';
+      const o = document.createElement('option');
+      o.value = String(g.key||'');
+      o.textContent = groupNameOf(g);
+      sel.appendChild(o);
     });
-    sel.innerHTML = opts;
     sel.value = tGCourse;
     if (sel.value !== tGCourse) sel.value = 'all';
     sel.onchange = ()=>{
@@ -1766,7 +1773,8 @@ async function saveNotify(){
     const el = document.getElementById(id);
     body[ch] = {}; body[ch][f] = el ? el.value.trim() : '';
   }
-  body.enabled = true;
+  /* 不再顺手把总开关 enabled 拧回 true：谁手动把 notify.json 里的 enabled 改成
+     false，一次面板保存就把它翻回去，等于没有总开关 */
   const r = await fetch('/notify', {method:'POST',
     headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
   return await r.json();
@@ -1819,7 +1827,7 @@ setTimeout(loadNotify, 900);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.0.5';
+const VER = '1.0.6';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -2037,7 +2045,11 @@ function pipTick(){
     if (st2) st2.textContent = miniCss();
   }
   const C = palette();
-  const P = PLATS[cur], S = V, v = S.s.video, c = S.s.course;
+  /* course / video 都可能还没送来（status.json 里 course 为 null 是常态），
+     判空兜底，否则小窗一开始的半分钟什么都不显示就冻了 */
+  const P = PLATS[cur], S = V;
+  const v = S.s.video || {t: 0, d: 0, exists: false, rate: 1};
+  const c = S.s.course || {};
   /* 小窗配色只认状态，不认平台：正常播放=绿，暂停/要登录=黄，停止/等待=灰，被平台拦截=红 */
   const dot = byId('p-dot'); if (dot) dot.style.background = C.ok;
   /* 被平台拦下来（超星 9010 / 学习状态异常）必须在小窗里一眼看见：标题换掉、点变红、
@@ -2087,11 +2099,18 @@ async function toggleMini(){
   try{ pipWin = await documentPictureInPicture.requestWindow({width:300, height:190}); }
   catch(e){ toast('打开小窗失败：'+e.message); return; }
   pipWin.document.body.innerHTML = miniHtml();
-  /* 小窗里的按钮直接改演示状态，主页面跟小窗一起更新 */
+  /* 小窗按钮走真实命令：以前是改演示状态（V.s.paused）——实盘里点了等于没点，
+     下一秒就被轮询数据冲回去，视频照播 */
   const pb = pipWin.document.getElementById('p-pause');
   const sb = pipWin.document.getElementById('p-stop');
-  if (pb) pb.onclick = ()=>{ if(!V) return; V.s.paused = !V.s.paused; renderHero(V); renderDetail(); };
-  if (sb) sb.onclick = ()=>{ if(!V) return; V.s.running = false; V.s.paused = false; renderHero(V); renderDetail(); };
+  if (pb) pb.onclick = ()=>{
+    if (MODE === 'live'){ ctl(V && V.s && V.s.paused ? 'resume' : 'pause'); return; }
+    if(!V) return; V.s.paused = !V.s.paused; renderHero(V); renderDetail();
+  };
+  if (sb) sb.onclick = ()=>{
+    if (MODE === 'live'){ ctl('stop'); return; }
+    if(!V) return; V.s.running = false; V.s.paused = false; renderHero(V); renderDetail();
+  };
   pipTick();
 }
 
@@ -2178,7 +2197,13 @@ async function liveLoop(){
   try{
     st = await (await fetch('/status.json?t=' + Date.now(), {cache:'no-store'})).json();
   }catch(e){}
-  LIVE_STALE = !st || !st.ts || (Date.now()/1000 - st.ts > 15);
+  /* 只有连续两轮都拿不到状态才判“断连”：WiFi 抖一下的那种 <1 秒失败
+     不该把界面闪成「连接中断」再把按钮换成「重启」（2026-10-24 修复） */
+  if (!st && !_staleCount) _staleCount = Date.now();      /* 首次失败打个点 */
+  if (st && _staleCount) _staleCount = 0;
+  LIVE_STALE = st
+    ? (!st.ts || (Date.now()/1000 - st.ts > 15))
+    : (_staleCount && Date.now() - _staleCount > 1800);   /* 连 2 秒没拿到才算真断 */
   if (st) LIVE_LAST = st;
 
   /* 平台 / 当前课 / 任务清单：断没断都要算。
@@ -2204,13 +2229,18 @@ async function liveLoop(){
     quiz:{active:false}, course:{}, session:{}, tasks:[], events:[], os:'macos'}};
 
   keepSave();
-  renderPills(cur); renderHero(V); renderDetail(); pipTick();
-  keepRestore();
-  if (!LIVE_STALE){
-    fitSoon();
-    setTimeout(keepRestore, 120); /* 高度对齐跑完后补一次，防抖动收走位置 */
+  try{
+    renderPills(cur); renderHero(V); renderDetail(); pipTick();
+    keepRestore();
+    if (!LIVE_STALE){
+      fitSoon();
+      setTimeout(keepRestore, 120); /* 高度对齐跑完后补一次，防抖动收走位置 */
+    }
+  } finally {
+    /* 渲染出任何异常都不许杀掉循环：以前一秒的小虫就把整页冻死，
+       数字按钮全停在最后一秒（诊断为轮询循环脆断，2026-10-24 修复） */
+    setTimeout(liveLoop, 1000);
   }
-  setTimeout(liveLoop, 1000);
 }
 
 /* ---------- 启动：能连上驱动就是实盘，连不上就是演示 ---------- */

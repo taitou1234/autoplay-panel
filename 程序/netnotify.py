@@ -201,15 +201,24 @@ def send(title, body="", level="info", url=None, wait=False, force=False):
                         _recent.pop(k, None)
 
         def _run():
+            ok = False
             for name in names:
                 fn = _SENDERS.get(name)
                 if not fn:
                     continue
                 try:
                     fn(conf, title, body, level, url)
+                    ok = True
                     return True                     # 一个成功就够，不群发骚扰
                 except Exception:
                     continue
+            if not ok:
+                # 四个通道全没送出去：把刚记的去重记录撤掉，否则这条告警在
+                # DEDUP_SEC 内重发也会被当成重复拦下，手机上第一口警报就丢了
+                # （诊断为推送去重吞警报，2026-10-24 修复）。
+                with _lock:
+                    if _recent.get(key) == now:
+                        _recent.pop(key, None)
             return False
 
         if wait:

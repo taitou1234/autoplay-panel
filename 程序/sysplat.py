@@ -276,6 +276,21 @@ def pid_alive(pid):
         return False
 
 
+def pid_cmdline(pid):
+    """试试读一个 pid 的命令行（读不到返回空串）。只用来核对“这个 pid 是不是驱动”。"""
+    try:
+        if IS_WIN:
+            out = subprocess.run(
+                ["wmic", "process", "where", "ProcessId=%d" % int(pid), "get", "CommandLine"],
+                capture_output=True, text=True, timeout=10).stdout or ""
+        else:
+            out = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+                                 capture_output=True, text=True, timeout=8).stdout or ""
+        return out.strip()
+    except Exception:
+        return ""
+
+
 def kill_pid(pid, tree=True):
     """结束进程。Windows 用 taskkill /T，POSIX 先 SIGTERM 再 SIGKILL。"""
     if not pid:
@@ -331,8 +346,17 @@ def popen_detached(args, cwd=None, log_path=None):
         kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | NEW_PROCESS_GROUP
     else:
         kw["start_new_session"] = True
-    p = subprocess.Popen(args, **kw)
-    return p
+    try:
+        return subprocess.Popen(args, **kw)
+    finally:
+        # 父进程的 DEVNULL 单例不会被 close；只有真打开日志文件时才需要关。
+        # 子进程已经拿到自己的副本，父进程这份不关的话，serve 每拉起一次驱动
+        # 就漏一个文件描述符，长期挂机越积越多。
+        if log_path:
+            try:
+                logf.close()
+            except Exception:
+                pass
 
 
 def open_url(url, cdp_port=None):

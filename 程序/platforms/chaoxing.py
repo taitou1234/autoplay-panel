@@ -264,7 +264,7 @@ __HELPER__
   }
   return null;
 })()
-""".replace("__HELPER__", CATALOG_HELPER).replace("__QUIZ_WORDS__", json.dumps(QUIZ_RE_PATTERN))
+""".replace("__HELPER__", CATALOG_HELPER).replace("__QUIZ_WORDS__", json.dumps(QUIZ_RE_PATTERN, ensure_ascii=False))
 
 # 任务点页面顶部有“视频/文档/章节测验”标签，没有视频时先点“视频”
 CLICK_VIDEO_JS = r"""

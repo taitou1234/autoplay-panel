@@ -8,6 +8,7 @@ class WS:
     """A tiny blocking WebSocket client. Sufficient for CDP (small JSON frames)."""
 
     def __init__(self, host, port, path, origin="http://localhost"):
+        self.wlock = threading.Lock()   # 读线程回 pong 和主线程发请求会同时写 socket，不加锁会写出交错坏帧
         self.sock = socket.create_connection((host, port), timeout=15)
         self.sock.settimeout(20)
         self._buf = b""
@@ -34,6 +35,11 @@ class WS:
         head, self._buf = self._buf.split(b"\r\n\r\n", 1)
         first = head.split(b"\r\n", 1)[0]
         if b"101" not in first:
+            # 握手失败也把 socket 关干净：之前直接抛错，fd 留着等 GC 兜底
+            try:
+                self.sock.close()
+            except Exception:
+                pass
             raise RuntimeError("WS handshake failed (no 101): %s" % first.decode(errors="replace"))
 
     def _fill(self):
@@ -66,7 +72,8 @@ class WS:
         masked = bytearray(payload)
         for i in range(l):
             masked[i] ^= mask[i & 3]
-        self.sock.sendall(bytes(hdr) + bytes(masked))
+        with self.wlock:
+            self.sock.sendall(bytes(hdr) + bytes(masked))
 
     def recv_text(self):
         chunks = []
@@ -106,7 +113,8 @@ class WS:
         masked = bytearray(payload)
         for i in range(len(payload)):
             masked[i] ^= mask[i & 3]
-        self.sock.sendall(bytes(hdr) + bytes(masked))
+        with self.wlock:
+            self.sock.sendall(bytes(hdr) + bytes(masked))
 
     def close(self):
         try:
@@ -129,6 +137,7 @@ class CDP:
         self._pending = {}
         self._lock = threading.Lock()
         self._handlers = {}
+        self._dead = False        # 读线程退出后置位：之后 call 不再干等满 25 秒超时，直接报断线
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
 
@@ -140,6 +149,7 @@ class CDP:
             try:
                 msg = self.ws.recv_text()
             except Exception as e:
+                self._dead = True
                 for p in self._pending.values():
                     p["err"] = str(e)
                     p["set"].set()
@@ -166,11 +176,16 @@ class CDP:
                         pass
 
     def call(self, method, params=None, timeout=25):
+        if self._dead:
+            raise ConnectionError("CDP connection closed: %s" % method)
         with self._lock:
             self._id += 1
             cid = self._id
         ev = {"set": threading.Event()}
         self._pending[cid] = ev
+        if self._dead:                      # 刚登记完就死了：别等满超时
+            self._pending.pop(cid, None)
+            raise ConnectionError("CDP connection closed: %s" % method)
         self.ws.send(json.dumps({"id": cid, "method": method, "params": params or {}}))
         if not ev["set"].wait(timeout):
             self._pending.pop(cid, None)

@@ -298,7 +298,16 @@ def truth_update(st, reset=False):
     t = st.get("t")
     if t is None:
         return "novideo", 0.0
-    _TRUTH.append((now, float(t), bool(st.get("paused"))))
+    t = float(t)
+    try:
+        # 上一条采样是旧视频的片尾（t≈d），点了“下一节”后新视频从 0 开始：
+        # 不清采样的话窗口里全是倒退，会被误判成“画面卡住”，还会对新视频
+        # 去做重启播放管线/seek 自救（诊断为切节误报卡住，2026-10-24 修复）。
+        if _TRUTH and t < _TRUTH[-1][1] - 5:
+            _TRUTH.clear()
+    except Exception:
+        pass
+    _TRUTH.append((now, t, bool(st.get("paused"))))
     if len(_TRUTH) < 2:
         return ("paused" if st.get("paused") else "loading"), 0.0
     while len(_TRUTH) > 2 and now - _TRUTH[0][0] > 8:
@@ -360,7 +369,7 @@ def write_status(extra=None):
     if extra:
         st.update(extra)
     try:
-        tmp = STATUS_PATH + ".tmp"
+        tmp = STATUS_PATH + ".%d.tmp" % os.getpid()
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(st, f, ensure_ascii=False)
         sysplat.replace_retry(tmp, STATUS_PATH)
@@ -379,6 +388,26 @@ def read_control():
     except Exception:
         pass
     return None
+
+
+def prime_control():
+    """启动时把 control.json 里的“选标签页/切平台”先收好。
+
+    面板的 select/switch 是“先把驱动拉活，再把命令写进去”：写入发生在驱动还在
+    启动的过程中。以前 _CTL["seen"] 在 attach 之后才设成 time.time()，那些命令的
+    时间戳永远比它旧，直接被当垃圾扔了——表现为驱动刚拉起来的那次，看的不是你
+    点的那个标签页（诊断为启动吞命令，2026-10-24 修复）。旧时间戳依然只当"读过了"
+    处理，避免历史命令在启动时重放。
+    """
+    try:
+        with open(CONTROL_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        _CTL["seen"] = float(d.get("ts", 0) or 0)
+        _cmd = (d.get("cmd") or "").strip()
+        if _cmd.startswith(("select:", "switch:")):
+            _CTL["_startup_cmd"] = _cmd
+    except Exception:
+        _CTL["seen"] = 0
 
 
 def notify(title, msg):
@@ -668,7 +697,7 @@ def learn_course_name(cdp, sig):
         if reg.get(key) not in (None, ""):
             return
         reg[key] = nm
-        tmp = os.path.join(HERE, "course_names.json.tmp")
+        tmp = os.path.join(HERE, "course_names.json.%d.tmp" % os.getpid())
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(reg, f, ensure_ascii=False, indent=2)
         os.replace(tmp, os.path.join(HERE, "course_names.json"))
@@ -830,7 +859,7 @@ def write_tasks(mem, failures, sig=None, platform=None):
                 "groups": groups,
                 "tasks": flat,
                 "failures": failures}
-        tmp = TASKS_PATH + ".tmp"
+        tmp = TASKS_PATH + ".%d.tmp" % os.getpid()
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
         sysplat.replace_retry(tmp, TASKS_PATH)
@@ -865,7 +894,7 @@ def save_memory(sig, href, section, mem, failures):
         # （垃圾串课就是这么来的）。只记本课出现过的小节。
         known = {s.get("n", "") for s in (mem or {}).get("sections", []) or []} | set(done)
         c["failures"] = {k: v for k, v in (failures or {}).items() if k in known}
-        tmp = PERSIST_PATH + ".tmp"
+        tmp = PERSIST_PATH + ".%d.tmp" % os.getpid()
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
         sysplat.replace_retry(tmp, PERSIST_PATH)
@@ -882,6 +911,27 @@ def click(cdp, x, y):
     time.sleep(random.uniform(0.05, 0.11))
     cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y,
              "button": "left", "buttons": 0, "clickCount": 1})
+
+
+# 把“视频 frame 里的坐标”换算成顶层视口坐标：学习通弹题/继续播放按钮坐标来自
+# 视频 iframe，而鼠标事件按顶层视口发，不换算必然点偏（点去别的章节最坏发生）。
+_FRAME_OFFSET_JS = ("(function(){var x=0,y=0,w=window;try{while(w&&w!==w.top){var f=w.frameElement;"
+                    "if(!f)break;var r=f.getBoundingClientRect();x+=r.left;y+=r.top;"
+                    "w=f.ownerDocument.defaultView||null;}}catch(e){}return JSON.stringify({x:x,y:y});})()")
+
+
+def click_video_ctx(cdp, x, y):
+    """click 的 iframe 感知版：在视频 frame 里返回的坐标先加上 frame 相对顶层的偏移。"""
+    if _LOOP.get("vid_ctx"):
+        try:
+            r = _eval_video(cdp, _FRAME_OFFSET_JS)
+            v = (r or {}).get("result", {}).get("value")
+            d = json.loads(v) if v else {}
+            x += float(d.get("x") or 0)
+            y += float(d.get("y") or 0)
+        except Exception:
+            pass
+    click(cdp, x, y)
 
 
 def setup(cdp, contexts):
@@ -1080,6 +1130,7 @@ def open_tab(url):
 def main():
     sysplat.fix_console()
     log("挂机助手 v%s 启动（端口 %d）" % (APP_VERSION, PORT))
+    prime_control()     # 启动瞬间先把面板留下的 select/switch 收好，别让它过期被扔
     # 防休眠：macOS 走 caffeinate 子进程，Windows 走 SetThreadExecutionState。
     if sysplat.prevent_sleep():
         log("[防休眠] 已持有电源断言（%s）" % sysplat.sleep_state().get("why"))
@@ -1124,7 +1175,15 @@ def main():
         _LOOP["platform"] = adp.name
         _LOOP["platform_key"] = key_of(adp)
         _LOOP["vid_ctx"] = None
-        _LOOP.pop("alert", None)      # 换了标签页/平台，旧的拦截状态作废，重新判
+        # 换了标签页/平台，旧的拦截状态作废，重新判。旧告警如果正是“暂停理由”，
+        # 暂停也一起解除——之前只清告警不清暂停，用户把被拦的标签页一关，
+        # 面板就永远显示“已暂停：操作异常”，得人工去点继续
+        # （诊断为关掉被拦页后永久暂停，2026-10-24 修复）。
+        _old_alert = _LOOP.get("alert")
+        _LOOP.pop("alert", None)
+        if _old_alert and _CTL.get("reason") == (_old_alert.get("text") or ""):
+            _CTL["paused"] = False
+            _CTL["reason"] = ""
         # 前置注入：每个新文档（含所有 iframe）在页面脚本跑之前就带上我们的脚本。
         # 学习通播放器是 iframe 里初始化的，晚一步再注入就赶不上剥离 crossorigin。
         try:
@@ -1182,12 +1241,13 @@ def main():
         # 换平台 = 一切从头算：旧平台的上次操作/卡点/失败记录都不能带过来
         for k in ("video", "quiz", "course", "memory", "tasks", "task_groups", "verify",
                   "finished_all", "no_video_since", "advance_ts", "kind", "reading_since",
-                  "_page_ident", "_ident_since", "resume_checked", "dead_end",
+                  "reading_name", "_page_ident", "_ident_since", "resume_checked", "dead_end",
                   "novid_cycles", "failures", "course_sig", "wait_unlock", "_work_alert",
                   "quiz_streak", "course_name", "_login_alerted",
-                  "alert", "rest_until", "_stall_first", "_stall_pushed", "_rest_cnt", "_rest_word",
-                  "_reading_stuck_alert", "_video_log_key",
-                  "_broken_giveup", "_alert_push_ts", "_alert_push_n"):
+                  "alert", "_alert_clean_n", "rest_until", "_stall_first", "_stall_pushed", "_rest_cnt", "_rest_word",
+                  "_stall", "_stall_warned", "_reading_stuck_alert", "_video_log_key",
+                  "_novid_since", "_load_since", "_load_warned", "_reload_cnt",
+                  "_broken_giveup", "_alert_push_ts", "_alert_push_n", "_pause_enforce_ts"):
             _LOOP.pop(k, None)
         _CTL["paused"] = False
         _CTL["reason"] = ""
@@ -1259,9 +1319,22 @@ def main():
         except Exception as e:
             log("[跟随] 检查标签页失败:", e)
 
-    adp = attach(target)
+    adp = None
+    for _i in range(5):
+        try:
+            adp = attach(target)
+            break
+        except Exception as e:
+            # attach 在主 try 外面：握手失败直接崩出去，看门狗 8 秒一轮反复拉起，
+            # driver.log 疯狂重写。先原地试几次（诊断为启动 attach 无重试，2026-10-24 修复）
+            log("[连接] attach 失败 (%d/5): %s" % (_i + 1, e))
+            write_status({"connected": False})
+            time.sleep(2)
+    if adp is None:
+        log("ERROR: attach failed 5 times, exit for watchdog to retry")
+        write_status({"connected": False, "error": "attach failed"})
+        return
     _LOOP["connected"] = True
-    _CTL["seen"] = time.time()
     try:
         with open(TASKS_PATH, "r", encoding="utf-8") as f:
             _LOOP["failures"] = (json.load(f) or {}).get("failures", {}) or {}
@@ -1308,6 +1381,11 @@ def main():
                 _LOOP["_follow_ts"] = time.time()
                 follow_tabs()
             cmd = read_control()
+            # 启动期间收到的 select/switch：在 seen 初始化前写入的，read_control
+            # 永远不会再吐出来（时间戳还是旧的），这里补发执行一次
+            _startup = _CTL.pop("_startup_cmd", None)
+            if not cmd and _startup:
+                cmd = _startup
             # 看板上点「标签页」= 直接接管那一个（同平台开了多个时靠它指定）
             if isinstance(cmd, str) and cmd.startswith("select:"):
                 _tid = cmd.split(":", 1)[1].strip()
@@ -1358,6 +1436,8 @@ def main():
             # 40 秒后跑去点"找视频"，白折腾几分钟还可能点到别的章节。
             _al = check_alert(cdp, contexts)
             if _al:
+                _LOOP.pop("_alert_clean_n", None)    # 真拦住了：连续干净计数清零
+            if _al:
                 if not _LOOP.get("alert"):
                     _shot = grab_shot(cdp, "alert")
                     _LOOP["alert"] = {
@@ -1386,6 +1466,16 @@ def main():
                 time.sleep(3)
                 continue
             elif _LOOP.get("alert") and not _LOOP.get("_broken_giveup"):
+                # 撤告警要“连续两轮都是干净的”才认：页面卡顿时三层探测可能一轮
+                # 全部失败（返回空），那不是解除，是没问到。以前一轮空就撤，
+                # 下一轮又建回来，手机来回收打架的两条消息。
+                _n = _LOOP.get("_alert_clean_n", 0) + 1
+                if _n < 2:
+                    _LOOP["_alert_clean_n"] = _n
+                    write_status()
+                    time.sleep(3)
+                    continue
+                _LOOP.pop("_alert_clean_n", None)
                 _old = _LOOP.pop("alert") or {}
                 _LOOP.pop("_alert_push_ts", None)
                 _LOOP.pop("_alert_push_n", None)
@@ -1612,7 +1702,11 @@ def main():
                 if not _is_reading_now and _kind == "doc":
                     _is_reading_now = True
                 if _is_reading_now:
-                    if not _LOOP.get("reading_since"):
+                    # 计时跟小节走：换了小节（人手动点进另一节阅读/文档）就重新计时。
+                    # 以前只在空的时候设，第二节直接继承第一节的已挂秒数，一分钟
+                    # 就被当成“超时”跳过（诊断为阅读计时跨节继承，2026-10-24 修复）。
+                    if _LOOP.get("reading_name") != _name_now:
+                        _LOOP["reading_name"] = _name_now
                         _LOOP["reading_since"] = time.time()
                         last_flip_ts = 0.0
                         _LOOP.pop("_reading_stuck_alert", None)
@@ -1628,6 +1722,7 @@ def main():
                         log("[阅读] 挂了 %d 分钟仍未被平台确认,跳过" % (READING_MAX // 60))
                         emit("阅读挂时超限,跳过")
                         _LOOP["reading_since"] = None
+                        _LOOP["reading_name"] = None
                         _moved = False
                         try:
                             r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
@@ -1649,6 +1744,7 @@ def main():
                         continue
                     if _done_hint:
                         _LOOP["reading_since"] = None
+                        _LOOP["reading_name"] = None
                         emit("阅读任务完成确认,进入下一节")
                         log("[阅读] 平台确认阅读完成:", _name_now)
                         try:
@@ -1833,6 +1929,17 @@ def main():
                 _LOOP["quiz"] = (qs and qs.get("result", {}).get("value")) or {"active": False, "kind": None}
             except Exception:
                 pass
+
+            # 手动暂停的真话校验：pause 命令发出去了，但视频还在播？
+            # vid_ctx 还没建立/上下文失效时 PAUSE_JS 会空转，面板却显示“已暂停”。
+            # 这里每 2 秒补发一次，直到实测确认停住（诊断为暂停可能落空，2026-10-24 修复）。
+            if _CTL["paused"] and st and not st.get("paused") and not st.get("ended") \
+                    and time.time() - (_LOOP.get("_pause_enforce_ts") or 0) > 2:
+                _LOOP["_pause_enforce_ts"] = time.time()
+                try:
+                    _eval_video(cdp, ADP.PAUSE_JS)
+                except Exception:
+                    pass
 
             # keep it silent (background playback must not disturb the user)
             if st and st.get("muted") is False:
@@ -2022,7 +2129,7 @@ def main():
                     qc = qr and qr.get("result", {}).get("value")
                     if qc and qc.get("x"):
                         log("quiz overlay -> click option/confirm")
-                        click(cdp, qc["x"], qc["y"]); last_quiz_ts = time.time(); emit("弹题 → 自动作答")
+                        click_video_ctx(cdp, qc["x"], qc["y"]); last_quiz_ts = time.time(); emit("弹题 → 自动作答")
                 except Exception:
                     pass
 
@@ -2033,7 +2140,7 @@ def main():
                     p = r and r.get("result", {}).get("value")
                     if p and p.get("x"):
                         log("resume prompt -> click:", p.get("info"))
-                        click(cdp, p["x"], p["y"]); last_prompt_ts = time.time()
+                        click_video_ctx(cdp, p["x"], p["y"]); last_prompt_ts = time.time()
                         emit("点掉继续观看提示"); handled = True
                 if not handled and time.time() - last_resume_ts > 5:
                     # iframe 平台（学习通）先直接起播：RESUME_JS 给的是 frame 内坐标，
@@ -2057,7 +2164,7 @@ def main():
                         u = r and r.get("result", {}).get("value")
                         if u and u.get("x"):
                             log("paused -> click play to resume")
-                            click(cdp, u["x"], u["y"]); last_resume_ts = time.time()
+                            click_video_ctx(cdp, u["x"], u["y"]); last_resume_ts = time.time()
                             emit("暂停 → 自动续播"); handled = True
 
             if time.time() - last_idle_ts > random.uniform(22, 40):
@@ -2087,8 +2194,12 @@ def main():
                 _LOOP["memory"] = json.loads(mv) if mv else None
                 if _LOOP.get("memory"):
                     mem = dict(_LOOP["memory"]); mem["ts_str"] = time.strftime("%Y-%m-%d %H:%M:%S")
-                    with open(MEMORY_PATH, "w", encoding="utf-8") as f:
+                    # tmp 带上进程号：两个驱动并存时不会写同一个临时文件（之前固定名
+                    # 会把字节交错的坏 JSON 原子地换进去，面板直接解析失败）
+                    _ptmp = MEMORY_PATH + ".%d.tmp" % os.getpid()
+                    with open(_ptmp, "w", encoding="utf-8") as f:
                         json.dump(mem, f, ensure_ascii=False)
+                    sysplat.replace_retry(_ptmp, MEMORY_PATH)
                     _sig_now = str((st or {}).get("sig", "") or "")
                     _LOOP["course_name"] = _course_names().get(_sig_now, "") or ""
                     if not _LOOP["course_name"]:
@@ -2141,6 +2252,13 @@ def main():
                     cdp = connect(t["webSocketDebuggerUrl"])
                     contexts.clear()
                     on_ctx, on_destroyed = setup(cdp, contexts)
+                    # addScriptToEvaluateOnNewDocument 的注册跟会话走：重连不补注册的话，
+                    # 之后每个新文档（下一节/iframe）都要等主循环 3 秒兜底注入才起作用，
+                    # 学习通“赶在播放器脚本之前”的窗口就输了（诊断为重连丢注入，2026-10-24 修复）
+                    try:
+                        cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": INJECT})
+                    except Exception as e:
+                        log("[注入] 重连后前置注册失败:", e)
                     _LOOP["connected"] = True
                     _LOOP["reconn_fail"] = 0
                     _LOOP["tab_url"] = (t.get("url") or "")[:120]

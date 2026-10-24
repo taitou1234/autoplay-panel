@@ -56,6 +56,9 @@
     for (var i = 0; i < list.length; i++) {
       var v = list[i];
       if (force) { stripCors(v); continue; }
+      // 带着暂停标记的（window.__CX_HOLD / data-cx-hold）绝不准给视频 load()/play()：
+      // load() 会把进度清掉，暂停就形同虚设（诊断为暂停被脚本重置，2026-10-24 修复）
+      if (window.__CX_HOLD || (v.getAttribute && v.getAttribute("data-cx-hold") === "1")) continue;
       if (!v.__cxStuckSince) v.__cxStuckSince = Date.now();
       var stuck = v.readyState === 0 && isNaN(v.duration);
       if (!stuck) { v.__cxStuckSince = Date.now(); continue; }
@@ -78,7 +81,9 @@
     };
   } catch (e) {}
   try {
-    new MutationObserver(scanMedia).observe(document.documentElement || document, {
+    // 注意回调签名：MutationObserver 喂进来的是变更记录数组；scanMedia 要的是布尔。
+    // 以前直接把记录数组当 force 用——页面一动就批量剥 CORS，正当的 CDN 取流也被搅。
+    new MutationObserver(function () { scanMedia(false); }).observe(document.documentElement || document, {
       childList: true, subtree: true, attributes: true, attributeFilter: ["crossorigin"]
     });
     scanMedia();

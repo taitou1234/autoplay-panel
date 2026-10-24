@@ -32,7 +32,10 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # 每次拉起驱动都把 Popen 记下来;看门狗定期 poll() 收尸。
 # 没有这一步,驱动退出后会变成僵尸进程,POSIX 上 os.kill(pid,0) 对僵尸也算活,
 # driver_alive() 永远返回 True,驱动挂了要等 status.json 过期 120 秒才被发现。
+# 进了多线程版面板后，看护线程和请求线程都会动这个队列，加把锁。
 DRIVER_POPEN = []
+_DRIVER_LOCK = threading.Lock()
+_NOTIFY_LOCK = threading.Lock()     # notify.json 的保存与“测试成功记时间戳”可能在两个请求线程同时写
 
 
 def read(name, default=""):
@@ -65,6 +68,21 @@ def driver_alive():
     return sysplat.pid_alive(driver_pid())
 
 
+def pid_is_driver(pid):
+    """核对 driver.pid 里那个 pid 确实还挂着驱动，而不是 pid 被系统复用给了别的进程。
+    pid 复用在 macOS/Linux 上随时会发生：纯查 pid 活着就照着它 kill，等于拿一个
+    不相干的程序垫背（诊断为看门狗误杀，2026-10-24 修复）。"""
+    if not pid:
+        return False
+    if not sysplat.pid_alive(pid):
+        return False
+    cmd = sysplat.pid_cmdline(pid)
+    if not cmd:
+        # 读不到命令行（Windows 上 wmic 偶尔读空）就退回“查活着”的旧标准。
+        return True
+    return "driver.py" in cmd.replace(".\\", "") or "--driver" in cmd
+
+
 def spawn_driver():
     rotate_log()
     if FROZEN:
@@ -73,9 +91,10 @@ def spawn_driver():
         args = [sys.executable, os.path.join(APP_DIR, "driver.py")]
     try:
         p = sysplat.popen_detached(args, cwd=APP_DIR, log_path=os.path.join(APP_DIR, "driver.log"))
-        DRIVER_POPEN.append(p)
-        with open(PID_PATH, "w") as f:
-            f.write(str(p.pid))
+        with _DRIVER_LOCK:
+            DRIVER_POPEN.append(p)
+            with open(PID_PATH, "w") as f:
+                f.write(str(p.pid))
         return p.pid
     except Exception:
         return 0
@@ -128,20 +147,23 @@ def read_ui(rel):
 
 def reap_drivers():
     """poll() 一下就跑过的驱动,僵尸进程就消失了;没退出的留在队列里。"""
-    alive = []
-    for p in DRIVER_POPEN:
-        try:
-            if p.poll() is None:
-                alive.append(p)
-        except Exception:
-            pass
-    DRIVER_POPEN[:] = alive
+    with _DRIVER_LOCK:
+        alive = []
+        for p in DRIVER_POPEN:
+            try:
+                if p.poll() is None:
+                    alive.append(p)
+            except Exception:
+                pass
+        DRIVER_POPEN[:] = alive
 
 
 def write_control(cmd):
     try:
-        with open(CONTROL_PATH, "w", encoding="utf-8") as f:
+        tmp = CONTROL_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"cmd": cmd, "ts": time.time()}, f)
+        sysplat.replace_retry(tmp, CONTROL_PATH)
         return True
     except Exception:
         return False
@@ -149,10 +171,11 @@ def write_control(cmd):
 
 def _save_notify(conf, mod):
     """原子写回 notify.json。/notify 保存和 /notify/test 记时间戳都要走这里。"""
-    tmp = mod.CONF_PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(conf, f, ensure_ascii=False, indent=2)
-    sysplat.replace_retry(tmp, mod.CONF_PATH)
+    with _NOTIFY_LOCK:
+        tmp = mod.CONF_PATH + ".%d.tmp" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(conf, f, ensure_ascii=False, indent=2)
+        sysplat.replace_retry(tmp, mod.CONF_PATH)
 
 
 def watchdog():
@@ -163,13 +186,19 @@ def watchdog():
             if STOPPED["v"]:
                 continue
             reap_drivers()
-            if not driver_alive():
+            pid = driver_pid()
+            alive = pid_is_driver(pid)
+            if sysplat.pid_alive(pid) and not alive:
+                # pid 活着但不是驱动（pid 复用惹的祸）：别杀它，把它当成驱动已死
+                # 处理，直接拉一个新的驱动，pid 文件会跟着换成新的。
+                alive = False
+            if not alive:
                 spawn_driver()
                 continue
             try:
                 st = json.loads(read("status.json") or "{}")
                 if st and (time.time() - float(st.get("ts", 0)) > 120):
-                    sysplat.kill_pid(driver_pid())
+                    sysplat.kill_pid(pid)
                     time.sleep(2)
                     spawn_driver()
             except Exception:
@@ -257,10 +286,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                     "如果你在手机上看到这条，说明推送通了。",
                                     level="info", wait=True, force=True)
                 if ok and names:
-                    # 记下"哪天验证通过的"，下次打开面板直接显示绿色状态
-                    conf = netnotify.load_conf()
-                    conf["_state"] = {"last_test_ok": time.time(), "last_test_ch": names[0]}
-                    _save_notify(conf, netnotify)
+                    # 记下“哪天验证通过的”，下次打开面板直接显示绿色状态
+                    with _NOTIFY_LOCK:
+                        conf = netnotify.load_conf()
+                        conf["_state"] = {"last_test_ok": time.time(), "last_test_ch": names[0]}
+                        _save_notify(conf, netnotify)
                 return self._json({"ok": bool(ok), "ch": (names[0] if names else ""),
                                    "msg": "发出去了，看看手机" if ok else "发不出去：检查那串字符有没有复制全、手机有没有联网"})
             except Exception as e:
@@ -319,17 +349,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json({"ok": False, "msg": "请求体不是合法 JSON: %s" % e}, 400)
         try:
             import netnotify
-            conf = netnotify.load_conf()
-            for ch, field in (("bark", "key"), ("serverchan", "sendkey"),
-                              ("wecom", "webhook"), ("pushdeer", "key")):
-                if not isinstance(conf.get(ch), dict):
-                    conf[ch] = {}
-                src = body.get(ch) if isinstance(body.get(ch), dict) else {}
-                if field in src:
-                    conf[ch][field] = str(src.get(field) or "").strip()
-            if "enabled" in body:
-                conf["enabled"] = bool(body.get("enabled"))
-            _save_notify(conf, netnotify)
+            with _NOTIFY_LOCK:
+                conf = netnotify.load_conf()
+                for ch, field in (("bark", "key"), ("serverchan", "sendkey"),
+                                  ("wecom", "webhook"), ("pushdeer", "key")):
+                    if not isinstance(conf.get(ch), dict):
+                        conf[ch] = {}
+                    src = body.get(ch) if isinstance(body.get(ch), dict) else {}
+                    if field in src:
+                        conf[ch][field] = str(src.get(field) or "").strip()
+                if "enabled" in body:
+                    conf["enabled"] = bool(body.get("enabled"))
+                _save_notify(conf, netnotify)
             return self._json({"ok": True, "msg": "已保存", "summary": netnotify.status_text(),
                                "channels": netnotify.channels(conf)})
         except Exception as e:
@@ -351,8 +382,12 @@ def main():
         spawn_driver()
     threading.Thread(target=watchdog, daemon=True).start()
 
+    # 多线程版：面板接口偶尔会阻塞好几秒（测试推送 4 通道 × 6 秒超时），
+    # 单线程版会让整个看板跟着卡住（诊断为面板整体冻结，2026-10-24 修复）。
     socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("127.0.0.1", port), Handler) as srv:
+    srv_cls = socketserver.ThreadingTCPServer
+    srv_cls.daemon_threads = True
+    with srv_cls(("127.0.0.1", port), Handler) as srv:
         url = "http://127.0.0.1:%d/" % port
         print("看板: %s" % url, flush=True)
         if os.environ.get("AUTOPLAY_OPEN_PANEL", "1") != "0":
