@@ -6,6 +6,7 @@
 播放器 video.js（.vjs-*），弹题层 `.quizLayer` 挂在 layui 里。
 """
 import json
+import re
 
 from .base import Adapter
 
@@ -13,6 +14,9 @@ from .base import Adapter
 NAME = "优课"
 KEYWORD = "uooc.net.cn"
 URL_HINTS = ("uooc.net.cn",)
+# 优课是 hash 路由的单页应用：进到某门课里 URL 形如 #/826159103/…
+# 平台首页（www.uooc.net.cn/）和登录页没有这种 hash → 不算“能刷的课页”
+BRUSH_RE = r"#/\d"
 GUARD = "__UOOC_AP"
 RATE = 2.0
 NEEDS_IFRAME = False
@@ -246,11 +250,17 @@ class UoocAdapter(Adapter):
     name = NAME
     keyword = KEYWORD
     url_hints = URL_HINTS
+    brush_re = BRUSH_RE
     guard = GUARD
     rate = RATE
     needs_iframe = NEEDS_IFRAME
     inject_file = INJECT_FILE
     quiz_re = QUIZ_RE_PATTERN
+
+    @classmethod
+    def tab_sig(cls, url):
+        m = re.search(r"#/(\d+)", str(url or ""))
+        return m.group(1) if m else ""
 
     STATUS_JS = STATUS_JS
     QUIZ_STATUS_JS = QUIZ_STATUS_JS

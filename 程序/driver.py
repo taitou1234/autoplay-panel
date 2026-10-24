@@ -615,17 +615,36 @@ def schedule_rest(kind="section"):
         return 0
 
 
+_CNS_CACHE = {"key": None, "names": {}}
+
+
 def _course_names():
-    """courses.json 里扫到的课程 courseId -> 名称,外加 course_names.json 手工登记表。"""
+    """courses.json 里扫到的课程 courseId -> 名称,外加 course_names.json 手工登记表。
+
+    主循环每轮都要查课名（tab_list 标注 / course_name 显示），两个 json 各读一遍
+    会溅一地 IO —— 按文件 mtime 做缓存，变了才重读。
+    """
+    p1 = os.path.join(HERE, "courses.json")
+    p2 = os.path.join(HERE, "course_names.json")
+
+    def _mt(p):
+        try:
+            return os.path.getmtime(p)
+        except OSError:
+            return 0
+
+    key = (_mt(p1), _mt(p2))
+    if _CNS_CACHE["key"] == key:
+        return _CNS_CACHE["names"]
     names = {}
     try:
-        with open(os.path.join(HERE, "courses.json"), "r", encoding="utf-8") as f:
+        with open(p1, "r", encoding="utf-8") as f:
             scanned = (json.load(f) or {}).get("scanned", []) or []
         names = {str(x.get("courseid", "")): (x.get("name") or "") for x in scanned}
     except Exception:
         names = {}
     try:
-        with open(os.path.join(HERE, "course_names.json"), "r", encoding="utf-8") as f:
+        with open(p2, "r", encoding="utf-8") as f:
             reg = json.load(f) or {}
         if isinstance(reg, dict):
             for k, v in reg.items():
@@ -633,6 +652,8 @@ def _course_names():
                     names[str(k)] = v.strip()
     except Exception:
         pass
+    _CNS_CACHE["key"] = key
+    _CNS_CACHE["names"] = names
     return names
 
 
@@ -647,6 +668,22 @@ COURSE_NAME_JS = """(function(){
   }
   return (document.title||'').trim();
 })()"""
+
+
+def tab_label(adp, url, title):
+    """给一个标签页起人话名字：课名优先（course_names 里登记过的），
+    其次清洗过还没被拒掉的标题（“学生学习页面”这种会被拒），最后回“课程页”。
+    """
+    sig = ""
+    try:
+        sig = (adp.tab_sig(url) if adp else "") or ""
+    except Exception:
+        sig = ""
+    if sig:
+        nm = _name_looks_real(_course_names().get(str(sig), ""))
+        if nm:
+            return nm
+    return _name_looks_real(_cleanup_course_name(title)) or "课程页"
 
 
 def _cleanup_course_name(t):
@@ -1205,12 +1242,17 @@ def main():
                 if not k:
                     continue
                 adp_k = get_by_key(k)
-                by.setdefault(k, (t.get("url") or "")[:90])
+                u = t.get("url") or ""
+                by.setdefault(k, u[:90])
                 lst.append({"id": t.get("id"), "key": k,
                             "name": getattr(adp_k, "name", k) if adp_k else k,
                             "title": (t.get("title") or "")[:38],
-                            "url": (t.get("url") or "")[:120],
-                            "current": t.get("id") == cur_id})
+                            "url": u[:120],
+                            "current": t.get("id") == cur_id,
+                            # 是不是“能刷的课页”（个人空间/平台首页不算）+
+                            # 人话标签（课名优先，认不出退标题）
+                            "brush": (adp_k.is_brush(u) if adp_k else True),
+                            "label": tab_label(adp_k, u, t.get("title") or "")})
             _LOOP["tabs"] = by
             _LOOP["tab_list"] = lst
         except Exception:

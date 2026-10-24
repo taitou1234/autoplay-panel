@@ -994,30 +994,32 @@ async function switchTo(k){
   }
 }
 
-/* 同平台开了好几个标签（比如两门课）时，让用户点一下指定刷哪个。
-   只列“当前正在刷这一家”的标签：别家的页和上面的平台行重复，列出来只是噪音；
-   而且只有这一家多于一个标签时这一行才出现（单一标签没有可挑的）。 */
+/* “要刷哪页”：同一平台开了不止一个课程页时才出现，点一下指定刷哪个。
+   按 GitHub 上同类工具（OCS 网课助手 / UOOC_automate 等）的常识来：
+   · 页面用“课程名”标注，不拿窗口标题糊弄人；
+   · 个人空间、平台首页这种非课程页不进入候选；
+   · 只有一个课程页时整行不出现（没得挑就别问）。 */
 function renderTabs(S){
   const row = $('#tabrow');
   if (!row) return;
   const list = ((MODE === 'live' && S && S.s && S.s.tab_list) || [])
-    .filter(t => t.key === cur);
+    .filter(t => t.key === cur && t.brush !== false);
   if (list.length < 2){ row.hidden = true; row.dataset.sig = ''; return; }
   row.hidden = false;
-  const sig = 'tabs|' + cur + '|' + list.map(t=>t.id + (t.current?'*':'')).join(',');
+  const sig = 'tabs|' + cur + '|' + list.map(t=>t.id + (t.current?'*':'') + (t.label||'')).join(',');
   if (row.dataset.sig === sig) return;
   row.dataset.sig = sig;
-  row.innerHTML = '<span class="cap">标签</span>';
+  row.innerHTML = '<span class="cap">要刷哪页</span>';
   list.forEach(t=>{
     const b = document.createElement('button');
     b.className = 'pill' + (t.current ? ' on' : '');
-    b.style.maxWidth = '190px';
-    /* 当前页带“正在刷”角标；其余页不带平台后缀（平台行已经写过了） */
+    b.style.maxWidth = '220px';
+    /* 当前页带“正在刷”角标；其余不带平台后缀（平台行已经写过了） */
     b.innerHTML = t.current ? '<i></i><span class="tt"></span><small>正在刷</small>'
                             : '<i></i><span class="tt"></span>';
     const tt = b.querySelector('.tt');
-    tt.textContent = (t.title || t.name || '标签页');
-    tt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px';
+    tt.textContent = (t.label || t.title || '课程页');
+    tt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px';
     b.title = t.url || '';
     b.onclick = ()=>{ if (!t.current) selectTab(t.id); };
     row.appendChild(b);
@@ -1827,7 +1829,7 @@ setTimeout(loadNotify, 900);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.0.7';
+const VER = '1.0.8';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

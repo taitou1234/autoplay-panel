@@ -23,6 +23,7 @@ driver.py 负责按 context 找过去（needs_iframe = True）。
 """
 
 import json
+import re
 
 from .base import Adapter
 
@@ -31,6 +32,9 @@ KEYWORD = "chaoxing.com"
 URL_HINTS = ("chaoxing.com", "edu.cn/star3",)
 # 刷课页优先（/mycourse/stu 只是课程门户，没有视频）
 PREFER_HINTS = ("studentstudy", "knowledge/cards", "ananas/modules")
+# “能刷的课页”长什么样：带 courseId 的刷课页/章节/课程门户。个人空间(i.chaoxing)、
+# 平台首页不带 → 面板“要刷哪页”只列前者
+BRUSH_RE = r"studentstudy|knowledge/cards|mooc2-ans|mycourse/"
 GUARD = "__CX_AP"
 # 2.0：2026-10 起学习通播放器原生就有"2倍"这一档（官方给的速度，服务端记录不算异常）。
 # 早年这里定 1.5 是因为当时 2 倍会被记异常；哪天又变回去了，把这个数改回 1.5 就好。
@@ -420,12 +424,19 @@ class ChaoxingAdapter(Adapter):
     keyword = KEYWORD
     url_hints = URL_HINTS
     prefer_hints = PREFER_HINTS
+    brush_re = BRUSH_RE
     guard = GUARD
     rate = RATE
     needs_iframe = NEEDS_IFRAME
     inject_file = INJECT_FILE
     quiz_re = QUIZ_RE_PATTERN
     reading_re = READING_RE_PATTERN
+
+    @classmethod
+    def tab_sig(cls, url):
+        u = str(url or "")
+        m = re.search(r"courseId=(\d+)", u, re.I)
+        return m.group(1) if m else ""
 
     SCROLL_PDF_JS = SCROLL_PDF_JS
     STATUS_JS = STATUS_JS

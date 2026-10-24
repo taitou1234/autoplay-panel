@@ -4,6 +4,7 @@
 driver.py 只依赖这里的接口，具体平台差异（选择器 / 页面 JS / 平台名 / 倍速）全部下沉到子类。
 所有 *JS 属性都是一段可在页面里直接 Runtime.evaluate 的表达式。
 """
+import re
 
 
 class Adapter:
@@ -12,6 +13,8 @@ class Adapter:
     keyword = ""                 # 用于在 CDP target 里认页面的关键字
     url_hints = ()               # 命中即认为属于本平台
     prefer_hints = ()            # 同平台多标签时优先挑 URL 含这些词的
+    brush_re = ""                # 命中=这个标签页是“能刷的课页”；空串=全部可刷。
+                                 # 个人空间/平台首页这类页不应算进“要刷哪页”的候选
     guard = "__AP_READY"         # 注入标记变量名
     rate = 2.0                   # 目标倍速
     needs_iframe = False         # 视频是否在 iframe 里（需要跨 context 求值）
@@ -56,6 +59,22 @@ class Adapter:
         if not u:
             return False
         return any(h in u for h in cls.url_hints)
+
+    @classmethod
+    def is_brush(cls, url):
+        """这个标签页是不是“能刷的课页”（面板“要刷哪页”只列这种）。"""
+        r = getattr(cls, "brush_re", "")
+        if not r:
+            return True
+        try:
+            return bool(re.search(r, (url or "")))
+        except Exception:
+            return True
+
+    @classmethod
+    def tab_sig(cls, url):
+        """这个标签页属于哪门课（courseId 之类的课号），认不出回空串。"""
+        return ""
 
     @classmethod
     def rate_js(cls, rate=None):
