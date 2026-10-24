@@ -506,8 +506,12 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .nfoot{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:4px;flex-wrap:wrap}
 .nstat{font-size:12px;line-height:17px;color:var(--fg-2);margin-right:auto;flex:1;min-width:0}
 
-/* —— 一级面板底部的风控记录卡（和弹层共用 rbox 视觉）—— */
-.riskCard{margin-top:14px}
+/* —— 一级面板的风控一行（ Analog “最近动作”那路的收尾小字，不抢戏）—— */
+.riskLine{display:flex;align-items:center;gap:8px;margin-top:12px;padding:9px 12px;
+  border-radius:10px;border:1px solid var(--line);background:transparent;
+  font-size:12px;line-height:17px;color:var(--fg-2);cursor:pointer}
+.riskLine:hover{border-color:var(--line-strong);color:var(--fg)}
+.riskLine .rs-x{margin-left:auto;flex:none;color:var(--fg-3)}
 
 /* —— 二级弹层：风控自适应的时间线排版 —— */
 .rbox{display:flex;flex-direction:column;gap:10px;padding:12px 13px;
@@ -631,8 +635,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
         <button class="jump" id="alertJump" hidden>去看</button>
       </div>
 
-      <!-- 风控记录卡：只记账不干预；面板靠下位置，有记录才出现 -->
-      <div class="rbox riskCard" id="riskCard" hidden></div>
+      <!-- 风控一行：只记账不干预；有记录才出现 -->
+      <div class="riskLine" id="riskCard" hidden></div>
 
       <button class="cta" id="btnPrimary">开始刷课</button>
       <div class="chips" id="chips"></div>
@@ -2073,7 +2077,8 @@ function renderRisk(){
     box.innerHTML = buildRiskHtml((st && st.risk) || {}, false);
   }
 }
-/* 一级记录卡：有一条记录就出现在面板最底下；没有就完全不占地方 */
+/* 一级风控一行：一条记录一行字，圆圆静静收尾，不跟黄条、大按钮抢脸。
+   信息排布：上次几点（含你花了多久）→ 一共几次 → 平时多久拦一次 → 智能判断。 */
 function renderRiskCard(){
   const el = $('#riskCard');
   if (!el) return;
@@ -2081,7 +2086,15 @@ function renderRiskCard(){
   const r = (st && st.risk) || {};
   if (r.total && r.last){
     el.hidden = false;
-    el.innerHTML = buildRiskHtml(r, true);
+    el.title = '点开看拦截记录';
+    const bits = [];
+    bits.push('上次被拦 ' + (r.last.t || '') +
+      (r.last.handling_min != null ? ('（你 ' + r.last.handling_min + ' 分搞定）') : ''));
+    if (r.total > 1) bits.push('共 ' + r.total + ' 次' +
+      (r.avg_gap_min != null ? (' · 平时隔 ' + Math.round(r.avg_gap_min) + ' 分') : ''));
+    if (r.trend) bits.push(r.trend);
+    else if (r.total === 1) bits.push('只有 1 次，还看不出规律');
+    el.innerHTML = '<span>' + bits.join(' · ') + '</span><span class="rs-x">记录 ›</span>';
   } else {
     el.hidden = true;
     el.innerHTML = '';
@@ -2121,7 +2134,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.2.4';
+const VER = '1.2.5';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

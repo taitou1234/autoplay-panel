@@ -692,11 +692,11 @@ def risk_summary():
         if len(gaps) >= 2:
             last, mean = gaps[-1], (sum(gaps) / len(gaps)) or 1
             if last < mean * 0.6:
-                trend = "最近一次隔得明显更近，平台盯得紧了，悠着点用"
+                trend = "最近拦得更紧了，悠着点"
             elif last > mean * 1.6:
-                trend = "间隔在拉开，风头基本过去"
+                trend = "间隔在拉开，风头过去"
             else:
-                trend = "间隔如常，节奏还算安全"
+                trend = "间隔如常"
         note = ("共拦 %d 次 · 平均隔 %.0f 分拦一次" % (n, avg or 0)) if n else ""
         return {"total": n,
                 "avg_gap_min": avg,
