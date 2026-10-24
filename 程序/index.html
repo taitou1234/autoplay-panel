@@ -602,8 +602,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
         </button>
       </div>
 
-      <!-- 风控记录卡：主卡片里的一个常驻块，放最顶上；有记录才出现 -->
-      <div class="rbox" id="riskBox" hidden></div>
+      <!-- 风控一行：只记账不干预；有记录才出现 -->
+      <div class="riskLine" id="riskCard" hidden></div>
 
       <div class="h-course"><span class="dot"></span><span id="hCourse">—</span></div>
       <div class="h-title" id="hTask">—</div>
@@ -775,7 +775,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
     </div>
     <p class="nhint">平台在播到 90% 左右就记完成、发任务点。「看完再走」把尾巴也放完再翻页，行为最像真人；「90% 就走」随机停 3~10 秒直接切下一节，整体快一些。</p>
 
-    <p class="nhint">被平台拦的记录（几点/隔多久/间隔规律）看主卡片最顶上那块，右栏「日志」里也有；偏好只管速度、声音、节奏、走法这四件事。</p>
+    <p class="nhint">被平台拦的记录（几点/隔多久/间隔规律）在右边「日志」页里，连着驱动动作一起看；偏好只管速度、声音、节奏、走法这四件事。</p>
     <div class="nfoot">
       <span class="nstat" id="sStat"></span>
       <button class="cta" id="sSave">保存并生效</button>
@@ -2089,39 +2089,30 @@ function buildRiskHtml(r){
     (chips.length ? '<div class="rb-stats">' + chips.join('') + '</div>' : '') +
     (tl ? '<ol class="rb-tl">' + tl + '</ol>' : '');
 }
-/* 主卡片顶上的风控记录卡：完整版（提要+数字粒+时间线+清掉记录），
-   跟"最近动作"一样是主卡片里的自足块；没记录就整个藏起来不占地方。 */
-function renderRiskMain(){
-  const box = $('#riskBox');
-  if (!box) return;
+/* 一级风控一行：一条记录一行字，圆圆静静收尾，不跟黄条、大按钮抢脸。
+   信息排布：上次几点（含你花了多久）→ 一共几次 → 平时多久拦一次 → 智能判断。 */
+function renderRiskCard(){
+  const el = $('#riskCard');
+  if (!el) return;
   const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
   const r = (st && st.risk) || {};
   if (r.total && r.last){
-    box.hidden = false;
-    box.innerHTML = buildRiskHtml(r) +
-      '<div class="rb-foot"><span>只记账，不动你的档</span><button class="ctaGhost" id="riskClear">清掉记录</button></div>';
+    el.hidden = false;
+    el.title = '点开看拦截记录';
+    const bits = [];
+    bits.push('上次被拦 ' + (r.last.t || '') +
+      (r.last.handling_min != null ? ('（你 ' + r.last.handling_min + ' 分搞定）') : ''));
+    if (r.total > 1) bits.push('共 ' + r.total + ' 次' +
+      (r.avg_gap_min != null ? (' · 平时隔 ' + Math.round(r.avg_gap_min) + ' 分') : ''));
+    if (r.trend) bits.push(r.trend);
+    else if (r.total === 1) bits.push('只有 1 次，还看不出规律');
+    el.innerHTML = '<span>' + bits.join(' · ') + '</span><span class="rs-x">记录 ›</span>';
   } else {
-    box.hidden = true;
-    box.innerHTML = '';
+    el.hidden = true;
+    el.innerHTML = '';
   }
 }
-function renderRisk(){
-  const box = $('#riskBox');
-  if (box){
-    const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
-    box.innerHTML = buildRiskHtml((st && st.risk) || {}) +
-      '<div class="rb-foot"><span>只记账，不动你的档</span><button class="ctaGhost" id="riskClear">清掉记录</button></div>';
-  }
-}
-$('#riskBox').addEventListener('click', async (e)=>{
-  if (!(e.target && e.target.id === 'riskClear')) return;
-  e.target.textContent = '清空中…';
-  try{
-    const j = await (await fetch('/risk/clear', {method:'POST'})).json();
-    if (j && j.ok){ toast('风控记录已清空'); }
-    else toast('没清掉：' + ((j && j.msg) || '未知原因'));
-  }catch(e2){ toast('没清掉 · 检查面板服务是否还在'); }
-});
+$('#riskCard').onclick = ()=>setDT('logs');
 $('#btnSet').onclick = ()=>{ loadSett(); openSett(); };
 $('#sClose').onclick = ()=>{ $('#sDlg').hidden = true; };
 $('#sDlg').addEventListener('click', e=>{ if (e.target && e.target.id === 'sDlg') $('#sDlg').hidden = true; });
@@ -2146,7 +2137,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.2.9';
+const VER = '1.2.10';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -2556,7 +2547,7 @@ async function liveLoop(){
 
   keepSave();
   try{
-    renderPills(cur); renderHero(V); renderDetail(); pipTick(); renderRiskMain();
+    renderPills(cur); renderHero(V); renderDetail(); pipTick(); renderRiskCard();
     keepRestore();
     if (!LIVE_STALE){
       fitSoon();
