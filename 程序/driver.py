@@ -111,25 +111,68 @@ def _eval_video(cdp, expr, byref=True):
     return cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": byref})
 
 
-def _eval_reader(cdp, expr):
-    """在阅读器（pan-yz 跨域 frame）里求值：从 frame 树里找 pan-yz，开隔离世界执行。"""
+# 隔离执行环境登记表：frameId -> (contextId, 是否放开跨域访问)。
+# 不复用的话，分诊/阅读滚屏每次都会新建一个"影子世界"，挂一整天会积累
+# 上万个执行环境，页面越来越慢。这里新建一次记住编号，之后一直用同一个；
+# 页面一刷新编号失效会自动重建，离开这棵 frame 树的登记会被清掉。
+_WORLD_CACHE = {}
+
+
+def _frs_walk(cdp):
+    """整棵 frame 树的 [(frameId, url)]。出错返回空表；顺手清掉失效登记。"""
+    cdp.call("Page.enable")
+    tre = cdp.call("Page.getFrameTree")
+    frs = []
+
+    def walk(n):
+        f = n["frame"]
+        frs.append((f.get("id"), f.get("url") or ""))
+        for ch in (n.get("childFrames") or []):
+            walk(ch)
+
+    walk(tre["frameTree"])
+    alive = {fid for fid, _ in frs if fid}
+    for fid in list(_WORLD_CACHE):
+        if fid not in alive:
+            _WORLD_CACHE.pop(fid, None)
+    return frs
+
+
+def _isolated(cdp, fid, grant=False):
+    """给 frame 取一个隔离执行环境：有登记且还活着就复用，没有就新建。"""
+    hit = _WORLD_CACHE.get(fid)
+    if hit:
+        ctx, made_grant = hit
+        if made_grant == grant:
+            try:
+                cdp.call("Runtime.evaluate", {"expression": "0",
+                                              "contextId": ctx, "returnByValue": True})
+                return ctx
+            except Exception:
+                _WORLD_CACHE.pop(fid, None)    # 环境已失效（frame 重载过）→ 下面重建
+    args = {"frameId": fid}
+    if grant:
+        args["grantUniversalAccess"] = True
     try:
-        cdp.call("Page.enable")
-        tre = cdp.call("Page.getFrameTree")
-        frs = []
+        w = cdp.call("Page.createIsolatedWorld", args)
+        ctx = (w or {}).get("executionContextId")
+        if ctx is not None:
+            _WORLD_CACHE[fid] = (ctx, grant)
+        return ctx
+    except Exception:
+        return None
 
-        def walk(n):
-            f = n["frame"]
-            frs.append((f.get("id"), f.get("url") or ""))
-            for ch in (n.get("childFrames") or []):
-                walk(ch)
 
-        walk(tre["frameTree"])
-        for fid, u in frs:
+def _eval_reader(cdp, expr):
+    """在阅读器（pan-yz 跨域 frame）里求值：开隔离世界执行。出错返回 None。"""
+    try:
+        for fid, u in _frs_walk(cdp):
             if u and "pan-yz" in u:
-                w = cdp.call("Page.createIsolatedWorld", {"frameId": fid, "grantUniversalAccess": True})
+                ctx = _isolated(cdp, fid, grant=True)
+                if ctx is None:
+                    return None
                 return cdp.call("Runtime.evaluate",
-                                {"expression": expr, "contextId": w["executionContextId"],
+                                {"expression": expr, "contextId": ctx,
                                  "returnByValue": True})
     except Exception:
         pass
@@ -137,28 +180,19 @@ def _eval_reader(cdp, expr):
 
 
 def _eval_pdf_module(cdp, expr):
-    """在 ananas PDF 模块 frame 里执行表达式。
+    """在 ananas PDF/doc 模块 frame 里执行表达式。
 
     其内部 #panView iframe 经 document.domain 放行后可拿到 contentDocument，
     直接 documentElement.scrollTop 滚到底（实测有效，参考 uxuescript handlePDF）。
     """
     try:
-        cdp.call("Page.enable")
-        tre = cdp.call("Page.getFrameTree")
-        frs = []
-
-        def walk(n):
-            f = n["frame"]
-            frs.append((f.get("id"), f.get("url") or ""))
-            for ch in (n.get("childFrames") or []):
-                walk(ch)
-
-        walk(tre["frameTree"])
-        for fid, u in frs:
+        for fid, u in _frs_walk(cdp):
             if u and ("ananas/modules/pdf" in u or "ananas/modules/doc" in u):
-                w = cdp.call("Page.createIsolatedWorld", {"frameId": fid})
+                ctx = _isolated(cdp, fid)
+                if ctx is None:
+                    return None
                 return cdp.call("Runtime.evaluate",
-                                {"expression": expr, "contextId": w["executionContextId"],
+                                {"expression": expr, "contextId": ctx,
                                  "returnByValue": True})
     except Exception:
         pass
@@ -166,28 +200,19 @@ def _eval_pdf_module(cdp, expr):
 
 
 def _eval_first_frame(cdp, expr):
-    """在整棵 frame 树的每个 frame 里建隔离世界执行，返回第一个非空结果。
+    """整棵 frame 树每个 frame 依次求值，返回第一个非空结果。
 
     用于分诊（这一节到底是视频还是测验/文档）：跨域 iframe 拿不到
     contentDocument，但隔离世界总能进。出错/全空返回 None。
     """
     try:
-        cdp.call("Page.enable")
-        tre = cdp.call("Page.getFrameTree")
-        frs = []
-
-        def walk(n):
-            f = n["frame"]
-            frs.append((f.get("id"), f.get("url") or ""))
-            for ch in (n.get("childFrames") or []):
-                walk(ch)
-
-        walk(tre["frameTree"])
-        for fid, u in frs:
+        for fid, u in _frs_walk(cdp):
+            ctx = _isolated(cdp, fid)
+            if ctx is None:
+                continue
             try:
-                w = cdp.call("Page.createIsolatedWorld", {"frameId": fid})
                 r = cdp.call("Runtime.evaluate",
-                             {"expression": expr, "contextId": w["executionContextId"],
+                             {"expression": expr, "contextId": ctx,
                               "returnByValue": True})
                 v = (r or {}).get("result", {}).get("value")
                 if v:
@@ -487,6 +512,17 @@ def grab_shot(cdp, tag="alert"):
         with open(path, "wb") as f:
             f.write(base64.b64decode(data))
         log("[截图] 已保存:", name)
+        try:                    # 只留最近 10 张，别让现场截图把程序文件夹堆满
+            _sh = sorted(((os.path.getmtime(os.path.join(HERE, n)), n)
+                          for n in os.listdir(HERE)
+                          if n.startswith("shot-") and n.endswith(".png")))
+            for _, _n in _sh[:-10]:
+                try:
+                    os.remove(os.path.join(HERE, _n))
+                except Exception:
+                    pass
+        except Exception:
+            pass
         return path
     except Exception:
         return ""
@@ -1128,7 +1164,8 @@ def main():
                   "_page_ident", "_ident_since", "resume_checked", "dead_end",
                   "novid_cycles", "failures", "course_sig", "wait_unlock", "_work_alert",
                   "quiz_streak", "course_name", "_login_alerted",
-                  "alert", "rest_until", "_stall_first", "_stall_pushed", "_rest_cnt", "_rest_word"):
+                  "alert", "rest_until", "_stall_first", "_stall_pushed", "_rest_cnt", "_rest_word",
+                  "_reading_stuck_alert", "_video_log_key"):
             _LOOP.pop(k, None)
         _CTL["paused"] = False
         _CTL["reason"] = ""
@@ -1528,22 +1565,36 @@ def main():
                     if not _LOOP.get("reading_since"):
                         _LOOP["reading_since"] = time.time()
                         last_flip_ts = 0.0
+                        _LOOP.pop("_reading_stuck_alert", None)
                         _eval_reader(cdp, "document.documentElement.setAttribute('data-cxpage','0');'ok'")
                         emit("阅读任务,自动挂阅读时长")
                         log("[阅读] 进入阅读任务:", _name_now)
                         notify(_title(), "进入阅读任务,自动挂时长:" + _name_now)
-                    if _done_hint and (time.time() - _LOOP["reading_since"]) > READING_MAX:
-                        log("[阅读] 挂了 %d 分钟仍未完成,跳过" % (READING_MAX // 60))
+                    # 超时兜底：不管平台有没有给"已完成"，挂满 READING_MAX 就往前走。
+                    # 原来的条件写反了 —— 要求先拿到"已完成"标记才允许超时跳过，
+                    # 可一拿到标记，下面的正常推进本身就会走，超时分支永远轮不到；
+                    # 平台一直不确认时驱动会无限卡在这一节上，不跳也不提醒。
+                    if time.time() - _LOOP["reading_since"] > READING_MAX:
+                        log("[阅读] 挂了 %d 分钟仍未被平台确认,跳过" % (READING_MAX // 60))
                         emit("阅读挂时超限,跳过")
                         _LOOP["reading_since"] = None
+                        _moved = False
                         try:
                             r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
                             coord = r and r.get("result", {}).get("value")
                             if coord and coord.get("x"):
                                 click(cdp, coord["x"], coord["y"])
                                 _LOOP["advance_ts"] = time.time()
+                                _moved = True
                         except Exception:
                             pass
+                        if not _moved and _LOOP.get("_reading_stuck_alert") != _name_now:
+                            _LOOP["_reading_stuck_alert"] = _name_now
+                            notify(_title(), "阅读任务 %s 挂了 %d 分钟没确认,点下一节也没点动,请人工看一眼"
+                                   % (_name_now, READING_MAX // 60))
+                            push("阅读任务跳不动",
+                                 "「%s」挂满 %d 分钟没等到平台确认，也找不到下一节，请人工处理。"
+                                 % (_name_now, READING_MAX // 60), level="warn")
                         last_video_click_ts = time.time()
                         continue
                     if _done_hint:
@@ -1742,9 +1793,16 @@ def main():
                     pass
 
             if st:
-                log("video paused=%s ended=%s %s/%s rate=%s quiz=%s" % (
-                    st.get("paused"), st.get("ended"), st.get("t"), st.get("d"), st.get("rate"),
-                    (_LOOP["quiz"] or {}).get("kind")))
+                # 状态没变就至少隔 30 秒记一条，别让这行把 driver.log 刷成天级 MB
+                _vsig = "%s/%s/%s/%s" % (st.get("paused"), st.get("ended"), st.get("rate"),
+                                         (_LOOP["quiz"] or {}).get("kind"))
+                if _vsig != _LOOP.get("_video_log_key") or \
+                        time.time() - _LOOP.get("_video_log_ts", 0) > 30:
+                    _LOOP["_video_log_key"] = _vsig
+                    _LOOP["_video_log_ts"] = time.time()
+                    log("video paused=%s ended=%s %s/%s rate=%s quiz=%s" % (
+                        st.get("paused"), st.get("ended"), st.get("t"), st.get("d"), st.get("rate"),
+                        (_LOOP["quiz"] or {}).get("kind")))
 
             # ---- 播没播，由实测推进说了算（paused/rate 都会骗人）----
             _ps, _xs = truth_update(st)

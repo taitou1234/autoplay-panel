@@ -48,7 +48,7 @@ if curl -s --max-time 1 "$DASH" >/dev/null 2>&1; then
 import sys
 import launcher
 plat = sys.argv[1] if len(sys.argv) > 1 else "uooc"
-launcher.ensure_browser(launcher.HOME_URL.get(plat, launcher.HOME_URL["uooc"]))
+launcher.ensure_browser(plat)
 PYEOF
   fi
   open_dash

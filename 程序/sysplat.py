@@ -118,7 +118,10 @@ def notify(title, msg, min_gap=15):
     try:
         if IS_MAC:
             def esc(s):
-                return str(s).replace("\\", "\\\\").replace('"', '\\"')
+                s = str(s).replace("\\", "\\\\").replace('"', '\\"')
+                # AppleScript 的字符串里塞不下裸换行 —— 一塞整条通知就静默失败
+                # （报错还被吞掉，表现为"通知从来没弹过"）。折行的地方用"；"接上。
+                return "；".join(p.strip() for p in s.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
             subprocess.run(["osascript", "-e",
                             'display notification "%s" with title "%s"' % (esc(msg), esc(title))],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)

@@ -66,6 +66,7 @@ def driver_alive():
 
 
 def spawn_driver():
+    rotate_log()
     if FROZEN:
         args = [sys.executable, "--driver"]
     else:
@@ -78,6 +79,51 @@ def spawn_driver():
         return p.pid
     except Exception:
         return 0
+
+
+def rotate_log():
+    """driver.log 超过 8MB 就改成 driver.log.old，避免越写越大没人心管。
+
+    只在拉起驱动之前调用：旧驱动（正在退出的那个）最多把几行尾巴写进
+    .old，新的一轮从空文件开始。Windows 上旧进程还占着文件时改名会失败，
+    那就这轮先不改，下次再轮转。"""
+    try:
+        p = os.path.join(APP_DIR, "driver.log")
+        if os.path.isfile(p) and os.path.getsize(p) > 8 * 1024 * 1024:
+            old = p + ".old"
+            if os.path.isfile(old):
+                os.remove(old)
+            os.replace(p, old)
+    except Exception:
+        pass
+
+
+def read_ui(rel):
+    """读看板静态文件（/ui/ 后面那截路径）。
+
+    只允许留在两个资源目录里面 —— normpath 之后跑出 ".." 的一律拒绝，
+    防止 /ui/../../../etc/passwd 这种把机器上的文件翻出来（诊断为目录
+    穿越漏洞，2026-10-24 修复）。返回 (内容类型, 文本)，不在目录内回 None。
+    """
+    rel = os.path.normpath(rel)
+    if rel in ("", ".") or rel.startswith(("..", "/", "\\")) or os.path.isabs(rel) \
+            or (len(rel) > 1 and rel[0].isalpha() and rel[1] == ":"):
+        return None
+    sep = os.sep
+    for base in (APP_DIR, RES_DIR):
+        full = os.path.join(base, rel)
+        try:
+            inside = os.path.realpath(full).startswith(os.path.realpath(base) + sep)
+        except Exception:
+            continue
+        if not inside or not os.path.isfile(full):
+            continue
+        ctype = ("text/css; charset=utf-8" if full.endswith(".css")
+                 else "application/javascript; charset=utf-8" if full.endswith(".js")
+                 else "application/octet-stream")
+        with open(full, "r", encoding="utf-8", errors="replace") as f:
+            return ctype, f.read()
+    return None
 
 
 def reap_drivers():
@@ -138,7 +184,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        # 不发 Access-Control-Allow-Origin —— 看板页面和接口是同一个地址，
+        # 它本来就不需要；之前写的"*"等于允许你浏览的任何网页偷读本机接口
+        # （包括推送密钥）。去掉后，别的站点的请求会被浏览器自己拦下。
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
@@ -152,15 +200,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p in ("/", "/index.html"):
             return self._send(read("index.html"), "text/html; charset=utf-8")
         if p.startswith("/ui/"):
-            rel = os.path.normpath(p.lstrip("/"))
-            for base in (APP_DIR, RES_DIR):
-                full = os.path.join(base, rel)
-                if os.path.isfile(full):
-                    ctype = ("text/css; charset=utf-8" if full.endswith(".css")
-                             else "application/javascript; charset=utf-8" if full.endswith(".js")
-                             else "application/octet-stream")
-                    with open(full, "r", encoding="utf-8", errors="replace") as f:
-                        return self._send(f.read(), ctype)
+            got = read_ui(p[len("/ui/"):])
+            if got:
+                return self._send(got[1], got[0])
             return self._send("not found", "text/plain; charset=utf-8", 404)
         if p == "/status.json":
             return self._send(read("status.json") or "{}", "application/json; charset=utf-8")

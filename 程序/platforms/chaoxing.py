@@ -22,6 +22,8 @@
 driver.py 负责按 context 找过去（needs_iframe = True）。
 """
 
+import json
+
 from .base import Adapter
 
 NAME = "学习通"
@@ -233,9 +235,10 @@ __HELPER__
     return {x: r.left + r.width / 2, y: r.top + r.height / 2};
   }
   // 1) 目录里下一个未完成任务点（GitHub 上的成熟脚本都是点这个，底部按钮只在跳测验时用）
+  // 认"测验/作业"用模块顶部 QUIZ_RE_PATTERN 单一来源（避免和 driver 侧的 Quiz 判定两套标准跑偏）
   var nodes = cNodes(), idx = -1;
   for (var j = 0; j < nodes.length; j++) { if (cActive(nodes[j])) { idx = j; break; } }
-  var QUIZ = /测验|作业|考试|测试|讨论|问卷|调查|实训|实验|报告/;
+  var QUIZ = new RegExp(__QUIZ_WORDS__);
   for (var k = (idx < 0 ? 0 : idx + 1); k < nodes.length; k++) {
     if (cDone(nodes[k])) continue;
     if (QUIZ.test(cName(nodes[k]))) continue;      // 测验/作业不自动进，交给按钮跳过
@@ -259,7 +262,7 @@ __HELPER__
   }
   return null;
 })()
-""".replace("__HELPER__", CATALOG_HELPER)
+""".replace("__HELPER__", CATALOG_HELPER).replace("__QUIZ_WORDS__", json.dumps(QUIZ_RE_PATTERN))
 
 # 任务点页面顶部有“视频/文档/章节测验”标签，没有视频时先点“视频”
 CLICK_VIDEO_JS = r"""
@@ -431,8 +434,6 @@ class ChaoxingAdapter(Adapter):
     NEXT_JS = NEXT_JS
     CLICK_VIDEO_JS = CLICK_VIDEO_JS
     CLICK_FIRST_SECTION_JS = CLICK_FIRST_SECTION_JS
-    SCROLL_PDF_JS = SCROLL_PDF_JS
-    SCROLL_PDF_JS = SCROLL_PDF_JS
     PROMPT_JS = PROMPT_JS
     RESUME_JS = RESUME_JS
     SPEED_JS = SPEED_JS
