@@ -1344,6 +1344,7 @@ function renderHero(S){
    ------------------------------------------------------------ */
 let dTab = 'courses', selCourse = null, tFilter = 'all', tGCourse = 'all';
 /* 演示日志的粗分色：真实接入后以驱动的 level 字段为准 */
+/* 演示日志色 + 演示数据保留；humanDur 已由 fmtLeft 接管，这里仍留作演示页用 */
 function humanDur(m){
   m = Math.max(1, Math.round(m||0));
   const h = Math.floor(m/60), mm = m%60;
@@ -1351,7 +1352,13 @@ function humanDur(m){
   return '约 '+h+' 小时'+(mm ? ' '+mm+' 分' : '');
 }
 
-/* 课程下钻的小节列表是演示数据：名字用"第 N 节"，版式以真实数据为准 */
+/* 状态词统一：任务页、课程下钻、过滤小条共用一套叫法 */
+const SEC_W = {done:['已完成','done'], in_progress:['执行中','running'],
+  pending:['待执行',''], manual:['要人工','manual'], failed:['失败','err'],
+  more:['',''], none:['','']};
+/* 什么算“要人工”的小节：和 driver 侧判定同源（比驱动那份还宽一点，
+   多认“章节练习”，纯粹用于展示兜底） */
+const MANUAL_RE = /测验|作业|考试|测试|问卷|调查|实训|实验|讨论|报告|章节练习/;
 function fakeSections(c){
   if (!c.total) return [{name:'等平台适配后，这里会列出该课的小节', state:'none'}];
   const runningCourse = c.plat===cur && c.name===RUNNING_COURSE[cur];
@@ -1371,14 +1378,8 @@ function fakeSections(c){
   }
   return rows;
 }
-const SEC_W = {done:['已完成','done'], in_progress:['执行中','running'],
-  pending:['待执行',''], manual:['需人工','manual'], failed:['失败','err'],
-  more:['',''], none:['','']};
 
-/* 实盘的下钻小节，全走真数据——
-   · 当前课：status.memory.sections（真实完成标记）+ status.failures（真实失败原因）
-   · 其它课：memory.json 里该课的 done_sections / failures
-   边界如实说：本地还没有播放记录的课，就说还没有明细。 */
+/* 实盘的下钻小节，全走真数据—— */
 function realSections(c){
   const st = V.s;
   const isCur = (st.tab_url || '').indexOf('courseId=' + c.id) >= 0;
@@ -1388,11 +1389,18 @@ function realSections(c){
   let rows;
   if (isCur){
     const curSec = (st.course || {}).current_section;
+    /* 小节状态：任务单（驱动单源判定）优先，逐节完成标记兜底。
+       手写正则只用来兜底认"要人工"，词表见 MANUAL_RE */
+    const tmap = {};
+    (st.tasks||[]).forEach(t=>{ if (t && t.name) tmap[t.name] = t; });
+    const curName = ((st.memory || {}).current) || '';
     rows = ((st.memory && st.memory.sections) || []).map(x=>{
-      let s2 = x.done ? 'done' : (x.n === curSec ? 'in_progress' : 'pending');
-      if (fails[x.n]) s2 = 'failed';
-      else if (!x.done && /测验|作业/.test(x.n)) s2 = 'manual';
-      return {name:x.n, state:s2, reason: fails[x.n] || (s2==='manual' ? '测验/作业 · 要人工' : '')};
+      const hit = tmap[x.n];
+      let s2 = hit ? hit.state
+        : (x.done ? 'done' : (x.n === curName ? 'in_progress' : 'pending'));
+      if (s2 === 'pending' && MANUAL_RE.test(x.n)) s2 = 'manual';
+      return {name:x.n, state:s2, reason: (hit && hit.reason) || fails[x.n] ||
+        (s2==='manual' ? '测验/作业 · 要人工' : '')};
     });
   } else {
     const m = memAll[c.id];
@@ -1432,7 +1440,7 @@ function renderDetail(){
 
   if (dTab === 'courses'){
     $('#dLead').textContent = COURSES.length + ' 门课 · ' +
-      (MODE==='live' ? '点课程名看已播的小节' : '点课程名看里面的小节');
+      (MODE==='live' ? '点课程名看已刷完的小节' : '点课程名看里面的小节');
     COURSES.forEach(x=>{
       const CP = PLATS[x.plat];
       const isRunning = x.plat===cur && x.name===RUNNING_COURSE[cur];
@@ -1461,9 +1469,11 @@ function renderDetail(){
       /* 剩余时间：按平台倍速折算，让人一眼看出先刷哪门 */
       const rem = Math.max(0, (x.total||0) - x.done);
       li.querySelector('.mini b').textContent = !x.total
-        ? (MODE==='live' ? '已播 ' + x.done + ' 节' : '未接入')
-        : (rem>0 ? '剩 '+rem+' 节 · '+humanDur(rem*AVG_SECTION_MIN/CP.rate)
-                 : (x.done+'/'+x.total+' 节'));
+        ? (MODE==='live'
+            ? (x.done ? '已刷完 ' + x.done + ' 节' : '还没开始刷')
+            : '未接入')
+        : (rem>0 ? '剩 '+rem+' 节 · '+fmtLeft(rem*AVG_SECTION_MIN/CP.rate)
+                 : (x.done+'/'+x.total+' 节 · 齐了'));
       const stEl = li.querySelector('.st');
       /* 当前课的灯跟主状态走：驱动停了就不能给绿色"已停止" */
       const runningNow = isRunning && V && V.s && V.s.running && !liveDead();
@@ -1481,8 +1491,8 @@ function renderDetail(){
   else if (dTab === 'course' && selCourse){
     const c = selCourse;
     $('#dLead').textContent = c.name + ' · ' +
-      (c.total ? '('+c.done+'/'+c.total+' 节)' :
-        (MODE==='live' ? '已播 '+c.done+' 节' : '未接入'));
+      (c.total ? '('+c.done+'/'+c.total+' 节) · 点小节名看状态' :
+        (MODE==='live' ? '已刷完 '+c.done+' 节' : '未接入'));
     const back = document.createElement('li');
     back.className = 'row ghost';
     back.textContent = '← 返回全部课程';
@@ -1525,13 +1535,15 @@ function renderDetail(){
           tasks:(g.tasks||[]).filter(x=>x.state!=='ignored')}));
     const nShown = shown.flatMap(g=>g.tasks||[]).length;
     if (!want){
+      /* 零值不吆喝：有什么说什么，"失败 0 · 忽略 0"这种空话删光 */
       $('#dLead').textContent = MODE==='live'
-        ? (real.length + ' 个任务 · ' + groups.length + ' 门课 · 已完成 ' + cDone +
-           (cMan ? ' · 需人工 ' + cMan : '') + (cFail ? ' · 失败 ' + cFail : '') +
-           (cJunk ? ' · 忽略垃圾 ' + cJunk : ''))
-        : ('本章任务 ' + cDone + ' / ' + real.length + ' 完成 · 需人工 ' + cMan);
+        ? (real.length + ' 个任务 · ' + groups.length + ' 门课' +
+           (cDone ? ' · 完成 ' + cDone : '') +
+           (cMan ? ' · 要人工 ' + cMan : '') + (cFail ? ' · 失败 ' + cFail : '') +
+           (cJunk ? ' · 已忽略 ' + cJunk : ''))
+        : ('本章任务 ' + cDone + ' / ' + real.length + ' 完成 · 要人工 ' + cMan);
     } else {
-      $('#dLead').textContent = '只看' + (want==='manual' ? '要人工' : want==='fail' ? '失败' : '已忽略垃圾') +
+      $('#dLead').textContent = '只看' + (want==='manual' ? '要人工' : want==='fail' ? '失败' : '已忽略') +
         ' · ' + nShown + ' 项 / 共 ' + real.length + ' 项';
     }
     shown.filter(g=>(g.tasks||[]).length).forEach(g=>{
@@ -1554,7 +1566,7 @@ function renderDetail(){
       ul.appendChild(hd);
       g.tasks.forEach(x=>{
         const w = {done:['已完成','done'], in_progress:['执行中','running'], pending:['待执行',''],
-                   manual:['需人工','manual'], failed:['失败','err'],
+                   manual:['要人工','manual'], failed:['失败','err'],
                    ignored:['已忽略','']}[x.state] || ['待执行',''];
         const li = document.createElement('li');
         li.className = 'row';
@@ -1572,15 +1584,15 @@ function renderDetail(){
     if (want && !nShown){
       const li = document.createElement('li');
       li.className = 'row ghost';
-      li.textContent = want==='manual' ? '没有要人工的项 · 都在自动跑'
-        : want==='fail' ? '没有失败的项' : '没有垃圾信息的残留 · 干净了';
+      li.textContent = want==='manual' ? '没有要人工的 · 都在自动跑'
+        : want==='fail' ? '没有失败的 · 顺畅' : '没有已忽略的残留';
       ul.appendChild(li);
     }
     $('#dFoot').hidden = true;
   }
 
   else { /* logs */
-    $('#dLead').textContent = '驱动的最近动作 · 本地日志 driver.log';
+    $('#dLead').textContent = '驱动最近动作 · 完整长日志点下面「查看完整日志」';
     (S.s.events||[]).forEach(e=>{
       const li = document.createElement('li');
       li.className = 'row' + logLevel(e.a||'');
@@ -1878,7 +1890,7 @@ setTimeout(loadNotify, 900);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.0.10';
+const VER = '1.0.11';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -1907,12 +1919,15 @@ setTimeout(loadVersion, 1000);
 if (location.search.indexOf('ntf=1') >= 0) setTimeout(openNotify, 1200);
 
 /* ---------- 通用动作（演示里弹提示，实盘里真发命令） ---------- */
+/* 命令回执说人话，别把 "已发: pause" 这种半截英文甩脸上 */
+const CTL_WORDS = {start:'启动刷课', pause:'暂停', resume:'继续', stop:'停止'};
 async function ctl(cmd){
   try{
     const r = await fetch('/control?cmd=' + cmd + '&t=' + Date.now(), {cache:'no-store'});
     let j = null; try{ j = await r.json(); }catch(e){}
-    toast(j && j.msg ? (j.msg + (j.ok ? '' : ' · 未生效')) : ('已发: ' + cmd));
-  }catch(e){ toast('命令没有送出去'); }
+    if (j && j.msg) toast(j.msg + (j.ok ? '' : ' · 未生效'));
+    else toast((CTL_WORDS[cmd] || cmd) + '命令已发出');
+  }catch(e){ toast('命令没有送出去 · 检查面板服务是否还在'); }
 }
 $('#btnLog').onclick = ()=>{
   if (MODE === 'live') window.open('/driver.log', '_blank');
@@ -2176,18 +2191,22 @@ function liveCourses(st){
   const sc = (liveData.courses && liveData.courses.scanned) || [];
   const memAll = (liveData.memory && liveData.memory.courses) || {};
   const seen = new Set();
+  /* 当前这门课的“节数”一律用逐节完成标记（和主卡的小节口径同源）；
+     sections_total 其实是任务点数，拿它当节数是把单位搞混，废弃 */
+  const curMem = st.memory && st.memory.sections ? st.memory.sections : null;
   const rows = sc.map(x=>{
     seen.add(String(x.courseid));
     const m = memAll[x.courseid] || {};
-    const done = Object.keys(m.done_sections || {}).length;
     const isCur = (st.tab_url || '').indexOf('courseId=' + x.courseid) >= 0;
+    const done = isCur && curMem ? curMem.filter(z=>z && z.done).length
+      : Object.keys(m.done_sections || {}).length;
     return {
       plat: cur,
       id: x.courseid,
       name: x.name,
       teacher: (x.teacher && x.teacher !== '') ? x.teacher : '—',
       done,
-      total: isCur && st.course ? st.course.sections_total : null,
+      total: isCur && curMem && curMem.length ? curMem.length : null,
       st: 'pending',
       upd: m.updated ? m.updated.slice(5, 10) : '还没开始'
     };
