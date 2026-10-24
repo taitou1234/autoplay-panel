@@ -631,11 +631,11 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
         <button class="jump" id="alertJump" hidden>去看</button>
       </div>
 
+      <!-- 风控记录卡：只记账不干预；面板靠下位置，有记录才出现 -->
+      <div class="rbox riskCard" id="riskCard" hidden></div>
+
       <button class="cta" id="btnPrimary">开始刷课</button>
       <div class="chips" id="chips"></div>
-
-      <!-- 风控记录卡：只记账不干预；面板最底下一张，有记录才出现 -->
-      <div class="rbox riskCard" id="riskCard" hidden></div>
     </section>
 
     <!-- 详细层：分页下钻 -->
@@ -2121,7 +2121,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.2.3';
+const VER = '1.2.4';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
