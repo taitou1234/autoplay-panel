@@ -574,11 +574,10 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
       <div class="h-num"><b id="vpct">0%</b><span id="vtime">—</span></div>
 
       <div class="h-stats" id="hStats">
-        <span id="stCourseWrap">课程 <b id="stOverall">—</b><em id="stLeft"></em></span>
-        <span id="stVdoneWrap">已刷 <b id="stVdone">—</b></span>
-        <span>本次 <b id="stElapsed">—</b></span>
+        <span id="stSectWrap" hidden title="已确认完成的小节 / 这门课的小节总数">小节 <b id="stSect">—</b></span>
+        <span id="stSessWrap" hidden>本次 <b id="stElapsed">—</b> · 完成 <b id="stSessDone">0</b> 节</span>
         <button class="stat-jump" id="stManual" hidden title="点开看哪些要人工">待人工 <b id="stManualN">0</b></button>
-        <span id="stEtaWrap" title="按平均一节约 15 分钟、除以当前倍速估算，仅供参考">预计 <b id="stEta">—</b></span>
+        <span id="stEtaWrap" hidden title="按平均一节约 15 分钟、除以当前倍速估算，仅供参考">还需 <b id="stEta">—</b></span>
       </div>
 
       <div class="h-events" id="hEvents" hidden>
@@ -920,6 +919,13 @@ const AVG_SECTION_MIN = 15;
 function predClock(minutes){
   return new Date(Date.now()+minutes*60000).toTimeString().slice(0,5);
 }
+/* 剩余时长口语化：59 分以内用分，往上“X 小时 Y 分”，避免“125 分”这种读着累的 */
+function fmtLeft(min){
+  min = Math.max(1, Math.round(min||0));
+  if (min < 60) return '~' + min + ' 分';
+  const h = Math.floor(min/60), mm = min%60;
+  return '~' + h + ' 小时' + (mm ? ' ' + mm + ' 分' : '');
+}
 function logLevel(txt){
   if(/失败|错误|异常|超时/.test(txt)) return ' lv-err';
   if(/完成|成功|已播完|确认完成/.test(txt)) return ' lv-ok';
@@ -1156,16 +1162,27 @@ function renderHero(S){
     vtEl.title = '';
   }
 
-  /* 统计行：每项一个概念，别让两个百分比打架 */
-  $('#stOverall').textContent = c.overall_pct!=null ? c.overall_pct+'%' : '—';
-  const _left = (c.sections_total||0) - (c.sections_done||0);
-  $('#stLeft').textContent = _left>0 ? (' 剩 '+_left+' 节') : '';
-  /* 0 就别占位了：刚重启/刚停下这两个数一定是 0，
-     留两个"已刷 —　切节 —"在那儿只是噪音 */
-  $('#stVdone').textContent = se.videos_done ? (se.videos_done+' 节') : '—';
-  const vdW = $('#stVdoneWrap');
-  if (vdW) vdW.hidden = !se.videos_done;
-  $('#stElapsed').textContent = fmt(se.elapsed_sec||0);
+  /* 统计行：口径单一化——
+     · 小节 = 这门课的进度记忆（已完成小节/总小节），节和章绝不再混用；
+       任务点那种"sections"口径只配当悬停解释，不进主显示；
+     · 本次 = 这一轮驱动跑了多久/刷完几节，"已刷"这个词只给课程整体用不到它；
+     · 还需 = 剩余小节数 × 平均一节 ÷ 倍速，说清是估算 */
+  const _memSecs = ((s.memory||{}).sections||[]).filter(x=>x && (x.n || x.title));
+  const _stSectWrap = $('#stSectWrap');
+  if (_memSecs.length){
+    const _dn = _memSecs.filter(x=>x.done).length;
+    $('#stSect').textContent = _dn + ' / ' + _memSecs.length;
+    _stSectWrap.hidden = false;
+  } else {
+    _stSectWrap.hidden = true;
+  }
+  const _sessW = $('#stSessWrap');
+  const _sessLive = (se.elapsed_sec||0) > 0 || !!(se.videos_done);
+  if (_sessW){
+    _sessW.hidden = !_sessLive;
+    $('#stElapsed').textContent = fmt(se.elapsed_sec||0);
+    $('#stSessDone').textContent = String(se.videos_done||0);
+  }
 
   /* 待人工：有才出现，能点，点一下直达任务页 */
   const _man = (s.tasks||[]).filter(t=>t.state==='manual').length;
@@ -1177,9 +1194,12 @@ function renderHero(S){
   }
 
   const etaWrap = $('#stEtaWrap');
-  if (c.overall_pct!=null && c.overall_pct < 100){
-    etaWrap.hidden = false;
-    $('#stEta').textContent = _left>0 ? predClock(Math.max(1, Math.round(_left*AVG_SECTION_MIN/(P.rate||1)))) : '—';
+  if (_memSecs.length){
+    const _leftSec = _memSecs.filter(x=>!x.done).length;
+    if (_leftSec > 0 && s.running && !s.paused){
+      etaWrap.hidden = false;
+      $('#stEta').textContent = fmtLeft(_leftSec*AVG_SECTION_MIN/(P.rate||1));
+    } else etaWrap.hidden = true;
   } else etaWrap.hidden = true;
 
   /* 事件提示条：出事就不要让人翻页面找。
@@ -1858,7 +1878,7 @@ setTimeout(loadNotify, 900);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.0.9';
+const VER = '1.0.10';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
