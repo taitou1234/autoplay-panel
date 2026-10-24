@@ -653,7 +653,6 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
         <button data-dt="logs">日志</button>
       </nav>
       <p class="dlead" id="dLead">—</p>
-      <div class="rbox" id="riskBox" hidden style="margin-bottom:10px"></div>
       <nav class="tfbar" id="tFilters" hidden></nav>
       <ul class="drows" id="dList"><li class="row ghost">等待数据…</li></ul>
       <div class="dfoot" id="dFoot" hidden><button class="ctaGhost" id="btnLog">查看完整日志</button></div>
@@ -1516,8 +1515,6 @@ function realSections(c){
 
 function renderDetail(){
   const ul = $('#dList');
-  const rb0 = $('#riskBox');
-  if (rb0 && dTab !== 'logs') rb0.hidden = true;
   const S = V || DEMOS[cur];
   /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
   let sig = 'd|' + dTab + (dTab === 'tasks' ? '/' + tFilter + '/' + tGCourse : '');
@@ -1693,15 +1690,31 @@ function renderDetail(){
   }
 
   else { /* logs */
-    $('#riskBox').hidden = false;
-    renderRisk();
-    $('#dLead').textContent = '驱动最近动作 · 拦截记录在上面 · 完整长日志点「查看完整日志」';
-    (S.s.events||[]).forEach(e=>{
+    $('#dLead').textContent = '驱动最近动作+平台拦截 · 完整长日志点「查看完整日志」';
+    /* 拦截记录和驱动动作同级同卡片：统一换成时间戳排序，新在上 */
+    const evs = (S.s.events||[]).map(e=>{
+      const st = S.s.ts ? new Date(S.s.ts*1000) : new Date();
+      const p = (e.t||'0:0:0').split(':').map(n=>+n||0);
+      const ts = new Date(st.getFullYear(), st.getMonth(), st.getDate(), p[0]||0, p[1]||0, p[2]||0).getTime()/1000;
+      return {ts, t: e.t||'', a: e.a||''};
+    });
+    const PNAME = {chaoxing: '学习通', uooc: '优课'};
+    (S.s.risk&&S.s.risk.records||[]).forEach(r=>{
+      const bits = [(PNAME[r.plat]||r.plat||'平台') + '拦下来了 · ' + (r.rate!=null?r.rate:'?') + ' 倍速'];
+      if (r.gap_min != null) bits.push('离上次 ' + (r.gap_min>=60 ? Math.floor(r.gap_min/60)+' 小时 '+Math.round(r.gap_min%60)+' 分' : Math.round(r.gap_min)+' 分'));
+      bits.push(r.handling_min != null ? ('你 '+r.handling_min+' 分搞定') : '还没处理完');
+      const d = new Date(r.ts*1000);
+      const today = S.s.ts && new Date(S.s.ts*1000).toDateString() === d.toDateString();
+      evs.push({ts: r.ts, t: (today?'':'') + ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'+('0'+d.getSeconds()).slice(-2),
+                a: '被平台拦截（9010 验证）· ' + bits.join(' - ')});
+    });
+    evs.sort((x,y)=>y.ts-x.ts);
+    evs.forEach(e=>{
       const li = document.createElement('li');
-      li.className = 'row' + logLevel(e.a||'');
+      li.className = 'row' + (e.a.indexOf('被平台拦截')===0 ? ' lv-err' : logLevel(e.a));
       li.innerHTML = '<span class="th"></span><span class="tt"></span>';
-      li.querySelector('.th').textContent = e.t||'';
-      li.querySelector('.tt').textContent = e.a||'';
+      li.querySelector('.th').textContent = e.t;
+      li.querySelector('.tt').textContent = e.a;
       ul.appendChild(li);
     });
     $('#dFoot').hidden = false;
@@ -2076,14 +2089,6 @@ function buildRiskHtml(r){
     (chips.length ? '<div class="rb-stats">' + chips.join('') + '</div>' : '') +
     (tl ? '<ol class="rb-tl">' + tl + '</ol>' : '');
 }
-function renderRisk(){
-  const box = $('#riskBox');
-  if (box){
-    const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
-    box.innerHTML = buildRiskHtml((st && st.risk) || {}) +
-      '<div class="rb-foot"><span>只记账，不动你的档</span><button class="ctaGhost" id="riskClear">清掉记录</button></div>';
-  }
-}
 /* 一级风控一行：一条记录一行字，圆圆静静收尾，不跟黄条、大按钮抢脸。
    信息排布：上次几点（含你花了多久）→ 一共几次 → 平时多久拦一次 → 智能判断。 */
 function renderRiskCard(){
@@ -2108,15 +2113,6 @@ function renderRiskCard(){
   }
 }
 $('#riskCard').onclick = ()=>setDT('logs');
-$('#riskBox').addEventListener('click', async (e)=>{
-  if (!(e.target && e.target.id === 'riskClear')) return;
-  e.target.textContent = '清空中…';
-  try{
-    const j = await (await fetch('/risk/clear', {method:'POST'})).json();
-    if (j && j.ok){ toast('风控记录已清空'); }
-    else toast('没清掉：' + ((j && j.msg) || '未知原因'));
-  }catch(e2){ toast('没清掉 · 检查面板服务是否还在'); }
-});
 $('#btnSet').onclick = ()=>{ loadSett(); openSett(); };
 $('#sClose').onclick = ()=>{ $('#sDlg').hidden = true; };
 $('#sDlg').addEventListener('click', e=>{ if (e.target && e.target.id === 'sDlg') $('#sDlg').hidden = true; });
@@ -2141,7 +2137,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.2.7';
+const VER = '1.2.8';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
