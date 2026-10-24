@@ -66,7 +66,7 @@ class Adapter:
 
 ### 2.3 播放控制
 - [ ] 自动 `play()`；被浏览器策略拦 → 先 `muted=true` 再播，播起来后按配置决定是否恢复声音
-- [ ] 倍速：默认 1.5（学习通 2 倍有时被服务端记异常），可在面板/配置里改
+- [x] 倍速：默认 2.0（2026-10 学习通原生提供"2倍"档；早年 2 倍被记异常的顾虑已失效。要退回 1.5 改 `platforms/chaoxing.py` 的 `RATE` + `inject_chx.js` 里的 `|| 2`）
 - [ ] 暂停自动恢复：轮询 + 事件双保险（`pause` 事件里延迟 800ms 复查）
 
 ### 2.4 防暂停（学习通靠失焦判挂机）
@@ -146,7 +146,7 @@ class Adapter:
 | # | 问题 | 结论 |
 |---|---|---|
 | A | 学习通弹题 | **随机选一个 → 提交**，答错也继续播，记"待人工复核" |
-| B | 学习通倍速 | **1.5**（面板/配置可改） |
+| B | 学习通倍速 | **2.0**（平台原生档位；退回 1.5 改 RATE 常量） |
 | C | Windows 交付 | **免安装 exe**（PyInstaller）。exe 只能在 Windows 上构建，另附 GitHub Actions 云构建 |
 
 ---
@@ -156,7 +156,7 @@ class Adapter:
 | 项 | 状态 | 落地位置 |
 |---|---|---|
 | 平台适配层 | ✅ | `platforms/{__init__,base,uooc,chaoxing}.py`，优课 JS 原样搬移（ast 抽取，零手改） |
-| 学习通适配器 | ✅ | `platforms/chaoxing.py` + `inject_chx.js`（三层 iframe / 1.5 倍速 / 弹题 / 防暂停） |
+| 学习通适配器 | ✅ | `platforms/chaoxing.py` + `inject_chx.js`（三层 iframe / 2.0 倍速 / 弹题 / 防暂停） |
 | 驱动多平台 | ✅ | `driver.py`：启动按 URL 选适配器；视频相关求值走 `_eval_video()`（iframe 用 contextId，失焦自动退回顶层） |
 | 跨平台层 | ✅ | `sysplat.py`：防休眠（Win `SetThreadExecutionState` / mac `caffeinate`）、通知、找 Edge、pid 存活/taskkill、打包目录 |
 | 看板 | ✅ | `serve.py` 重写（跨平台 + 打包感知 + `/platforms`）；`index.html` 页脚显示平台 |

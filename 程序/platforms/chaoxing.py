@@ -32,7 +32,9 @@ URL_HINTS = ("chaoxing.com", "edu.cn/star3",)
 # 刷课页优先（/mycourse/stu 只是课程门户，没有视频）
 PREFER_HINTS = ("studentstudy", "knowledge/cards", "ananas/modules")
 GUARD = "__CX_AP"
-RATE = 1.5
+# 2.0：2026-10 起学习通播放器原生就有"2倍"这一档（官方给的速度，服务端记录不算异常）。
+# 早年这里定 1.5 是因为当时 2 倍会被记异常；哪天又变回去了，把这个数改回 1.5 就好。
+RATE = 2.0
 NEEDS_IFRAME = True
 INJECT_FILE = "inject_chx.js"
 QUIZ_RE_PATTERN = r"测验|作业|考试|测试|章节练习|问卷|调查|实训|实验|报告|讨论"

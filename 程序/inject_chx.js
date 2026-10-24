@@ -119,13 +119,13 @@
       }, 800);
     });
     v.addEventListener("ratechange", function () {
-      var want = window.__CX_RATE || 1.5;
+      var want = window.__CX_RATE || 2;
       if (Math.abs((v.playbackRate || 1) - want) > 0.01) {
         try { v.playbackRate = want; } catch (e) {}
       }
     });
     v.muted = true;
-    try { v.playbackRate = window.__CX_RATE || 1.5; } catch (e) {}
+    try { v.playbackRate = window.__CX_RATE || 2; } catch (e) {}
     safePlay(v);
     L("video bound");
   }

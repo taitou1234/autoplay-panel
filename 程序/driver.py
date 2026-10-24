@@ -29,8 +29,10 @@ MEMORY_PATH = os.path.join(HERE, "progress.json")
 PERSIST_PATH = os.path.join(HERE, "memory.json")
 TASKS_PATH = os.path.join(HERE, "tasks.json")
 CONTROL_PATH = os.path.join(HERE, "control.json")
-# 阅读类任务（拓展阅读/文档）最多原地挂这么久，超时就放弃等待并跳过（可通过环境变量调）：
-READING_MAX = int(os.environ.get("READING_MAX_MINUTES", "25")) * 60
+# 阅读类任务（拓展阅读/文档）最多原地挂这么久，超时就放弃等待并跳过
+# （可通过环境变量 READING_MAX_MINUTES 调）。实测滚到底后平台几分钟内就会
+# 确认完成；超过 12 分钟还没确认的基本是"这节根本不会确认"，早点跳过别耗着：
+READING_MAX = int(os.environ.get("READING_MAX_MINUTES", "12")) * 60
 READ_RE = None  # 阅读类任务名匹配，_bind_adapter 时按适配器设置
 VERIFY_TIMEOUT = 45          # seconds to wait for the platform to confirm completion
 QUIZ_RE = re.compile(r"测验|作业|考试|测试")
@@ -400,6 +402,25 @@ def push(title, msg, level="info"):
         netnotify.send("%s · %s" % (head, title), msg, level=level)
     except Exception:
         pass
+
+
+def alert_remind(min_gap=600):
+    """被拦下/页面坏了挂起期间，每 min_gap 秒（默认 10 分钟）再喊一次。
+
+    第一条提醒人可能正睡着或手机静音，只喊一次等于没喊；后面每次带上
+    次数编号，手机推送去重也不会把它当重复消息扔掉。调用前提：
+    _LOOP["alert"] 已创建好（首次提醒发生在创建处，不走这里）。
+    """
+    now = time.time()
+    if now - (_LOOP.get("_alert_push_ts") or 0) < min_gap:
+        return
+    _LOOP["_alert_push_ts"] = now
+    n = (_LOOP.get("_alert_push_n") or 0) + 1
+    _LOOP["_alert_push_n"] = n
+    a = _LOOP.get("alert") or {}
+    msg = "还停着没恢复，需要人去浏览器窗口处理（第 %d 次提醒）：%s" % (n, a.get("text") or "")
+    notify(_title(), msg)
+    push("还没人处理（第 %d 次）" % n, msg, level="alert")
 
 
 # 拦截页在子 frame 里的 URL 特征。2026-10-23 的漏报根因就在这里：
@@ -1165,7 +1186,8 @@ def main():
                   "novid_cycles", "failures", "course_sig", "wait_unlock", "_work_alert",
                   "quiz_streak", "course_name", "_login_alerted",
                   "alert", "rest_until", "_stall_first", "_stall_pushed", "_rest_cnt", "_rest_word",
-                  "_reading_stuck_alert", "_video_log_key"):
+                  "_reading_stuck_alert", "_video_log_key",
+                  "_broken_giveup", "_alert_push_ts", "_alert_push_n"):
             _LOOP.pop(k, None)
         _CTL["paused"] = False
         _CTL["reason"] = ""
@@ -1348,6 +1370,8 @@ def main():
                     }
                     _CTL["paused"] = True
                     _CTL["reason"] = _LOOP["alert"]["text"]
+                    _LOOP["_alert_push_ts"] = time.time()
+                    _LOOP["_alert_push_n"] = 0
                     emit("⚠️ " + _LOOP["alert"]["text"] + "，已停手")
                     log("[告警] 平台拦截:", _al)
                     push("被平台拦下来了",
@@ -1355,11 +1379,16 @@ def main():
                          (_LOOP["alert"]["text"],
                           ("\n现场截图：" + _LOOP["alert"]["shot"]) if _LOOP["alert"]["shot"] else ""),
                          level="alert")
+                else:
+                    # 一直被拦着：每 10 分钟把人再喊一次（第一条可能被错过）
+                    alert_remind()
                 write_status()
                 time.sleep(3)
                 continue
-            elif _LOOP.get("alert"):
+            elif _LOOP.get("alert") and not _LOOP.get("_broken_giveup"):
                 _old = _LOOP.pop("alert") or {}
+                _LOOP.pop("_alert_push_ts", None)
+                _LOOP.pop("_alert_push_n", None)
                 if _CTL["reason"] == _old.get("text"):
                     _CTL["paused"] = False
                     _CTL["reason"] = ""
@@ -1370,6 +1399,24 @@ def main():
             # —— 内容区 404（验证码过完之后常见）：整页重载自愈 ——
             # 只在没被拦截时处理：拦截状态下重载会把用户正在输的验证码刷掉。
             _bk = check_broken(cdp)
+            if _bk and _LOOP.get("_broken_giveup"):
+                # 重载放弃后的稳定挂起：不再反复"建告警-撤告警"抽风，
+                # 每 10 分钟提醒一次，等这个坏地址消失（人工修好/页面自己好了）。
+                alert_remind()
+                write_status()
+                time.sleep(3)
+                continue
+            if not _bk and _LOOP.get("_broken_giveup"):
+                # 坏地址没了 = 有人把它修好了：撤掉挂起，恢复干活
+                _LOOP.pop("_broken_giveup", None)
+                _old = _LOOP.pop("alert", None) or {}
+                _LOOP.pop("_alert_push_ts", None)
+                _LOOP.pop("_alert_push_n", None)
+                if _CTL["reason"] == _old.get("text"):
+                    _CTL["paused"] = False
+                    _CTL["reason"] = ""
+                emit("404 页面已恢复，继续刷课")
+                log("[恢复] 404 状态解除:", _old.get("text"))
             if _bk and not _LOOP.get("alert"):
                 _rn = (_LOOP.get("_reload_cnt") or 0) + 1
                 _LOOP["_reload_cnt"] = _rn
@@ -1395,6 +1442,9 @@ def main():
                 }
                 _CTL["paused"] = True
                 _CTL["reason"] = _LOOP["alert"]["text"]
+                _LOOP["_alert_push_ts"] = time.time()
+                _LOOP["_alert_push_n"] = 0
+                _LOOP["_broken_giveup"] = _bk
                 emit("⚠️ " + _LOOP["alert"]["text"])
                 log("[告警] 404 自愈失败:", _bk)
                 push("页面打不开了", "%s\n重载 %d 次没恢复，请手动看一下这个窗口。"
