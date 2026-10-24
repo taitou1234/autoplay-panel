@@ -169,6 +169,40 @@ def write_control(cmd):
         return False
 
 
+# 看板“设置”弹层的落盘文件（节奏 / 倍速 / 声音 / 完成后的行为）。
+# 驱动每轮自己读，坏了/缺字段它那边会回默认，这里只管存。
+SETTINGS_PATH = os.path.join(APP_DIR, "settings.json")
+_SETT_LOCK = threading.Lock()
+
+
+def read_settings():
+    p = SETTINGS_PATH
+    if not os.path.isfile(p):
+        return {}
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def write_settings(d):
+    with _SETT_LOCK:
+        tmp = SETTINGS_PATH + ".%d.tmp" % os.getpid()
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, indent=2)
+            sysplat.replace_retry(tmp, SETTINGS_PATH)
+            return True
+        except Exception:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+            return False
+
+
 def _save_notify(conf, mod):
     """原子写回 notify.json。/notify 保存和 /notify/test 记时间戳都要走这里。"""
     with _NOTIFY_LOCK:
@@ -260,6 +294,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": str(e)})
         if p == "/version":
             return self._json({"ok": True, "version": VERSION})
+        if p == "/settings":
+            return self._json({"ok": True, "conf": read_settings()})
         if p == "/notify":
             # 本机面板用，直接回显完整 key（只监听 127.0.0.1，外面访问不到）。
             try:
@@ -335,8 +371,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self._send("not found", "text/plain; charset=utf-8", 404)
 
     def do_POST(self):
-        """面板保存手机通知配置。只接受 /notify，其余一律 404。"""
+        """面板保存：/notify 手机通知、/settings/save 刷课偏好。其余一律 404。"""
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/settings/save":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(n) if n else b"{}"
+                body = json.loads(raw.decode("utf-8") or "{}")
+                if not isinstance(body, dict):
+                    raise ValueError("body 必须是对象")
+            except Exception as e:
+                return self._json({"ok": False, "msg": "请求体不是合法 JSON: %s" % e}, 400)
+            try:
+                conf = read_settings()
+                # 白名单收口：只认这四个字段，多发的键一律不进盘
+                if "rate" in body:
+                    try:
+                        r = float(body.get("rate") or 0)
+                    except (TypeError, ValueError):
+                        r = 0
+                    conf["rate"] = r if 0.5 <= r <= 2.0 else 0.0   # 0=跟随平台
+                if "allow_sound" in body:
+                    conf["allow_sound"] = bool(body.get("allow_sound"))
+                if body.get("pace") in ("fast", "normal", "slow"):
+                    conf["pace"] = body.get("pace")
+                if body.get("finish_action") in ("finish", "skip"):
+                    conf["finish_action"] = body.get("finish_action")
+                conf["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                if write_settings(conf):
+                    return self._json({"ok": True, "conf": conf,
+                                       "msg": "已生效（驱动一轮 3 秒内跟上）"})
+                return self._json({"ok": False, "msg": "写盘失败"}, 500)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)}, 500)
         if parsed.path != "/notify":
             return self._send("not found", "text/plain; charset=utf-8", 404)
         try:

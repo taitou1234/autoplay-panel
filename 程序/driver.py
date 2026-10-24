@@ -340,7 +340,7 @@ def write_status(extra=None):
         "tabs": _LOOP.get("tabs", {}),
         "tab_list": _LOOP.get("tab_list", []),
         "adapter": (getattr(ADP, "keyword", "") if ADP else ""),
-        "rate_target": (ADP.rate if ADP else None),
+        "rate_target": target_rate(),     # 生效倍速（含看板设置覆盖），前端 hNote 显示的就是它
         # 实测出来的真相，前端只认这两个字段，不再自己猜
         "play_state": _LOOP.get("play_state", ""),
         "play_word": PLAY_STATE_WORDS.get(_LOOP.get("play_state", ""), ""),
@@ -580,36 +580,112 @@ def grab_shot(cdp, tag="alert"):
 
 # 随机停顿的档位（秒）。真人切下一节其实就几秒，只有"去干别的"才会离开几分钟，
 # 所以节间给得很短；休息频率也用节数控制，不是每节都停。
+# 三档节奏（看板"设置"里选）：稳妥=下面这份默认；紧凑=动作密；悠着点=更像真人
+PACES = {
+    "normal": {"section": (6, 20), "break": (90, 240), "course": (20, 50), "every": (5, 8)},
+    "fast":   {"section": (2, 6),  "break": (45, 120), "course": (8, 25),  "every": (9, 14)},
+    "slow":   {"section": (15, 40), "break": (150, 300), "course": (30, 70), "every": (3, 5)},
+}
+# 旧常量给兼容引用留个底（schedule_rest 里已全部改走 PACES）
 REST_SECTION = (6, 20)        # 每节之间
 REST_BREAK = (90, 240)        # 阶段性休息 1.5 ~ 4 分钟
 REST_COURSE = (20, 50)        # 换课程之后
 REST_EVERY = (5, 8)           # 每 5~8 节休息一次
+
+SETT_PATH = os.path.join(HERE, "settings.json")
+_SETT_CACHE = {"key": None, "data": {}}
+
+
+def load_settings():
+    """settings.json（看板"设置"弹层落盘的用户偏好）。
+
+    节奏档 / 倍速覆盖 / 是否允许出声。旧文件没有的字段一律回默认，
+    不认识的字段忽略——设置项往后加不用改读的那边。按 mtime 缓存，
+    主循环每轮调一次也不费 IO。
+    """
+    try:
+        st0 = os.stat(SETT_PATH)
+        key = (st0.st_mtime, st0.st_size)
+    except OSError:
+        key = None      # 还没人设过：照常走一遍清洗，回一套合法默认
+    if key is not None and _SETT_CACHE["key"] == key:
+        return _SETT_CACHE["data"]
+    d = {}
+    try:
+        with open(SETT_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f) or {}
+        if not isinstance(d, dict):
+            d = {}
+    except Exception:
+        d = {}
+    # 非法值一边倒回默认，宁可慢一点也不刷崩
+    try:
+        r = float(d.get("rate") or 0)
+        if not (0.5 <= r <= 2.0):
+            r = 0.0
+        d["rate"] = r
+    except Exception:
+        d["rate"] = 0.0
+    d["allow_sound"] = bool(d.get("allow_sound", False))
+    if d.get("pace") not in PACES:
+        d["pace"] = "normal"
+    # 任务点到手后的行为：finish=把尾巴看完（观感最像真人）；skip=一到点随机过几秒就走
+    if d.get("finish_action") not in ("finish", "skip"):
+        d["finish_action"] = "finish"
+    d.setdefault("updated", "")
+    _SETT_CACHE["data"] = d
+    _SETT_CACHE["key"] = key
+    return d
+
+
+def target_rate():
+    """当前生效的播放倍速：用户在设置里挑了就用 TA 的，没挑就平台的建议值。"""
+    s = load_settings()
+    if s.get("rate"):
+        return float(s["rate"])
+    try:
+        return float(ADP.rate) if ADP else 2.0
+    except Exception:
+        return 2.0
+
+
+def pace_words():
+    """给日志/看板一句话说清现在用的节奏。"""
+    p = load_settings().get("pace") or "normal"
+    return {"fast": "紧凑", "normal": "稳妥", "slow": "悠着点"}[p]
+
+
+def settings_sound():
+    return bool(load_settings().get("allow_sound"))
 
 
 def schedule_rest(kind="section"):
     """安排一次停顿（只是写个截止时间，真正的等待在主循环里做）。
 
     停顿期间仍然每秒刷新状态、照常响应停止/暂停指令，所以随时能叫停。
+    时长按看板设置的节奏档来（默认稳妥）。
     """
     try:
         now = time.time()
+        pace = PACES[load_settings().get("pace") or "normal"]
+        _section, _breakr, _course, _every = pace["section"], pace["break"], pace["course"], pace["every"]
         if kind == "course":
-            wait = random.uniform(*REST_COURSE)
+            wait = random.uniform(*_course)
         elif kind == "break":
-            wait = random.uniform(*REST_BREAK)
+            wait = random.uniform(*_breakr)
         else:
             cnt = _LOOP.get("_rest_cnt", 0) + 1
-            every = _LOOP.get("_rest_every") or random.randint(*REST_EVERY)
+            every = _LOOP.get("_rest_every") or random.randint(*_every)
             _LOOP["_rest_every"] = every
             if cnt >= every:
                 _LOOP["_rest_cnt"] = 0
-                _LOOP["_rest_every"] = random.randint(*REST_EVERY)
-                wait = random.uniform(*REST_BREAK)
+                _LOOP["_rest_every"] = random.randint(*_every)
+                wait = random.uniform(*_breakr)
             else:
                 _LOOP["_rest_cnt"] = cnt
-                wait = random.uniform(*REST_SECTION)
+                wait = random.uniform(*_section)
         _LOOP["rest_until"] = now + wait
-        log("[停顿] %.0f 秒后继续（%s）" % (wait, kind))
+        log("[停顿] %.0f 秒后继续（%s·%s）" % (wait, pace_words(), kind))
         return wait
     except Exception:
         return 0
@@ -1984,7 +2060,15 @@ def main():
                     pass
 
             # keep it silent (background playback must not disturb the user)
-            if st and st.get("muted") is False:
+            if settings_sound():
+                # 设置里允许出声：视频自己把静音关掉（mp3/视频都管）
+                if st and st.get("muted") is True:
+                    try:
+                        _eval_video(cdp, getattr(ADP, "UNMUTE_JS", ""))
+                        _LOOP["_mute_note"] = "已开声"
+                    except Exception:
+                        pass
+            elif st and st.get("muted") is False:
                 try:
                     _eval_video(cdp, ADP.MUTE_JS)
                     emit("已静音")
@@ -2071,11 +2155,14 @@ def main():
                 _LOOP.pop("_load_warned", None)
 
             # 4b) 把倍速顶到目标值。优课走原生菜单（TRUSTED 点击），学习通直接改 playbackRate。
-            target_rate = ADP.rate if ADP else 2.0
-            if st and (not _CTL["paused"]) and st.get("rate") is not None and st.get("rate") < target_rate - 0.01 and time.time() - last_speed_ts > 6:
+            #     目标值：看板设置里选了就用 TA 的；没选（rate=0）用平台建议（训练脚本原生最高档）。
+            #     设的不是平台原生 2x 档时，优课的原生菜单点不准，改走直接赋值。
+            target_rate_v = target_rate()
+            _native_menu_ok = abs(target_rate_v - 2.0) < 0.01
+            if st and (not _CTL["paused"]) and st.get("rate") is not None and st.get("rate") < target_rate_v - 0.01 and time.time() - last_speed_ts > 6:
                 last_speed_ts = time.time()
                 done_speed = False
-                if SPEED_JS and SPEED_JS.strip() != "null":
+                if _native_menu_ok and SPEED_JS and SPEED_JS.strip() != "null":
                     try:
                         cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 180, "y": 280})
                     except Exception:
@@ -2085,40 +2172,68 @@ def main():
                     a = r and r.get("result", {}).get("value")
                     if a and a.get("act") == "item":
                         click(cdp, a["x"], a["y"]); done_speed = True
-                        log("set %.2gx (native menu item)" % target_rate); emit("已设置 %g 倍速(原生菜单)" % target_rate)
+                        log("set %.2gx (native menu item)" % target_rate_v); emit("已设置 %g 倍速(原生菜单)" % target_rate_v)
                     elif a and a.get("act") == "btn":
                         click(cdp, a["x"], a["y"]); time.sleep(0.35)
                         r2 = cdp.call("Runtime.evaluate", {"expression": SPEED_JS, "returnByValue": True})
                         a2 = r2 and r2.get("result", {}).get("value")
                         if a2 and a2.get("act") == "item":
                             click(cdp, a2["x"], a2["y"]); done_speed = True
-                            log("set %.2gx (native menu item)" % target_rate); emit("已设置 %g 倍速(原生菜单)" % target_rate)
+                            log("set %.2gx (native menu item)" % target_rate_v); emit("已设置 %g 倍速(原生菜单)" % target_rate_v)
                 if not done_speed:
                     try:
                         _eval_video(cdp, ADP.rate_js())
-                        log("set rate -> %.2g (direct)" % target_rate); emit("已设置 %g 倍速" % target_rate)
+                        log("set rate -> %.2g (direct)" % target_rate_v); emit("已设置 %g 倍速" % target_rate_v)
                     except Exception:
                         pass
 
-            if ended and ((_LOOP.get("memory") or {}).get("current")) and (not _CTL["paused"]) and (not _LOOP.get("finished_all")) and (time.time() - _LOOP.get("advance_ts", 0) > 10):
+            # —— 一节刷完后的去留：看板设置里的“完成后” ——
+            # finish（默认）：播到本节结束，再等平台确认，观感最像真人；
+            # skip：任务点一到账（播放到 90% 左右平台就给点数）随机过几秒就切下一节，省一点时间。
+            _fin_mode = load_settings().get("finish_action") or "finish"
+            _mem_now = _LOOP.get("memory") or {}
+            _confirm_now = bool(_mem_now.get("current_done"))
+            _ratio_now = 0.0
+            try:
+                if st and st.get("d"):
+                    _ratio_now = (st.get("t") or 0) / float(st["d"])
+            except Exception:
+                _ratio_now = 0.0
+            _move_on = bool(ended) or (_fin_mode == "skip" and
+                                       (_confirm_now or _ratio_now >= 0.9))
+            if _move_on and _mem_now.get("current") and (not _CTL["paused"]) and (not _LOOP.get("finished_all")) and (time.time() - _LOOP.get("advance_ts", 0) > 10):
                 ver = _LOOP.get("verify")
-                cur_name = (_LOOP.get("memory") or {}).get("current", "")
+                cur_name = _mem_now.get("current", "")
                 if ver and ver.get("name") and ver["name"] != cur_name:
                     _LOOP["verify"] = None
                     ver = None
                 if not ver:
-                    _LOOP["verify"] = {"name": cur_name, "since": time.time()}
-                    log("[核验] 视频播完,等待平台确认完成:", cur_name)
-                    emit("等待平台确认完成…")
+                    # skip 档在这里摇一个“再晾几秒”的随机数：既不是 0 秒刹走，
+                    # 也不是固定值——像真人看完一处就翻页
+                    _LOOP["verify"] = {"name": cur_name, "since": time.time(),
+                                       "wait": random.uniform(3, 10)}
+                    if _fin_mode == "skip":
+                        log("[核验] 已到 %d%%，%s 档：随机晾 %.1f 秒就走"
+                            % (round(_ratio_now * 100), _fin_mode, _LOOP["verify"]["wait"]))
+                        emit("到点数了，过几秒进下一节…")
+                    else:
+                        log("[核验] 视频播完,等待平台确认完成:", cur_name)
+                        emit("等待平台确认完成…")
                     try:
                         _eval_video(cdp, ADP.CLEAR_OVERLAY_JS)
                     except Exception:
                         pass
                 else:
                     elapsed = time.time() - ver["since"]
-                    if (_LOOP.get("memory") or {}).get("current_done"):
+                    # 放行条件：
+                    # · finish 档：平台确认完成就立刻走（现状不变）
+                    # · skip 档：到 90%/确认后，再晾满随机 wait 秒就走
+                    _go = bool(_confirm_now)
+                    if not _go and _fin_mode == "skip" and (_confirm_now or _ratio_now >= 0.9):
+                        _go = elapsed >= (ver.get("wait") or 5)
+                    if _go:
                         _LOOP["verify"] = None
-                        emit("平台已确认完成")
+                        emit("平台已确认完成" if _confirm_now else "到点了，进下一节")
                         log("[核验] 完成确认:", ver.get("name"))
                         try:
                             _eval_video(cdp, ADP.CLEAR_OVERLAY_JS)

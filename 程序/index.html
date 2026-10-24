@@ -556,9 +556,12 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
       <div class="prow" id="pills"><span class="cap">平台</span></div>
       <div class="prow" id="tabrow" hidden><span class="cap">标签</span></div>
       <div class="prow scnrow" id="scns"><span class="cap">不顺利时</span></div>
-      <div class="prow" id="notifyRow"><span class="cap">通知</span>
+      <div class="prow" id="notifyRow"><span class="cap">设置</span>
         <button class="pill" id="btnNotify" title="设置手机通知">
-          <i></i><b id="notifyName">手机通知</b><small id="notifySub">点此设置</small>
+          <i></i><b>手机通知</b><small id="notifySub">点此设置</small>
+        </button>
+        <button class="pill" id="btnSet" title="倍速 / 声音 / 节奏 / 完成后的行为">
+          <i></i><b>刷课偏好</b><small id="setSub">默认</small>
         </button>
       </div>
 
@@ -682,6 +685,58 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
       <span class="nstat" id="nStat"></span>
       <button class="ctaGhost" id="nTest">只测一下</button>
       <button class="cta" id="nSave">保存并测试</button>
+    </div>
+  </div>
+</div>
+
+<!-- 刷课偏好（二级弹层）：倍速 / 声音 / 节奏 / 一节到点后的去留。
+     首屏只有一颗“刷课偏好”的粒，点开才见全貌，不占版面。 -->
+<div id="sDlg" class="ndlg" hidden>
+  <div class="nbox">
+    <div class="nhead">
+      <b>刷课偏好</b>
+      <button class="icon-btn" id="sClose" title="关闭">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="nstate" id="sState">改动点「保存并生效」，驱动一轮（约 3 秒）内跟上，不用重启。</div>
+
+    <div class="npick">
+      <span class="npcap">播放速度</span>
+      <button data-rate="0">跟随平台</button>
+      <button data-rate="1">1x</button>
+      <button data-rate="1.25">1.25x</button>
+      <button data-rate="1.5">1.5x</button>
+      <button data-rate="1.75">1.75x</button>
+      <button data-rate="2">2x 官方档</button>
+    </div>
+    <p class="nhint" id="rateHint">速度越快时长越短。平台原生最高一般就是 2x，更高不提供——超了会被平台清进度、记异常。</p>
+
+    <div class="npick">
+      <span class="npcap">声音</span>
+      <button data-sound="0" class="on">全程静音（默认）</button>
+      <button data-sound="1">允许出声</button>
+    </div>
+    <p class="nhint">允许出声=视频按原声播，弹题、验证码提示会更明显，也会费一点电。</p>
+
+    <div class="npick">
+      <span class="npcap">刷课节奏</span>
+      <button data-pace="fast">紧凑（快）</button>
+      <button data-pace="normal" class="on">稳妥（默认）</button>
+      <button data-pace="slow">悠着点（慢）</button>
+    </div>
+    <p class="nhint">节奏=每节之间停多久、每几节歇一会儿。越稳越像真人，越紧越省时间。</p>
+
+    <div class="npick">
+      <span class="npcap">任务点到手后</span>
+      <button data-finish="finish" class="on">看完这节再走（默认）</button>
+      <button data-finish="skip">90% 就走，随机晾几秒</button>
+    </div>
+    <p class="nhint">平台在播到 90% 左右就会记完成、发任务点。“看完再走”把尾巴也看完，最像真人；“90% 就走”随机停 3~10 秒直接进下一节，快一点。</p>
+
+    <div class="nfoot">
+      <span class="nstat" id="sStat"></span>
+      <button class="cta" id="sSave">保存并生效</button>
     </div>
   </div>
 </div>
@@ -1758,8 +1813,7 @@ async function loadNotify(){
   try{
     const r = await fetch('/notify?t='+Date.now(), {cache:'no-store'});
     const j = await r.json();
-    if (!j || !j.ok){ $('#notifyName').textContent = '读取失败'; return null; }
-    const on = j.channels || [];
+    const on = (j && j.channels) || [];
     const nm = $('#notifyName'), sb = $('#notifySub'), pi = $('#btnNotify');
     if (on.length){
       nm.textContent = on.map(k=>NLABEL[k]||k).join(' / ');
@@ -1768,7 +1822,7 @@ async function loadNotify(){
       pi.classList.add(j.last_test_ok ? 'on' : 'warn');
     } else {
       nm.textContent = '手机通知';
-      sb.textContent = '点此设置';
+      sb.textContent = '未配置 · 点此设置';
       pi.classList.remove('on','warn');
     }
     for (const [ch] of NCH){
@@ -1888,9 +1942,63 @@ $('#nTest').onclick = async ()=>{
 
 setTimeout(loadNotify, 900);
 
+/* ================= 刷课偏好（sDlg） =================
+   单源在 settings.json；驱动每轮自己读，≤3 秒生效。
+   面板只负责：拉取 → 高亮 → 保存 → 把当前偏好写进粒面小字。 */
+const SETT = {rate: 0, allow_sound: false, pace: 'normal', finish: 'finish'};
+function settWord(){
+  const bits = [];
+  bits.push(SETT.rate ? SETT.rate + 'x' : '跟平台');
+  bits.push(SETT.allow_sound ? '出声' : '静音');
+  bits.push({fast:'紧凑', normal:'稳妥', slow:'悠着点'}[SETT.pace] || '稳妥');
+  bits.push(SETT.finish === 'skip' ? '90%就走' : '看完再走');
+  return bits.join(' · ');
+}
+function renderSett(){
+  $('#sDlg [data-rate]').forEach(b=>b.classList.toggle('on', +b.dataset.rate === SETT.rate));
+  $('#sDlg [data-sound]').forEach(b=>b.classList.toggle('on', (+b.dataset.sound) === (SETT.allow_sound?1:0)));
+  $('#sDlg [data-pace]').forEach(b=>b.classList.toggle('on', b.dataset.pace === SETT.pace));
+  $('#sDlg [data-finish]').forEach(b=>b.classList.toggle('on', b.dataset.finish === SETT.finish));
+  const sub = $('#setSub');
+  if (sub) sub.textContent = settWord();
+}
+async function loadSett(){
+  try{
+    const j = await (await fetch('/settings?t=' + Date.now(), {cache:'no-store'})).json();
+    const c = (j && j.conf) || {};
+    SETT.rate = +c.rate || 0;
+    SETT.allow_sound = !!c.allow_sound;
+    SETT.pace = (c.pace === 'fast' || c.pace === 'slow') ? c.pace : 'normal';
+    SETT.finish = c.finish_action === 'skip' ? 'skip' : 'finish';
+    renderSett();
+  }catch(e){/* 面板没后端（演示）就保持默认 */}
+}
+function openSett(){ $('#sDlg').hidden = false; }
+$('#btnSet').onclick = ()=>{ loadSett(); openSett(); };
+$('#sClose').onclick = ()=>{ $('#sDlg').hidden = true; };
+$('#sDlg').addEventListener('click', e=>{ if (e.target && e.target.id === 'sDlg') $('#sDlg').hidden = true; });
+$('#sDlg [data-rate]').forEach(b=>b.onclick = ()=>{ SETT.rate = +b.dataset.rate; renderSett(); });
+$('#sDlg [data-sound]').forEach(b=>b.onclick = ()=>{ SETT.allow_sound = b.dataset.sound === '1'; renderSett(); });
+$('#sDlg [data-pace]').forEach(b=>b.onclick = ()=>{ SETT.pace = b.dataset.pace; renderSett(); });
+$('#sDlg [data-finish]').forEach(b=>b.onclick = ()=>{ SETT.finish = b.dataset.finish; renderSett(); });
+$('#sSave').onclick = async ()=>{
+  const st = $('#sStat');
+  st.textContent = '保存中…';
+  try{
+    const r = await fetch('/settings/save', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({rate: SETT.rate, allow_sound: SETT.allow_sound,
+                            pace: SETT.pace, finish_action: SETT.finish})});
+    const j = await r.json();
+    if (j && j.ok){ st.textContent = ''; toast('已生效（约 3 秒内跟上看板一致）：' + settWord()); renderSett(); }
+    else { st.textContent = ''; toast('没保存上：' + ((j && j.msg) || '未知原因')); }
+  }catch(e){ st.textContent = ''; toast('保存失败 · 检查面板服务是否还在'); }
+};
+setTimeout(loadSett, 1000);
+
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.0.11';
+const VER = '1.0.12';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

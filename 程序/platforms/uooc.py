@@ -278,6 +278,7 @@ class UoocAdapter(Adapter):
     ALERT_JS = ALERT_JS
 
     MUTE_JS = "var v=document.querySelector('video'); if(v){v.muted=true;}"
+    UNMUTE_JS = "var v=document.querySelector('video'); if(v){v.muted=false;}"
     RATE_JS = "var v=document.querySelector('video'); if(v){v.playbackRate=%s;}"
     # 幂等设计：连按两次暂停不会把包装函数套进包装函数（之前第二次暂停会把
     # v.__uoocPlay 存成旧的 wrapper，恢复时一调用就无限递归，视频永远救不回来）

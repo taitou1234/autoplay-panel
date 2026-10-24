@@ -455,6 +455,7 @@ class ChaoxingAdapter(Adapter):
     ALERT_JS = ALERT_JS
 
     MUTE_JS = "var v=document.querySelector('#video_html5_api')||document.querySelector('video'); if(v){v.muted=true;}"
+    UNMUTE_JS = "var v=document.querySelector('#video_html5_api')||document.querySelector('video'); if(v){v.muted=false;}"
     RATE_JS = "var v=document.querySelector('#video_html5_api')||document.querySelector('video'); if(v){try{v.playbackRate=%s;}catch(e){}}"
     # 手动暂停要“双保险”标记：window.__CX_HOLD 只在本 JS 世界可见，
     # data-cx-hold 属性挂在 <video> 的 DOM 上，任何世界的脚本都能读到。
