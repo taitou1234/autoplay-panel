@@ -507,6 +507,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .nstat{font-size:12px;line-height:17px;color:var(--fg-2);margin-right:auto;flex:1;min-width:0}
 
 /* —— 一级面板的风控一行（ Analog “最近动作”那路的收尾小字，不抢戏）—— */
+.rb-foot{display:flex;align-items:center;gap:8px;margin-top:4px}
+.rb-foot span{font-size:11.5px;line-height:17px;color:var(--fg-3);margin-right:auto;flex:1}
 .riskLine{display:flex;align-items:center;gap:8px;margin-top:12px;padding:9px 12px;
   border-radius:10px;border:1px solid var(--line);background:transparent;
   font-size:12px;line-height:17px;color:var(--fg-2);cursor:pointer}
@@ -651,6 +653,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
         <button data-dt="logs">日志</button>
       </nav>
       <p class="dlead" id="dLead">—</p>
+      <div class="rbox" id="riskBox" hidden style="margin-bottom:10px"></div>
       <nav class="tfbar" id="tFilters" hidden></nav>
       <ul class="drows" id="dList"><li class="row ghost">等待数据…</li></ul>
       <div class="dfoot" id="dFoot" hidden><button class="ctaGhost" id="btnLog">查看完整日志</button></div>
@@ -773,12 +776,9 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
     </div>
     <p class="nhint">平台在播到 90% 左右就记完成、发任务点。「看完再走」把尾巴也放完再翻页，行为最像真人；「90% 就走」随机停 3~10 秒直接切下一节，整体快一些。</p>
 
-    <p class="nhint">每被平台拦一次（如 9010 验证）就记一笔：几点、距上一次隔多久、当时几倍速。它只记账，不替你改速度、改节奏——间隔变化自己一眼能看出来，怎么调偏好决定权在你。</p>
-    <div class="rbox" id="riskBox"></div>
-
+    <p class="nhint">被平台拦的记录（几点/隔多久/间隔规律）在右边「日志」页里，连着驱动动作一起看；偏好只管速度、声音、节奏、走法这四件事。</p>
     <div class="nfoot">
       <span class="nstat" id="sStat"></span>
-      <button class="ctaGhost" id="riskClear">清掉记录</button>
       <button class="cta" id="sSave">保存并生效</button>
     </div>
   </div>
@@ -1516,6 +1516,8 @@ function realSections(c){
 
 function renderDetail(){
   const ul = $('#dList');
+  const rb0 = $('#riskBox');
+  if (rb0 && dTab !== 'logs') rb0.hidden = true;
   const S = V || DEMOS[cur];
   /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
   let sig = 'd|' + dTab + (dTab === 'tasks' ? '/' + tFilter + '/' + tGCourse : '');
@@ -1530,7 +1532,8 @@ function renderDetail(){
       : (S.s.tasks||[]).length ? [{tasks: S.s.tasks}] : [];
     sig += '|' + JSON.stringify(tg);
   } else {
-    sig += '|' + (S.s.events||[]).map(e=>(e.t||'')+(e.a||'')).join('¦');
+    sig += '|' + (S.s.events||[]).map(e=>(e.t||'')+(e.a||'')).join('¦') +
+      '|' + JSON.stringify(S.s.risk || {});
   }
   if (ul.dataset.sig === sig) return;
   ul.dataset.sig = sig;
@@ -1690,7 +1693,9 @@ function renderDetail(){
   }
 
   else { /* logs */
-    $('#dLead').textContent = '驱动最近动作 · 完整长日志点下面「查看完整日志」';
+    $('#riskBox').hidden = false;
+    renderRisk();
+    $('#dLead').textContent = '驱动最近动作 · 拦截记录在上面 · 完整长日志点「查看完整日志」';
     (S.s.events||[]).forEach(e=>{
       const li = document.createElement('li');
       li.className = 'row' + logLevel(e.a||'');
@@ -2016,7 +2021,7 @@ async function loadSett(){
     renderSett();
   }catch(e){/* 面板没后端（演示）就保持默认 */}
 }
-function openSett(){ $('#sDlg').hidden = false; renderRisk(); }
+function openSett(){ $('#sDlg').hidden = false; }
 
 /* —— 风控记录，一套内容两处显示 ——
    一级面板最底下一张卡（#riskCard，只记账不干预，有记录才出现），
@@ -2042,7 +2047,7 @@ function agoWord(last){
   if (m < 60*10) return Math.round(m/60) + ' 小时前';
   return ((last.t || '').split(' ')[0]) + ' 那天';
 }
-function buildRiskHtml(r, compact){
+function buildRiskHtml(r){
   const total = r.total || 0;
   let ico, ttl, sub, cls = '';
   if (total){
@@ -2061,7 +2066,7 @@ function buildRiskHtml(r, compact){
   if (r.min_gap_min != null) chips.push('<span class="rs">最紧隔 ' + Math.round(r.min_gap_min) + ' 分</span>');
   if (r.last && r.last.t) chips.push('<span class="rs">最近 ' + r.last.t + '</span>');
   const seed = (r.records && r.records.length ? r.records : (r.last ? [r.last] : []));
-  const tl = riskMini(compact ? seed.slice(-2).reverse() : seed.slice(-4).reverse()).map((it, i)=>{
+  const tl = riskMini(seed.slice(-4).reverse()).map((it, i)=>{
     /* 时间线颜色：最新一条正常显色，其余压灰，视线先落在最近 */
     const lineCls = i === 0 ? '' : ' hide';
     return '<li class="' + lineCls + '"><div class="rb-time">' + it.t + '</div><div class="rb-desc">' + it.desc + '</div></li>';
@@ -2075,7 +2080,8 @@ function renderRisk(){
   const box = $('#riskBox');
   if (box){
     const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
-    box.innerHTML = buildRiskHtml((st && st.risk) || {}, false);
+    box.innerHTML = buildRiskHtml((st && st.risk) || {}) +
+      '<div class="rb-foot"><span>只记账，不动你的档</span><button class="ctaGhost" id="riskClear">清掉记录</button></div>';
   }
 }
 /* 一级风控一行：一条记录一行字，圆圆静静收尾，不跟黄条、大按钮抢脸。
@@ -2101,16 +2107,16 @@ function renderRiskCard(){
     el.innerHTML = '';
   }
 }
-$('#riskCard').onclick = ()=>{ loadSett(); openSett(); };
-$('#riskClear').onclick = async ()=>{
-  const st = $('#sStat');
-  st.textContent = '清空中…';
+$('#riskCard').onclick = ()=>setDT('logs');
+$('#riskBox').addEventListener('click', async (e)=>{
+  if (!(e.target && e.target.id === 'riskClear')) return;
+  e.target.textContent = '清空中…';
   try{
     const j = await (await fetch('/risk/clear', {method:'POST'})).json();
-    st.textContent = '';
-    toast(j && j.ok ? '风控记录已清空' : ('没清掉：' + ((j && j.msg) || '未知原因')));
-  }catch(e){ st.textContent = ''; toast('没清掉 · 检查面板服务是否还在'); }
-};
+    if (j && j.ok){ toast('风控记录已清空'); }
+    else toast('没清掉：' + ((j && j.msg) || '未知原因'));
+  }catch(e2){ toast('没清掉 · 检查面板服务是否还在'); }
+});
 $('#btnSet').onclick = ()=>{ loadSett(); openSett(); };
 $('#sClose').onclick = ()=>{ $('#sDlg').hidden = true; };
 $('#sDlg').addEventListener('click', e=>{ if (e.target && e.target.id === 'sDlg') $('#sDlg').hidden = true; });
@@ -2135,7 +2141,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.2.6';
+const VER = '1.2.7';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
