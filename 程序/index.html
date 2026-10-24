@@ -505,12 +505,46 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .nin::placeholder{color:var(--fg-3)}
 .nfoot{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:4px;flex-wrap:wrap}
 .nstat{font-size:12px;line-height:17px;color:var(--fg-2);margin-right:auto;flex:1;min-width:0}
-.rlist{display:flex;flex-direction:column;gap:6px}
-.rlist:empty{display:none}
-.rline{font-size:12px;line-height:17px;color:var(--fg-2);padding:8px 12px;
-  border-radius:10px;background:var(--row);border:1px solid var(--line)}
-.rline b{color:var(--fg);font-weight:500}
-.rline.hot{color:var(--warn, #d29922);border-color:rgba(210,153,34,.4);background:rgba(210,153,34,.08)}
+
+/* —— 一级提醒条：面板状态卡顶端，只在有风控信息时出现 —— */
+.riskStrip{display:flex;align-items:center;gap:9px;margin:10px 0 0;padding:9px 12px;
+  border-radius:10px;font-size:12px;line-height:17px;color:var(--fg);cursor:pointer;
+  border:1px solid rgba(210,153,34,.45);background:rgba(210,153,34,.10)}
+.riskStrip.idle{border-color:var(--line);background:var(--row);color:var(--fg-2)}
+.riskStrip.rsdot-i{cursor:default}
+.rsdot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--warn,#d29922);
+  box-shadow:0 0 0 3px rgba(210,153,34,.18)}
+.rsdot.grey{background:var(--fg-3);box-shadow:none}
+.riskStrip .rs-x{margin-left:auto;flex:none;color:var(--fg-3)}
+.riskStrip b{font-weight:500}
+
+/* —— 二级弹层：风控自适应的时间线排版 —— */
+.rbox{display:flex;flex-direction:column;gap:10px;padding:12px 13px;
+  border:1px solid var(--line);border-radius:var(--r-md);background:var(--row)}
+.rbox:empty{display:none}
+.rb-top{display:flex;gap:10px;align-items:flex-start;min-width:0}
+.rb-ico{flex:none;width:34px;height:34px;border-radius:10px;display:flex;
+  align-items:center;justify-content:center;color:#d29922;
+  background:rgba(210,153,34,.12);border:1px solid rgba(210,153,34,.4)}
+.rb-ico.ok{color:var(--ok);background:rgba(63,185,80,.10);border-color:rgba(63,185,80,.35)}
+.rb-ico.idle{color:var(--fg-3);background:var(--card);border-color:var(--line-strong)}
+.rb-main{min-width:0;display:flex;flex-direction:column;gap:2px}
+.rb-main b{font-size:13px;font-weight:500;color:var(--fg)}
+.rb-main span{font-size:12px;line-height:17px;color:var(--fg-2)}
+.rb-stats{display:flex;gap:6px;flex-wrap:wrap}
+.rb-stats .rs{font-size:11px;line-height:18px;color:var(--fg-2);
+  border:1px solid var(--line-strong);border-radius:var(--r-full);padding:1px 9px}
+.rb-tl{list-style:none;margin:2px 0 0;padding:0}
+.rb-tl li{position:relative;padding:0 0 12px 22px}
+.rb-tl li::before{content:"";position:absolute;left:4px;top:5px;width:8px;height:8px;
+  border-radius:50%;background:#d29922}
+.rb-tl li.ok::before{background:var(--ok)}
+.rb-tl li.hide::before{background:var(--fg-3)}
+.rb-tl li::after{content:"";position:absolute;left:7.5px;top:15px;bottom:1px;
+  width:1px;background:var(--line-strong)}
+.rb-tl li:last-child::after{display:none}
+.rb-time{font-size:12px;font-weight:500;color:var(--fg);line-height:18px}
+.rb-desc{font-size:11.5px;line-height:17px;color:var(--fg-2);margin-top:2px}
 .nstate{font-size:12px;line-height:18px;padding:10px 12px;border-radius:10px;
   background:var(--row);border:1px solid var(--line);color:var(--fg-2)}
 .nstate.ok{color:var(--ok);border-color:rgba(63,185,80,.35);background:rgba(63,185,80,.08)}
@@ -570,6 +604,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
           <i></i><b>刷课偏好</b><small id="setSub">默认</small>
         </button>
       </div>
+
+      <div class="riskStrip" id="riskStrip" hidden></div>
 
       <div class="h-kick">
         <span class="h-state live" id="hState">播放中</span>
@@ -746,7 +782,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
       <button data-risk="0">关掉</button>
     </div>
     <p class="nhint">被平台拦（如 9010 验证）就记一笔，并看最近几次的间隔：隔得越近说明盯得越紧，就自动降挡——最长 4 小时内按「1.5x + 悠着点」走，到点自动回到你设的档。拦住时会推手机告诉你要到几点恢复。嫌它多管闲事也可以关掉，关掉就完全不动你的设置。</p>
-    <div class="rlist" id="riskList"></div>
+    <div class="rbox" id="riskBox"></div>
 
     <div class="nfoot">
       <span class="nstat" id="sStat"></span>
@@ -1992,32 +2028,95 @@ async function loadSett(){
 }
 function openSett(){ $('#sDlg').hidden = false; renderRisk(); }
 
-/* 风控自适应：面板上只给人话结论 + 最近几条时间线。数据源是
-   status.json 里的 risk 概括（驱动端分析），点不到驱动就只能说"还没数据"。 */
+/* —— 风控自适应，一明一暗两个视图 ——
+   strip：一级面板状态卡顶端的小提醒条（liveLoop 每轮刷新）；
+   rbox ：弹层里的完整视图（有意思的提要卡 + 数字粒 + 竖款时间线）。
+   数据源都是 status.json 里的 risk 概括，驱动端把记录和分析都备好。 */
+function riskMini(records){
+  /* 时间线一条 ed 的通用说法：几点 + 间隔 + 处理时长 */
+  const PNAME = {chaoxing: '学习通', uooc: '优课'};
+  return records.map(it=>{
+    const p = PNAME[it.plat] || it.plat || '平台';
+    const bits = [p + ' · ' + (it.rate != null ? it.rate : '?') + ' 倍速'];
+    if (it.gap_min != null) bits.push('离上次 ' + (it.gap_min >= 60 ?
+      (Math.floor(it.gap_min/60) + ' 小时 ' + Math.round(it.gap_min%60)) + ' 分' : it.gap_min + ' 分'));
+    bits.push(it.handling_min != null ? ('人工 ' + it.handling_min + ' 分搞定') : '还没处理完');
+    return {t: it.t || (it.ts ? it.ts : ''), desc: bits.join(' · ')};
+  });
+}
 function renderRisk(){
-  const box = $('#riskList');
+  const box = $('#riskBox');
   if (!box) return;
   const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
-  const r = st && st.risk;
-  const lines = [];
-  if (r && r.active && r.note){
-    lines.push('<div class="rline hot"><b>当前降挡中</b> · ' + r.note + '</div>');
-  } else if (r && r.total){
-    lines.push('<div class="rline"><b>没在降挡</b> · ' + (r.note || '') + '</div>');
+  const r = (st && st.risk) || {};
+  const total = r.total || 0;
+  let ico, ttl, sub, cls = '';
+  if (r.active){
+    ico = '🛡️'; cls = '';
+    ttl = '正在防风控：1.5 倍速 + 悠着点节奏';
+    sub = (r.until && r.until*1000 > Date.now())
+      ? ('到 ' + new Date(r.until*1000).toTimeString().slice(0,5) + ' 自动恢复你在上面设的档')
+      : '';
+  } else if (total){
+    ico = '✅'; cls = ' ok';
+    ttl = '没在降挡 · 一切按你的偏好走';
+    sub = '最近一次被拦 ' + agoWord(r.last);
   } else {
-    lines.push('<div class="rline"><b>还没被拦过</b> · 出现 9010 验证这类拦截时会自动开始记录和降挡。</div>');
+    ico = '·'; cls = ' idle';
+    ttl = '还没被拦过，就这么顺畅地刷';
+    sub = '出现 9010 验证这类拦截时会自动开始记录和降挡';
   }
-  const recs = (r && r.last ? [r.last] : []);
-  // 概括里只带了最后一条；想要完整时间线，驱动端 records 会随 status 一起来
-  const all = (r && r.records) || recs;
-  for (const it of all.slice(-4).reverse()){
-    lines.push('<div class="rline">' + it.t + ' · ' + (it.plat === 'chaoxing' ? '学习通' :
-      (it.plat === 'uooc' ? '优课' : (it.plat || '平台'))) +
-      ' · 倍速 ' + (it.rate != null ? it.rate : '?') + 'x' + (it.gap_min != null ? (' · 距上次 ' + it.gap_min + ' 分') : '') +
-      (it.handling_min != null ? (' · 处理花了 ' + it.handling_min + ' 分') : ' · 当时还没做完') + '</div>');
-  }
-  box.innerHTML = lines.join('');
+  const chips = [];
+  if (total) chips.push('<span class="rs">共拦 ' + total + ' 次</span>');
+  if (r.avg_gap_min != null) chips.push('<span class="rs">平均隔 ' + Math.round(r.avg_gap_min) + ' 分</span>');
+  if (r.min_gap_min != null) chips.push('<span class="rs">最紧隔 ' + Math.round(r.min_gap_min) + ' 分</span>');
+  if (r.active) chips.push('<span class="rs">第 ' + (r.level || 1) + ' 档</span>');
+
+  const recs = (r.records && r.records.length ? r.records : (r.last ? [r.last] : []));
+  const tl = riskMini(recs.slice(-4).reverse()).map((it, i)=>{
+    /* 时间线颜色：最新一条正常显色，其余压灰，视线先落在最近 */
+    const lineCls = i === 0 ? '' : ' hide';
+    return '<li class="' + lineCls + '"><div class="rb-time">' + it.t + '</div><div class="rb-desc">' + it.desc + '</div></li>';
+  }).join('');
+
+  box.innerHTML =
+    '<div class="rb-top"><div class="rb-ico' + cls + '">' + ico + '</div>' +
+    '<div class="rb-main"><b>' + ttl + '</b><span>' + sub + '</span></div></div>' +
+    (chips.length ? '<div class="rb-stats">' + chips.join('') + '</div>' : '') +
+    (tl ? '<ol class="rb-tl">' + tl + '</ol>' : '');
 }
+function agoWord(last){
+  if (!last || !last.ts) return '很久以前';
+  const m = Math.round((Date.now()/1000 - last.ts) / 60);
+  if (m < 1) return '刚刚';
+  if (m < 60) return m + ' 分钟前';
+  if (m < 60*10) return Math.round(m/60) + ' 小时前';
+  return ((last.t || '').split(' ')[0]) + ' 那天';
+}
+/* 一级提醒条：降挡中=醒目黄；有史但没降挡=灰白低调行；什么都没有=不占地方 */
+function renderRiskStrip(){
+  const el = $('#riskStrip');
+  if (!el) return;
+  const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
+  const r = (st && st.risk) || {};
+  if (r.active && r.note){
+    el.hidden = false;
+    el.className = 'riskStrip';
+    el.title = '点开看风控记录';
+    el.innerHTML = '<i class="rsdot"></i><span><b>防风控中</b> · 1.5 倍速 + 悠着点' +
+      (r.until ? (' · 到 ' + new Date(r.until*1000).toTimeString().slice(0,5) + ' 恢复你的设置') : '') + '</span><span class="rs-x">点开 ›</span>';
+  } else if (r.total && r.last){
+    el.hidden = false;
+    el.className = 'riskStrip idle';
+    el.title = '点开看风控记录';
+    el.innerHTML = '<i class="rsdot grey"></i><span>上次被拦 ' + agoWord(r.last) + ' · 一共 ' + r.total +
+      ' 次' + (r.avg_gap_min != null ? (' · 平时隔 ' + Math.round(r.avg_gap_min) + ' 分拦一次') : '') + '</span><span class="rs-x">点开 ›</span>';
+  } else {
+    el.hidden = true;
+    el.innerHTML = '';
+  }
+}
+$('#riskStrip').onclick = ()=>{ loadSett(); openSett(); };
 $('#riskClear').onclick = async ()=>{
   const st = $('#sStat');
   st.textContent = '清空中…';
@@ -2053,7 +2152,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.2.0';
+const VER = '1.2.1';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -2463,7 +2562,7 @@ async function liveLoop(){
 
   keepSave();
   try{
-    renderPills(cur); renderHero(V); renderDetail(); pipTick();
+    renderPills(cur); renderHero(V); renderDetail(); pipTick(); renderRiskStrip();
     keepRestore();
     if (!LIVE_STALE){
       fitSoon();
