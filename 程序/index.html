@@ -239,6 +239,11 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
   padding-top:clamp(10px,1.8cqi,14px);border-top:1px solid var(--line);
   font-size:12px;line-height:18px;color:var(--fg-3)}
 .h-stats b{color:var(--fg-2);font-weight:600;font-variant-numeric:tabular-nums}
+.h-stats em{font-style:normal;color:var(--fg-3)}
+/* “待人工”是能点的统计项：样式同 span，但有手型 + hover 提亮 */
+.h-stats .stat-jump{background:none;border:0;color:var(--fg-3);font:inherit;cursor:pointer;padding:0}
+.h-stats .stat-jump:hover{color:var(--fg-2)}
+.h-stats .stat-jump:hover b{color:var(--warn, #e0a13f)}
 
 /* 事件提示条：只在真有事时出现，三档语义（学 shadcn alert 的分档思路）：
    info=自动处理中，看着别慌   warn=要人动手   err=出事了已自动兜底 */
@@ -566,15 +571,14 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
       <div class="h-title" id="hTask">—</div>
 
       <div class="bigtrack" id="bar"><i id="barFill"></i></div>
-      <div class="h-num"><b id="vpct">0%</b><span id="vtime">— / —</span></div>
+      <div class="h-num"><b id="vpct">0%</b><span id="vtime">—</span></div>
 
       <div class="h-stats" id="hStats">
-        <span>整体 <b id="stOverall">—</b></span>
-        <span id="stVdoneWrap">已播 <b id="stVdone">—</b></span>
-        <span>已用 <b id="stElapsed">—</b></span>
-        <span id="stEtaWrap">预计完成 <b id="stEta">—</b></span>
-        <span id="stSwitchWrap">切节 <b id="stSwitch">—</b></span>
-        <span id="stSkip" hidden>跳过 <b id="stSkipN">—</b></span>
+        <span id="stCourseWrap">课程 <b id="stOverall">—</b><em id="stLeft"></em></span>
+        <span id="stVdoneWrap">已刷 <b id="stVdone">—</b></span>
+        <span>本次 <b id="stElapsed">—</b></span>
+        <button class="stat-jump" id="stManual" hidden title="点开看哪些要人工">待人工 <b id="stManualN">0</b></button>
+        <span id="stEtaWrap" title="按平均一节约 15 分钟、除以当前倍速估算，仅供参考">预计 <b id="stEta">—</b></span>
       </div>
 
       <div class="h-events" id="hEvents" hidden>
@@ -1077,12 +1081,21 @@ function renderHero(S){
   const PS = s.play_state || '';
   const xs = +s.x_speed || 0;
   const st = $('#hState');
-  let word='已停止', cls='off';
+  let word='已停止', cls='off', restNote='';
   if (s.alert){ word='被平台拦住了'; cls='err'; }
   else if (liveStopped()){ word='已停止'; cls='off'; }
   else if (liveDead()){ word='连接中断'; cls='off'; }
   else if (s.needs_login){ word='等你登录'; cls='paused'; }
   else if (!s.running){ word='已停止'; cls='off'; }
+  else if (s.rest_until && Date.now()/1000 < s.rest_until){
+    /* 节间随机停顿：这是正常的挂机节奏，不是故障。给名字 + 剩余时间，
+       以前这时还写"播放中"，用户盯着进度条不动以为卡了 */
+    restNote = '节间歇一口气 · 还剩 ' +
+      (Math.max(1, Math.round(s.rest_until - Date.now()/1000)) >= 60
+        ? Math.ceil((s.rest_until - Date.now()/1000)/60) + ' 分'
+        : Math.round(s.rest_until - Date.now()/1000) + ' 秒');
+    word='休息中'; cls='off';
+  }
   else if (s.paused){ word='已暂停'; cls='paused'; }
   else if (PS === 'playing'){ word='播放中'; cls='live'; }
   else if (PS === 'stalled'){ word='画面卡住'; cls='paused'; }
@@ -1097,6 +1110,7 @@ function renderHero(S){
 
   /* 倍速只在真的在播时才报；报的是实测速度，不是设定值 */
   const note = [];
+  if (restNote) note.push(restNote);
   if (s.alert) note.push('已停手 · 弄好会自动继续');
   else if (s.needs_login) note.push('等登录');
   if (PS === 'playing' && s.rate_target){
@@ -1126,31 +1140,46 @@ function renderHero(S){
   bar.className = bcls;
   const d = v.d||0, t = v.t||0;
   $('#barFill').style.width = (d>0 ? Math.min(100, t/d*100) : 0)+'%';
-  $('#vpct').textContent = (v.exists && d>0) ? (Math.round(t/d*100)+'%') : '—';
-  $('#vtime').textContent = !v.exists ? '没有正在播的视频'
-    : d>0 ? (fmt(t)+' / '+fmt(d))
-    : (t>0 ? ('已到 '+fmt(t)+' · 总时长没读出来') : '总时长没读出来');
+  /* 本节大数字只说一遍"本节"；右侧给"还剩"，完整时间挪进悬停提示。
+     剩余时间按实测速度折算（实测没读到时用目标倍速兜底），2x 下 10 分钟的视频就报 5 分钟 */
+  const _sp = (PS === 'playing' && xs > 0.3) ? xs : (s.rate_target || P.rate || 1);
+  $('#vpct').textContent = (v.exists && d>0) ? ('本节 ' + Math.round(t/d*100) + '%') : '—';
+  const _rem = d>0 ? (d - t)/Math.max(0.5, _sp) : 0;
+  const vtEl = $('#vtime');
+  if (!v.exists){
+    vtEl.textContent = '没有正在播的视频';
+  } else if (d>0){
+    vtEl.textContent = (v.ended || t>=d) ? '本节到头了' : ('还剩 ' + fmt(_rem));
+    vtEl.title = fmt(t) + ' / ' + fmt(d) + '（按 ' + _sp.toFixed(1) + 'x 实测折算）';
+  } else {
+    vtEl.textContent = t>0 ? ('已到 '+fmt(t)+' · 总时长没读出来') : '总时长没读出来';
+    vtEl.title = '';
+  }
 
-  /* 一行小数：跳过/预计完成按数据来，没有就藏起来 */
+  /* 统计行：每项一个概念，别让两个百分比打架 */
   $('#stOverall').textContent = c.overall_pct!=null ? c.overall_pct+'%' : '—';
+  const _left = (c.sections_total||0) - (c.sections_done||0);
+  $('#stLeft').textContent = _left>0 ? (' 剩 '+_left+' 节') : '';
   /* 0 就别占位了：刚重启/刚停下这两个数一定是 0，
-     留两个"已播 —　切节 —"在那儿只是噪音 */
+     留两个"已刷 —　切节 —"在那儿只是噪音 */
   $('#stVdone').textContent = se.videos_done ? (se.videos_done+' 节') : '—';
-  $('#stSwitch').textContent = se.switched ? (se.switched+' 次') : '—';
-  const vdW = $('#stVdoneWrap'), swW = $('#stSwitchWrap');
+  const vdW = $('#stVdoneWrap');
   if (vdW) vdW.hidden = !se.videos_done;
-  if (swW) swW.hidden = !se.switched && !(s.skip);
   $('#stElapsed').textContent = fmt(se.elapsed_sec||0);
 
-  const skipEl = $('#stSkip');
-  if (s.skip){ skipEl.hidden = false; $('#stSkipN').textContent = s.skip+' 节'; }
-  else skipEl.hidden = true;
+  /* 待人工：有才出现，能点，点一下直达任务页 */
+  const _man = (s.tasks||[]).filter(t=>t.state==='manual').length;
+  const _manBtn = $('#stManual');
+  if (_manBtn){
+    _manBtn.hidden = !_man;
+    $('#stManualN').textContent = String(_man);
+    _manBtn.onclick = ()=>setDT('tasks');
+  }
 
   const etaWrap = $('#stEtaWrap');
   if (c.overall_pct!=null && c.overall_pct < 100){
-    const left = (c.sections_total||0) - (c.sections_done||0);
     etaWrap.hidden = false;
-    $('#stEta').textContent = left>0 ? predClock(Math.max(1, Math.round(left*AVG_SECTION_MIN/(P.rate||1)))) : '—';
+    $('#stEta').textContent = _left>0 ? predClock(Math.max(1, Math.round(_left*AVG_SECTION_MIN/(P.rate||1)))) : '—';
   } else etaWrap.hidden = true;
 
   /* 事件提示条：出事就不要让人翻页面找。
@@ -1829,7 +1858,7 @@ setTimeout(loadNotify, 900);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.0.8';
+const VER = '1.0.9';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
