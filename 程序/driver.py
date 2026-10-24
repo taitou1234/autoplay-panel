@@ -340,7 +340,8 @@ def write_status(extra=None):
         "tabs": _LOOP.get("tabs", {}),
         "tab_list": _LOOP.get("tab_list", []),
         "adapter": (getattr(ADP, "keyword", "") if ADP else ""),
-        "rate_target": target_rate(),     # 生效倍速（含看板设置覆盖），前端 hNote 显示的就是它
+        "rate_target": target_rate(),     # 生效倍速（含看板设置覆盖+风控退避），前端 hNote 显示的就是它
+        "risk": risk_summary(),           # 风控记录/分析/退避状态，看板"设置→风控自适应"用
         # 实测出来的真相，前端只认这两个字段，不再自己猜
         "play_state": _LOOP.get("play_state", ""),
         "play_word": PLAY_STATE_WORDS.get(_LOOP.get("play_state", ""), ""),
@@ -595,6 +596,148 @@ REST_EVERY = (5, 8)           # 每 5~8 节休息一次
 SETT_PATH = os.path.join(HERE, "settings.json")
 _SETT_CACHE = {"key": None, "data": {}}
 
+# ---- 风控自适应（9010 行为检测的记录/分析/退避降速）----------------------------
+# 依据：间隔 ≥90 分钟算一次孤立事件；30 分钟内第二次 = 指数退避一档（1.5x+悠着点 90 分钟），
+# 90 分钟内第三次 = 4 小时。数据落 risk.json（看板“设置→风控自适应”里可看明细）。
+RISK_PATH = os.path.join(HERE, "risk.json")
+RISK_GAPS_HOP = {"t1_min": 45.0, "reset_min": 90.0,
+                 "hold_by_level": {1: 1800, 2: 5400, 3: 14400}}
+RISK_MAX_KEEP = 30
+_RISK_CACHE = {"key": None, "data": {"records": [], "level": 0, "until": 0}}
+
+
+def risk_state():
+    """risk.json 的内存视图：mtime 变了才重读（看板伺候端“清除记录”也走这里同步）"""
+    try:
+        st0 = os.stat(RISK_PATH)
+        key = (st0.st_mtime, st0.st_size)
+    except OSError:
+        key = None
+    if key is not None and _RISK_CACHE["key"] == key:
+        return _RISK_CACHE["data"]
+    d = {"records": [], "level": 0, "until": 0}
+    try:
+        with open(RISK_PATH, "r", encoding="utf-8") as f:
+            raw = json.load(f) or {}
+        if isinstance(raw, dict):
+            d.update({k: v for k, v in raw.items() if k in ("records", "level", "until")})
+    except Exception:
+        pass
+    if not isinstance(d.get("records"), list):
+        d["records"] = []
+    _RISK_CACHE["data"] = d
+    _RISK_CACHE["key"] = key
+    return d
+
+
+def _risk_write():
+    d = _RISK_CACHE["data"]
+    d["records"] = d["records"][-RISK_MAX_KEEP:]
+    tmp = RISK_PATH + ".%d.tmp" % os.getpid()
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        sysplat.replace_retry(tmp, RISK_PATH)
+    except Exception:
+        pass
+
+
+def _risk_adaptive_active(level=None):
+    if not load_settings().get("risk_adapt", True):
+        return 0
+    now = time.time()
+    lvl = _RISK_CACHE["data"].get("level", 0)
+    if level is not None and lvl != level:
+        return 0
+    if lvl and now < _RISK_CACHE["data"].get("until", 0):
+        return lvl
+    return 0
+
+
+def risk_note_open(code, plat, rate_eff, videos_done):
+    """被平台拦下（9010/行为异常）：记一笔 + 更新退避档位。"""
+    try:
+        d = risk_state()
+        now = time.time()
+        last_ts = 0
+        recs = d.get("records") or []
+        for r in reversed(recs):
+            if r.get("ts"):
+                last_ts = r["ts"]
+                break
+        gap_min = (now - last_ts) / 60.0 if last_ts else None
+        # 间隔够长（≥90 分）说明上一阵风波早过去了，连击计数清零；
+        # 不然就是同一阵连环检测，加码
+        if gap_min is None or gap_min >= RISK_GAPS_HOP["reset_min"]:
+            d["level"] = 1
+        else:
+            d["level"] = min(3, int(d.get("level", 0) or 1) + 1)
+        hold = RISK_GAPS_HOP["hold_by_level"].get(d["level"], 1800)
+        d["until"] = now + hold
+        rec = {"ts": now, "t": time.strftime("%m-%d %H:%M"), "kind": code or "risk",
+               "plat": plat or "", "gap_min": round(gap_min, 1) if gap_min else None,
+               "rate": round(rate_eff, 2), "videos_done": videos_done or 0,
+               "handling_min": None}
+        recs.append(rec)
+        d["records"] = recs
+        _RISK_CACHE["data"] = d
+        _RISK_WRITE_OK = _risk_write()
+        unless_txt = time.strftime("%H:%M", time.localtime(d["until"]))
+        if d["level"] >= 2:
+            push("风控加码提醒",
+                 "90 分钟内第 %d 次被拦（距上次 %s）。已自动降到 1.5x +「悠着点」节奏，%s 前不会再按你设的速度走。"
+                 % (d["level"], ("隔 " + ("%.0f 分" % gap_min)) if gap_min else "首次", unless_txt),
+                 level="warn")
+        log("[风控] 记第 %d 条 · 距上次 %s · 退避到 %s（1.5x+悠着点）"
+            % (d["level"], ("%.0f 分" % gap_min) if gap_min else "-", unless_txt))
+        emit("被拦第 %d 次 · 已自动降速防风控" % d["level"])
+    except Exception:
+        pass
+
+
+def risk_note_close():
+    """拦截解除（人工处理完/标签页换走）：给刚才那条记录补上“花了多久处理”。"""
+    try:
+        d = risk_state()
+        for r in reversed(d.get("records") or []):
+            if r.get("handling_min") is None:
+                r["handling_min"] = round(max(0.0, (time.time() - r.get("ts", 0)) / 60.0), 1)
+                _RISK_CACHE["data"] = d
+                _risk_write()
+                break
+    except Exception:
+        pass
+
+
+def risk_summary():
+    """给 status.json / 看板用的概括：次数、间隔统计、当前退避状态一句话。"""
+    try:
+        d = risk_state()
+        recs = d.get("records") or []
+        gaps = [r.get("gap_min") for r in recs if isinstance(r.get("gap_min"), (int, float))]
+        now = time.time()
+        lvl = int(d.get("level", 0) or 0)
+        until = float(d.get("until", 0) or 0)
+        active = bool(lvl and now < until and load_settings().get("risk_adapt", True))
+        note = ""
+        if active:
+            note = ("防风控中：1.5x + 悠着点节奏，到 " +
+                    time.strftime("%H:%M", time.localtime(until)) + " 恢复你的设置")
+        elif recs:
+            last_gap = [r.get("gap_min") for r in recs if r.get("gap_min") is not None]
+            note = ("被拦记录 %d 条，平均间隔 %.0f 分" %
+                    (len(recs), (sum(gaps) / len(gaps)) if gaps else 0))
+        return {"level": lvl if active else 0,
+                "until": until if active else 0,
+                "active": active, "note": note,
+                "total": len(recs),
+                "avg_gap_min": round(sum(gaps) / len(gaps), 1) if gaps else None,
+                "min_gap_min": round(min(gaps), 1) if gaps else None,
+                "last": recs[-1] if recs else None,
+                "records": recs[-30:]}
+    except Exception:
+        return {"level": 0, "active": False, "note": ""}
+
 
 def load_settings():
     """settings.json（看板"设置"弹层落盘的用户偏好）。
@@ -639,14 +782,22 @@ def load_settings():
 
 
 def target_rate():
-    """当前生效的播放倍速：用户在设置里挑了就用 TA 的，没挑就平台的建议值。"""
+    """当前生效的播放倍速。
+
+    · 看板设置里挑了 → 用 TA 的
+    · 没挑 → 平台建议（训练脚本原生最高档）
+    · 风控退避期内 → 一律压到 1.5x（比上面两条都优先，退完自动回到原来的档）
+    """
     s = load_settings()
+    top = 2.0
+    if _risk_adaptive_active():
+        top = 1.5           # 退避期铁顶：设的 2x 也得压下来
     if s.get("rate"):
-        return float(s["rate"])
+        return min(float(s["rate"]), top)
     try:
-        return float(ADP.rate) if ADP else 2.0
+        return min(float(ADP.rate) if ADP else 2.0, top)
     except Exception:
-        return 2.0
+        return 1.5
 
 
 def pace_words():
@@ -668,6 +819,9 @@ def schedule_rest(kind="section"):
     try:
         now = time.time()
         pace = PACES[load_settings().get("pace") or "normal"]
+        # 风控退避期内强制"悠着点"：间隔拉大、休息更勤，别再刺激平台
+        if _risk_adaptive_active():
+            pace = PACES["slow"]
         _section, _breakr, _course, _every = pace["section"], pace["break"], pace["course"], pace["every"]
         if kind == "course":
             wait = random.uniform(*_course)
@@ -685,7 +839,8 @@ def schedule_rest(kind="section"):
                 _LOOP["_rest_cnt"] = cnt
                 wait = random.uniform(*_section)
         _LOOP["rest_until"] = now + wait
-        log("[停顿] %.0f 秒后继续（%s·%s）" % (wait, pace_words(), kind))
+        _w = ("悠着点·防风控" if _risk_adaptive_active() else pace_words())
+        log("[停顿] %.0f 秒后继续（%s·%s）" % (wait, _w, kind))
         return wait
     except Exception:
         return 0
@@ -1570,6 +1725,10 @@ def main():
                     _CTL["reason"] = _LOOP["alert"]["text"]
                     _LOOP["_alert_push_ts"] = time.time()
                     _LOOP["_alert_push_n"] = 0
+                    # 被拦＝风控事件：落 risk.json 并算好这次退避到几点
+                    risk_note_open(_LOOP["alert"]["code"],
+                                   _LOOP.get("platform_key") or _LOOP.get("platform") or "",
+                                   target_rate(), _LOOP.get("videos_done", 0))
                     emit("⚠️ " + _LOOP["alert"]["text"] + "，已停手")
                     log("[告警] 平台拦截:", _al)
                     push("被平台拦下来了",
@@ -1603,6 +1762,7 @@ def main():
                 emit("拦截已解除，继续刷课")
                 log("[告警] 已恢复:", _old.get("text"))
                 push("拦截已解除", "页面恢复正常，继续刷课。", level="info")
+                risk_note_close()      # 刚才那条记录补上"人工花了多久处理"
 
             # —— 内容区 404（验证码过完之后常见）：整页重载自愈 ——
             # 只在没被拦截时处理：拦截状态下重载会把用户正在输的验证码刷掉。

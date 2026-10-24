@@ -397,11 +397,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     conf["pace"] = body.get("pace")
                 if body.get("finish_action") in ("finish", "skip"):
                     conf["finish_action"] = body.get("finish_action")
+                if "risk_adapt" in body:
+                    conf["risk_adapt"] = bool(body.get("risk_adapt"))
                 conf["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
                 if write_settings(conf):
                     return self._json({"ok": True, "conf": conf,
                                        "msg": "已生效（驱动一轮 3 秒内跟上）"})
                 return self._json({"ok": False, "msg": "写盘失败"}, 500)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)}, 500)
+        if parsed.path == "/risk/clear":
+            """清空风控记录：risk.json 直接重置，驱动按 mtime 自动重读。"""
+            try:
+                tmp = os.path.join(APP_DIR, "risk.json.%d.tmp" % os.getpid())
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"records": [], "level": 0, "until": 0}, f, ensure_ascii=False)
+                sysplat.replace_retry(tmp, os.path.join(APP_DIR, "risk.json"))
+                return self._json({"ok": True, "msg": "记录已清，退避同步解除"})
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)}, 500)
         if parsed.path != "/notify":

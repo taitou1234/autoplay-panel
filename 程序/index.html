@@ -505,6 +505,12 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .nin::placeholder{color:var(--fg-3)}
 .nfoot{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:4px;flex-wrap:wrap}
 .nstat{font-size:12px;line-height:17px;color:var(--fg-2);margin-right:auto;flex:1;min-width:0}
+.rlist{display:flex;flex-direction:column;gap:6px}
+.rlist:empty{display:none}
+.rline{font-size:12px;line-height:17px;color:var(--fg-2);padding:8px 12px;
+  border-radius:10px;background:var(--row);border:1px solid var(--line)}
+.rline b{color:var(--fg);font-weight:500}
+.rline.hot{color:var(--warn, #d29922);border-color:rgba(210,153,34,.4);background:rgba(210,153,34,.08)}
 .nstate{font-size:12px;line-height:18px;padding:10px 12px;border-radius:10px;
   background:var(--row);border:1px solid var(--line);color:var(--fg-2)}
 .nstate.ok{color:var(--ok);border-color:rgba(63,185,80,.35);background:rgba(63,185,80,.08)}
@@ -734,8 +740,17 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
     </div>
     <p class="nhint">平台在播到 90% 左右就记完成、发任务点。「看完再走」把尾巴也放完再翻页，行为最像真人；「90% 就走」随机停 3~10 秒直接切下一节，整体快一些。</p>
 
+    <div class="npick">
+      <span class="npcap">风控自适应</span>
+      <button data-risk="1" class="on">打开（默认）</button>
+      <button data-risk="0">关掉</button>
+    </div>
+    <p class="nhint">被平台拦（如 9010 验证）就记一笔，并看最近几次的间隔：隔得越近说明盯得越紧，就自动降挡——最长 4 小时内按「1.5x + 悠着点」走，到点自动回到你设的档。拦住时会推手机告诉你要到几点恢复。嫌它多管闲事也可以关掉，关掉就完全不动你的设置。</p>
+    <div class="rlist" id="riskList"></div>
+
     <div class="nfoot">
       <span class="nstat" id="sStat"></span>
+      <button class="ctaGhost" id="riskClear">清掉记录</button>
       <button class="cta" id="sSave">保存并生效</button>
     </div>
   </div>
@@ -1945,7 +1960,7 @@ setTimeout(loadNotify, 900);
 /* ================= 刷课偏好（sDlg） =================
    单源在 settings.json；驱动每轮自己读，≤3 秒生效。
    面板只负责：拉取 → 高亮 → 保存 → 把当前偏好写进粒面小字。 */
-const SETT = {rate: 0, allow_sound: false, pace: 'normal', finish: 'finish'};
+const SETT = {rate: 0, allow_sound: false, pace: 'normal', finish: 'finish', risk_adapt: true};
 function settWord(){
   const bits = [];
   bits.push(SETT.rate ? SETT.rate + 'x' : '跟平台');
@@ -1959,6 +1974,7 @@ function renderSett(){
   document.querySelectorAll('#sDlg [data-sound]').forEach(b=>b.classList.toggle('on', (+b.dataset.sound) === (SETT.allow_sound?1:0)));
   document.querySelectorAll('#sDlg [data-pace]').forEach(b=>b.classList.toggle('on', b.dataset.pace === SETT.pace));
   document.querySelectorAll('#sDlg [data-finish]').forEach(b=>b.classList.toggle('on', b.dataset.finish === SETT.finish));
+  document.querySelectorAll('#sDlg [data-risk]').forEach(b=>b.classList.toggle('on', (+b.dataset.risk) === (SETT.risk_adapt?1:0)));
   const sub = $('#setSub');
   if (sub) sub.textContent = settWord();
 }
@@ -1970,10 +1986,47 @@ async function loadSett(){
     SETT.allow_sound = !!c.allow_sound;
     SETT.pace = (c.pace === 'fast' || c.pace === 'slow') ? c.pace : 'normal';
     SETT.finish = c.finish_action === 'skip' ? 'skip' : 'finish';
+    SETT.risk_adapt = c.risk_adapt === undefined ? true : !!c.risk_adapt;
     renderSett();
   }catch(e){/* 面板没后端（演示）就保持默认 */}
 }
-function openSett(){ $('#sDlg').hidden = false; }
+function openSett(){ $('#sDlg').hidden = false; renderRisk(); }
+
+/* 风控自适应：面板上只给人话结论 + 最近几条时间线。数据源是
+   status.json 里的 risk 概括（驱动端分析），点不到驱动就只能说"还没数据"。 */
+function renderRisk(){
+  const box = $('#riskList');
+  if (!box) return;
+  const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
+  const r = st && st.risk;
+  const lines = [];
+  if (r && r.active && r.note){
+    lines.push('<div class="rline hot"><b>当前降挡中</b> · ' + r.note + '</div>');
+  } else if (r && r.total){
+    lines.push('<div class="rline"><b>没在降挡</b> · ' + (r.note || '') + '</div>');
+  } else {
+    lines.push('<div class="rline"><b>还没被拦过</b> · 出现 9010 验证这类拦截时会自动开始记录和降挡。</div>');
+  }
+  const recs = (r && r.last ? [r.last] : []);
+  // 概括里只带了最后一条；想要完整时间线，驱动端 records 会随 status 一起来
+  const all = (r && r.records) || recs;
+  for (const it of all.slice(-4).reverse()){
+    lines.push('<div class="rline">' + it.t + ' · ' + (it.plat === 'chaoxing' ? '学习通' :
+      (it.plat === 'uooc' ? '优课' : (it.plat || '平台'))) +
+      ' · 倍速 ' + (it.rate != null ? it.rate : '?') + 'x' + (it.gap_min != null ? (' · 距上次 ' + it.gap_min + ' 分') : '') +
+      (it.handling_min != null ? (' · 处理花了 ' + it.handling_min + ' 分') : ' · 当时还没做完') + '</div>');
+  }
+  box.innerHTML = lines.join('');
+}
+$('#riskClear').onclick = async ()=>{
+  const st = $('#sStat');
+  st.textContent = '清空中…';
+  try{
+    const j = await (await fetch('/risk/clear', {method:'POST'})).json();
+    st.textContent = '';
+    toast(j && j.ok ? '风控记录已清空' : ('没清掉：' + ((j && j.msg) || '未知原因')));
+  }catch(e){ st.textContent = ''; toast('没清掉 · 检查面板服务是否还在'); }
+};
 $('#btnSet').onclick = ()=>{ loadSett(); openSett(); };
 $('#sClose').onclick = ()=>{ $('#sDlg').hidden = true; };
 $('#sDlg').addEventListener('click', e=>{ if (e.target && e.target.id === 'sDlg') $('#sDlg').hidden = true; });
@@ -1981,6 +2034,7 @@ document.querySelectorAll('#sDlg [data-rate]').forEach(b=>b.onclick = ()=>{ SETT
 document.querySelectorAll('#sDlg [data-sound]').forEach(b=>b.onclick = ()=>{ SETT.allow_sound = b.dataset.sound === '1'; renderSett(); });
 document.querySelectorAll('#sDlg [data-pace]').forEach(b=>b.onclick = ()=>{ SETT.pace = b.dataset.pace; renderSett(); });
 document.querySelectorAll('#sDlg [data-finish]').forEach(b=>b.onclick = ()=>{ SETT.finish = b.dataset.finish; renderSett(); });
+document.querySelectorAll('#sDlg [data-risk]').forEach(b=>b.onclick = ()=>{ SETT.risk_adapt = b.dataset.risk === '1'; renderSett(); });
 $('#sSave').onclick = async ()=>{
   const st = $('#sStat');
   st.textContent = '保存中…';
@@ -1988,7 +2042,8 @@ $('#sSave').onclick = async ()=>{
     const r = await fetch('/settings/save', {method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({rate: SETT.rate, allow_sound: SETT.allow_sound,
-                            pace: SETT.pace, finish_action: SETT.finish})});
+                            pace: SETT.pace, finish_action: SETT.finish,
+                            risk_adapt: SETT.risk_adapt})});
     const j = await r.json();
     if (j && j.ok){ st.textContent = ''; toast('已生效（约 3 秒内跟上看板一致）：' + settWord()); renderSett(); }
     else { st.textContent = ''; toast('没保存上：' + ((j && j.msg) || '未知原因')); }
@@ -1998,7 +2053,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.1.0';
+const VER = '1.2.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
