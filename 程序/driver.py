@@ -680,21 +680,32 @@ def risk_note_close():
 
 
 def risk_summary():
-    """给 status.json / 看板用的概括：条数 + 间隔统计，一级提醒条只啃这几个数。"""
+    """给 status.json / 看板用的概括：条数 + 间隔统计 + 一个趋势判断，
+    一级面板的记录卡只啃这几个数。"""
     try:
         recs = risk_state().get("records") or []
         gaps = [r.get("gap_min") for r in recs if isinstance(r.get("gap_min"), (int, float))]
         n = len(recs)
         avg = round(sum(gaps) / len(gaps), 1) if gaps else None
+        # 智能判断：只看间隔这条数据说话——最近一次明显比平时紧/松，就用一句人话说出来
+        trend = ""
+        if len(gaps) >= 2:
+            last, mean = gaps[-1], (sum(gaps) / len(gaps)) or 1
+            if last < mean * 0.6:
+                trend = "最近一次隔得明显更近，平台盯得紧了，悠着点用"
+            elif last > mean * 1.6:
+                trend = "间隔在拉开，风头基本过去"
+            else:
+                trend = "间隔如常，节奏还算安全"
         note = ("共拦 %d 次 · 平均隔 %.0f 分拦一次" % (n, avg or 0)) if n else ""
         return {"total": n,
                 "avg_gap_min": avg,
                 "min_gap_min": round(min(gaps), 1) if gaps else None,
                 "last": recs[-1] if recs else None,
-                "note": note,
+                "note": note, "trend": trend,
                 "records": recs[-30:]}
     except Exception:
-        return {"total": 0, "note": "", "records": []}
+        return {"total": 0, "note": "", "trend": "", "records": []}
 
 
 def load_settings():

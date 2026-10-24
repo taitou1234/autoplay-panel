@@ -506,17 +506,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .nfoot{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:4px;flex-wrap:wrap}
 .nstat{font-size:12px;line-height:17px;color:var(--fg-2);margin-right:auto;flex:1;min-width:0}
 
-/* —— 一级提醒条：面板状态卡顶端，只在有风控信息时出现 —— */
-.riskStrip{display:flex;align-items:center;gap:9px;margin:10px 0 0;padding:9px 12px;
-  border-radius:10px;font-size:12px;line-height:17px;color:var(--fg);cursor:pointer;
-  border:1px solid rgba(210,153,34,.45);background:rgba(210,153,34,.10)}
-.riskStrip.idle{border-color:var(--line);background:var(--row);color:var(--fg-2)}
-.riskStrip.rsdot-i{cursor:default}
-.rsdot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--warn,#d29922);
-  box-shadow:0 0 0 3px rgba(210,153,34,.18)}
-.rsdot.grey{background:var(--fg-3);box-shadow:none}
-.riskStrip .rs-x{margin-left:auto;flex:none;color:var(--fg-3)}
-.riskStrip b{font-weight:500}
+/* —— 一级面板底部的风控记录卡（和弹层共用 rbox 视觉）—— */
+.riskCard{margin-top:14px}
 
 /* —— 二级弹层：风控自适应的时间线排版 —— */
 .rbox{display:flex;flex-direction:column;gap:10px;padding:12px 13px;
@@ -605,15 +596,13 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
         </button>
       </div>
 
-      <div class="riskStrip" id="riskStrip" hidden></div>
+      <div class="h-course"><span class="dot"></span><span id="hCourse">—</span></div>
+      <div class="h-title" id="hTask">—</div>
 
       <div class="h-kick">
         <span class="h-state live" id="hState">播放中</span>
         <span class="h-note" id="hNote">1.5x 倍速 · 学习通</span>
       </div>
-
-      <div class="h-course"><span class="dot"></span><span id="hCourse">—</span></div>
-      <div class="h-title" id="hTask">—</div>
 
       <div class="bigtrack" id="bar"><i id="barFill"></i></div>
       <div class="h-num"><b id="vpct">0%</b><span id="vtime">—</span></div>
@@ -644,6 +633,9 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 
       <button class="cta" id="btnPrimary">开始刷课</button>
       <div class="chips" id="chips"></div>
+
+      <!-- 风控记录卡：只记账不干预；面板最底下一张，有记录才出现 -->
+      <div class="rbox riskCard" id="riskCard" hidden></div>
     </section>
 
     <!-- 详细层：分页下钻 -->
@@ -2021,12 +2013,12 @@ async function loadSett(){
 }
 function openSett(){ $('#sDlg').hidden = false; renderRisk(); }
 
-/* —— 风控自适应，一明一暗两个视图 ——
-   strip：一级面板状态卡顶端的小提醒条（liveLoop 每轮刷新）；
-   rbox ：弹层里的完整视图（有意思的提要卡 + 数字粒 + 竖款时间线）。
-   数据源都是 status.json 里的 risk 概括，驱动端把记录和分析都备好。 */
+/* —— 风控记录，一套内容两处显示 ——
+   一级面板最底下一张卡（#riskCard，只记账不干预，有记录才出现），
+   弹层里同样一张（#riskBox）。都由 buildRiskHtml() 出货，数据源是
+   status.json 里的 risk 概括：条数 / 间隔统计 / 驱动端算的趋势判断。 */
 function riskMini(records){
-  /* 时间线一条 ed 的通用说法：几点 + 间隔 + 处理时长 */
+  /* 时间线一条的通用说法：几点 + 平台/倍速 + 间隔 + 处理时长 */
   const PNAME = {chaoxing: '学习通', uooc: '优课'};
   return records.map(it=>{
     const p = PNAME[it.plat] || it.plat || '平台';
@@ -2037,17 +2029,22 @@ function riskMini(records){
     return {t: it.t || (it.ts ? it.ts : ''), desc: bits.join(' · ')};
   });
 }
-function renderRisk(){
-  const box = $('#riskBox');
-  if (!box) return;
-  const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
-  const r = (st && st.risk) || {};
+function agoWord(last){
+  if (!last || !last.ts) return '很久以前';
+  const m = Math.round((Date.now()/1000 - last.ts) / 60);
+  if (m < 1) return '刚刚';
+  if (m < 60) return m + ' 分钟前';
+  if (m < 60*10) return Math.round(m/60) + ' 小时前';
+  return ((last.t || '').split(' ')[0]) + ' 那天';
+}
+function buildRiskHtml(r, compact){
   const total = r.total || 0;
   let ico, ttl, sub, cls = '';
   if (total){
     ico = '✅'; cls = ' ok';
     ttl = '一共被拦 ' + total + ' 次 · 只记账，不动你的档';
-    sub = '最近一次被拦 ' + agoWord(r.last);
+    sub = '最近一次被拦 ' + agoWord(r.last) +
+      (r.trend ? (' · ' + r.trend) : (total === 1 ? ' · 只有 1 次，还看不出间隔规律' : ''));
   } else {
     ico = '✅'; cls = ' ok';
     ttl = '还没被拦过，就这么顺畅地刷';
@@ -2058,46 +2055,39 @@ function renderRisk(){
   if (r.avg_gap_min != null) chips.push('<span class="rs">平均隔 ' + Math.round(r.avg_gap_min) + ' 分</span>');
   if (r.min_gap_min != null) chips.push('<span class="rs">最紧隔 ' + Math.round(r.min_gap_min) + ' 分</span>');
   if (r.last && r.last.t) chips.push('<span class="rs">最近 ' + r.last.t + '</span>');
-
-  const recs = (r.records && r.records.length ? r.records : (r.last ? [r.last] : []));
-  const tl = riskMini(recs.slice(-4).reverse()).map((it, i)=>{
+  const seed = (r.records && r.records.length ? r.records : (r.last ? [r.last] : []));
+  const tl = riskMini(compact ? seed.slice(-2).reverse() : seed.slice(-4).reverse()).map((it, i)=>{
     /* 时间线颜色：最新一条正常显色，其余压灰，视线先落在最近 */
     const lineCls = i === 0 ? '' : ' hide';
     return '<li class="' + lineCls + '"><div class="rb-time">' + it.t + '</div><div class="rb-desc">' + it.desc + '</div></li>';
   }).join('');
-
-  box.innerHTML =
-    '<div class="rb-top"><div class="rb-ico' + cls + '">' + ico + '</div>' +
+  return '<div class="rb-top"><div class="rb-ico' + cls + '">' + ico + '</div>' +
     '<div class="rb-main"><b>' + ttl + '</b><span>' + sub + '</span></div></div>' +
     (chips.length ? '<div class="rb-stats">' + chips.join('') + '</div>' : '') +
     (tl ? '<ol class="rb-tl">' + tl + '</ol>' : '');
 }
-function agoWord(last){
-  if (!last || !last.ts) return '很久以前';
-  const m = Math.round((Date.now()/1000 - last.ts) / 60);
-  if (m < 1) return '刚刚';
-  if (m < 60) return m + ' 分钟前';
-  if (m < 60*10) return Math.round(m/60) + ' 小时前';
-  return ((last.t || '').split(' ')[0]) + ' 那天';
+function renderRisk(){
+  const box = $('#riskBox');
+  if (box){
+    const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
+    box.innerHTML = buildRiskHtml((st && st.risk) || {}, false);
+  }
 }
-/* 一级提醒条：有记录就一行（灰白低调），没有就不占地方。只报数据，不管束行为。 */
-function renderRiskStrip(){
-  const el = $('#riskStrip');
+/* 一级记录卡：有一条记录就出现在面板最底下；没有就完全不占地方 */
+function renderRiskCard(){
+  const el = $('#riskCard');
   if (!el) return;
   const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
   const r = (st && st.risk) || {};
   if (r.total && r.last){
     el.hidden = false;
-    el.className = 'riskStrip idle';
-    el.title = '点开看拦截记录';
-    el.innerHTML = '<i class="rsdot grey"></i><span>' +
-      r.note + ' · 最近 ' + (r.last.t || '') + '</span><span class="rs-x">点开 ›</span>';
+    el.innerHTML = buildRiskHtml(r, true);
   } else {
     el.hidden = true;
     el.innerHTML = '';
   }
 }
-$('#riskStrip').onclick = ()=>{ loadSett(); openSett(); };
+$('#riskCard').onclick = ()=>{ loadSett(); openSett(); };
 $('#riskClear').onclick = async ()=>{
   const st = $('#sStat');
   st.textContent = '清空中…';
@@ -2131,7 +2121,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.2.2';
+const VER = '1.2.3';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -2541,7 +2531,7 @@ async function liveLoop(){
 
   keepSave();
   try{
-    renderPills(cur); renderHero(V); renderDetail(); pipTick(); renderRiskStrip();
+    renderPills(cur); renderHero(V); renderDetail(); pipTick(); renderRiskCard();
     keepRestore();
     if (!LIVE_STALE){
       fitSoon();
