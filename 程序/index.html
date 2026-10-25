@@ -421,6 +421,20 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .row .st.paused{color:var(--warn)}
 .row .st.manual{color:var(--warn)}
 .row .st.err{color:var(--err)}
+/* 章节层级行：第 N 章 + 完成计数，可点开/收起 */
+.chap-hd{justify-content:flex-start;gap:8px;background:transparent;border:0;
+  border-radius:8px;padding:9px 10px;margin-top:6px;cursor:pointer;
+  font-size:12px;line-height:18px;color:var(--fg-2)}
+.chap-hd:hover{background:var(--row)}
+.chap-hd .chchev{display:grid;place-items:center;flex:none;color:var(--fg-3);
+  transform:rotate(90deg);transition:transform var(--mo)}
+.chap-hd.closed .chchev{transform:none}
+.chap-hd .cht{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chap-hd .chc{margin-left:auto;font-size:11px;color:var(--fg-3);
+  font-variant-numeric:tabular-nums;flex:none}
+.chap-hd .chx{font-size:10px;line-height:16px;color:var(--warn);flex:none;
+  border:1px solid rgba(210,153,34,.4);border-radius:999px;padding:0 7px}
+@media (prefers-reduced-motion:reduce){.chap-hd .chchev{transition:none}}
 /* 任务栏的课程分组标题:平台色点 + 课名 + 该课计数 */
 .grphd{justify-content:space-between;background:transparent;border:0;padding:14px 8px 2px;
   border-radius:0;cursor:default}
@@ -848,6 +862,9 @@ html[data-theme="light"] .sbtn:hover,html[data-theme="light"] .cnav-i:hover{back
   }
   .masthead{grid-area:top}
   .sidebar{grid-area:side;margin:10px 0;min-height:0}
+  /* 左侧已经是完整课程导航：右侧不再重复一份课程列表，只显示选中的小节 */
+  #dtabs [data-dt="courses"]{display:none}
+  .drows .back-row{display:none}
   /* 主区左右并排：左＝当前任务与控制，右＝课程/任务/日志/风险工作区 */
   .grid{grid-area:work;display:grid;
     grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);
@@ -1919,6 +1936,12 @@ async function refreshCourseProgress(){
   /* 让下一次轮询把新结果带回来 */
   setTimeout(()=>{ liveData.coursesAt = 0; loadSide(); }, 1500);
 }
+function openCourse(x){
+  selCourse = x; dTab = 'course';
+  autoPickedCourse = false;
+  syncTabOn();
+  renderDetail();
+}
 function navNeedsBrush(x){
   if (x.ptCounted === true) return (x.ptPct || 0) < 100;   // 刷满了就不用刷
   if (x.ptCounted === false) return false;                  // 没有任务点
@@ -1960,7 +1983,7 @@ function navRowEl(x){
       : (showSec ? (' · 已刷 ' + (x.done||0) + '/' + x.total + ' 节')
         : (unknown ? ' · 还没有任务点统计' : ' · 这门课没有任务点'))) +
     (x.upd ? ' · 更新 ' + x.upd : '');
-  li.onclick = ()=>{ selCourse = x; dTab = 'course'; renderDetail(); };
+  li.onclick = ()=>openCourse(x);
   return li;
 }
 /* null = 默认折叠（要刷的课之外都收进「不用刷的课」）；一门要刷的都没有时自动展开 */
@@ -2094,10 +2117,48 @@ function realSections(c){
     });
     if (!rows.length) rows = [{name:'这门课还没有播放记录 · 先开着它跑一轮', state:'none'}];
   }
-  if (rows.length > 14){
-    rows = rows.slice(0, 14).concat([{name:'… 其余 ' + (rows.length-14) + ' 个小节照常排着', state:'more'}]);
-  }
+  /* 完整小节清单交给章节折叠去收：以前这里只留前 14 节，分章后当前章根本不在里面 */
   return rows;
+}
+
+/* ---------- 章节层级：1.1 / 1.2 归到「第 1 章」 ----------
+   414 节全平铺太长；按名字前缀分章，章节头可点开/收起。
+   用户点过的章节记在 chapTouched，轮询重画不会把展开状态冲掉。 */
+const chapTouched = new Map();
+function chapOf(name){
+  const s = String(name || '');
+  let m = s.match(/^\s*(\d+)\s*[.．、]/);
+  if (m) return m[1];
+  /* 「1 第一讲 …」「第2讲 …」这种也认：先取开头的数字，再取“第N讲” */
+  m = s.match(/^\s*(\d+)\b/);
+  if (m) return m[1];
+  m = s.match(/^\s*第\s*(\d+)\s*[讲章节]/);
+  return m ? m[1] : '';
+}
+function chapOpen(ownerKey, ch, defOpen){
+  const k = ownerKey + '|' + ch;
+  return chapTouched.has(k) ? !!chapTouched.get(k) : !!defOpen;
+}
+function chapToggle(ownerKey, ch, defOpen){
+  const k = ownerKey + '|' + ch;
+  chapTouched.set(k, !chapOpen(ownerKey, ch, defOpen));
+  const ul = $('#dList');
+  if (ul) ul.dataset.sig = '';
+  renderDetail();
+}
+function chapHeadEl(ownerKey, ch, doneN, totalN, defOpen, extra, unit){
+  const open = chapOpen(ownerKey, ch, defOpen);
+  const li = document.createElement('li');
+  li.className = 'row ghost chap-hd' + (open ? '' : ' closed');
+  li.innerHTML = '<span class="chchev">' + svgOf('next', 12) + '</span>'
+    + '<span class="cht"></span><span class="chc"></span>'
+    + (extra ? '<span class="chx"></span>' : '');
+  li.querySelector('.cht').textContent = ch ? ('第 ' + ch + ' 章') : '其他';
+  li.querySelector('.chc').textContent = doneN + ' / ' + totalN + ' ' + (unit || '节');
+  if (extra) li.querySelector('.chx').textContent = extra;
+  li.title = open ? '收起这一章' : '展开这一章';
+  li.onclick = ()=>chapToggle(ownerKey, ch, defOpen);
+  return {li, open};
 }
 
 function renderDetail(){
@@ -2189,7 +2250,7 @@ function renderDetail(){
       }
       li.onclick = ()=>{
         if (CP.planned){ toast('「'+CP.name+'」下一批接入'); return; }
-        selCourse = x; dTab = 'course'; renderDetail();
+        openCourse(x);
       };
       ul.appendChild(li);
     });
@@ -2198,28 +2259,64 @@ function renderDetail(){
 
   else if (dTab === 'course' && selCourse){
     const c = selCourse;
-    $('#dLead').textContent = c.name + ' · ' +
-      (c.total ? '('+c.done+'/'+c.total+' 节) · 点小节名看状态' :
-        (MODE==='live' ? '已刷完 '+c.done+' 节' : '未接入'));
+    const ptTxt = (c.ptCounted === true)
+      ? ('任务点 ' + (c.ptDone||0) + '/' + (c.ptTotal||0) + ' · ' + (c.ptPct||0) + '%')
+      : (c.ptCounted === false
+          ? '无任务点 · 不计进度'
+          : (MODE==='live'
+              ? (c.done ? '已刷完 ' + c.done + ' 节' : '还没开始刷')
+              : '未接入'));
+    $('#dLead').textContent = c.name + ' · ' + ptTxt +
+      (c.total ? ' · 点小节名看状态' : '');
     const back = document.createElement('li');
-    back.className = 'row ghost';
+    back.className = 'row ghost back-row';
     back.textContent = '← 返回全部课程';
     back.style.cursor = 'pointer';
-    back.onclick = ()=>{ dTab = 'courses'; renderDetail(); };
+    back.onclick = ()=>setDT('courses');
     ul.appendChild(back);
-    (MODE==='live' ? realSections(c) : fakeSections(c)).forEach(t=>{
-      const w = SEC_W[t.state] || ['待执行',''];
-      const li = document.createElement('li');
-      li.className = 'row';
-      li.innerHTML =
-        '<div class="ico">'+svgOf(t.state==='done'?'done':(t.state==='in_progress'?'prog':(t.state==='failed'?'x':'pend')))+'</div>' +
-        '<div class="txt"><div class="t1"></div>' + (t.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
-        '<div class="side"><span class="st"></span></div>';
-      li.querySelector('.t1').textContent = t.name;
-      if (t.reason) li.querySelector('.tval').textContent = t.reason;
-      li.querySelector('.st').textContent = w[0] || (t.state==='more'?'—':(t.state==='none'?'—':''));
-      li.querySelector('.st').className = 'st ' + w[1];
-      ul.appendChild(li);
+    const secs = (MODE==='live' ? realSections(c) : fakeSections(c));
+    /* 按 1.x / 2.x 分章；当前课只展开正在刷的那章（含失败的章也开着），
+       点别的课看小节时默认全展开。 */
+    const curSecName = MODE==='live'
+      ? (((V.s.memory || {}).current) || ((V.s.course || {}).current_section) || '')
+      : ((V.s.course || {}).current_section || '');
+    const curCh = chapOf(curSecName);
+    const isCurCourse = c.plat === cur && c.name === RUNNING_COURSE[cur];
+    const chapters = [];
+    secs.forEach(t=>{
+      const ch = chapOf(t.name);
+      let last = chapters[chapters.length - 1];
+      if (!last || last.ch !== ch){ last = {ch, rows: []}; chapters.push(last); }
+      last.rows.push(t);
+    });
+    const ownerKey = 's:' + String(c.id || c.name || '');
+    chapters.forEach((chp, chIdx)=>{
+      const doneN = chp.rows.filter(t=>t.state==='done').length;
+      const hasFail = chp.rows.some(t=>t.state==='failed');
+      /* 当前课：开正在刷的那章（含失败的章）；看别的课：开第一章，其余点开 */
+      const defOpen = chapters.length <= 1 ? true
+        : (isCurCourse ? (chp.ch === curCh || hasFail || (!curCh && chIdx === 0))
+                       : (chIdx === 0 || hasFail));
+      if (chapters.length > 1){
+        const h = chapHeadEl(ownerKey, chp.ch, doneN, chp.rows.length, defOpen,
+          chp.ch === curCh ? '现在这里' : '');
+        ul.appendChild(h.li);
+        if (!h.open) return;
+      }
+      chp.rows.forEach(t=>{
+        const w = SEC_W[t.state] || ['待执行',''];
+        const li = document.createElement('li');
+        li.className = 'row';
+        li.innerHTML =
+          '<div class="ico">'+svgOf(t.state==='done'?'done':(t.state==='in_progress'?'prog':(t.state==='failed'?'x':'pend')))+'</div>' +
+          '<div class="txt"><div class="t1"></div>' + (t.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
+          '<div class="side"><span class="st"></span></div>';
+        li.querySelector('.t1').textContent = t.name;
+        if (t.reason) li.querySelector('.tval').textContent = t.reason;
+        li.querySelector('.st').textContent = w[0] || (t.state==='more'?'—':(t.state==='none'?'—':''));
+        li.querySelector('.st').className = 'st ' + w[1];
+        ul.appendChild(li);
+      });
     });
     $('#dFoot').hidden = true;
   }
@@ -2272,21 +2369,38 @@ function renderDetail(){
         gd + '/' + gt + ' 完成' +
         (g.current && g.tasks.some(x=>x.state==='in_progress') ? ' · 现在刷 ' + g.current : '');
       ul.appendChild(hd);
+      /* 任务清单里同样按 1.x / 2.x 分章；默认展开，点章节头可收起 */
+      const tOwner = 't:' + String(g.key || g.name || '');
+      const tchaps = [];
       g.tasks.forEach(x=>{
-        const w = {done:['已完成','done'], in_progress:['执行中','running'], pending:['待执行',''],
-                   manual:['要人工','manual'], failed:['失败','err'],
-                   ignored:['已忽略','']}[x.state] || ['待执行',''];
-        const li = document.createElement('li');
-        li.className = 'row';
-        li.innerHTML =
-          '<div class="ico">'+svgOf(x.state==='done'?'done':(x.state==='in_progress'?'prog':'pend'))+'</div>' +
-          '<div class="txt"><div class="t1"></div>' + (x.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
-          '<div class="side"><span class="st"></span></div>';
-        li.querySelector('.t1').textContent = x.name;
-        if (x.reason) li.querySelector('.tval').textContent = x.reason;
-        li.querySelector('.st').textContent = w[0];
-        li.querySelector('.st').className = 'st ' + w[1];
-        ul.appendChild(li);
+        const ch = chapOf(x.name);
+        let last = tchaps[tchaps.length - 1];
+        if (!last || last.ch !== ch){ last = {ch, rows: []}; tchaps.push(last); }
+        last.rows.push(x);
+      });
+      tchaps.forEach(chp=>{
+        const doneN = chp.rows.filter(x=>x.state==='done').length;
+        const hasNow = chp.rows.some(x=>x.state==='in_progress');
+        const h = chapHeadEl(tOwner, chp.ch, doneN, chp.rows.length, true,
+          hasNow ? '现在刷到这里' : '', '项');
+        ul.appendChild(h.li);
+        if (!h.open) return;
+        chp.rows.forEach(x=>{
+          const w = {done:['已完成','done'], in_progress:['执行中','running'], pending:['待执行',''],
+                     manual:['要人工','manual'], failed:['失败','err'],
+                     ignored:['已忽略','']}[x.state] || ['待执行',''];
+          const li = document.createElement('li');
+          li.className = 'row';
+          li.innerHTML =
+            '<div class="ico">'+svgOf(x.state==='done'?'done':(x.state==='in_progress'?'prog':'pend'))+'</div>' +
+            '<div class="txt"><div class="t1"></div>' + (x.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
+            '<div class="side"><span class="st"></span></div>';
+          li.querySelector('.t1').textContent = x.name;
+          if (x.reason) li.querySelector('.tval').textContent = x.reason;
+          li.querySelector('.st').textContent = w[0];
+          li.querySelector('.st').className = 'st ' + w[1];
+          ul.appendChild(li);
+        });
       });
     });
     if (want && !nShown){
@@ -2417,9 +2531,14 @@ function renderTF(S){
     bar.appendChild(b);
   });
 }
+function syncTabOn(){
+  /* 「课程详情」视觉上属于「课程」页签（宽屏那个页签被隐藏了，窄屏仍亮着） */
+  const active = (dTab === 'course') ? 'courses' : dTab;
+  [...$('#dtabs').children].forEach(x=>x.classList.toggle('on', x.dataset.dt===active));
+}
 function setDT(t){
   dTab = t; selCourse = null;
-  [...$('#dtabs').children].forEach(x=>x.classList.toggle('on', x.dataset.dt===t));
+  syncTabOn();
   renderDetail();
   /* 切页签才播一次列表落场；别的路径重画不加 class，避免轮询闪 */
   const dl = $('#dList');
@@ -2433,6 +2552,34 @@ $('#dtabs').addEventListener('click',e=>{
   const b = e.target.closest('button[data-dt]');
   if(!b) return;
   setDT(b.dataset.dt);
+});
+
+/* 宽屏左侧已经有完整课程导航，「课程」页签里的同一份列表是重复的：
+   宽屏直接落到当前课的小节（点左边课程也能切）；窄屏侧栏藏起来时保留列表页签。 */
+let autoPickedCourse = false;
+function autoCourseOnWide(){
+  if (!V || innerWidth < 900 || dTab !== 'courses') return false;
+  const run = COURSES.find(c=>c.plat === cur && c.name === RUNNING_COURSE[cur]);
+  const x = run || COURSES[0];
+  if (!x) return false;
+  selCourse = x;
+  dTab = 'course';
+  autoPickedCourse = true;
+  syncTabOn();
+  return true;
+}
+/* 自动选中的课要跟着“当前在刷的那门”走（状态晚到一轮时也能纠正） */
+function followRunningCourse(){
+  if (!V || !autoPickedCourse || dTab !== 'course' || innerWidth < 900) return false;
+  const run = COURSES.find(c=>c.plat === cur && c.name === RUNNING_COURSE[cur]);
+  if (!run || !selCourse || String(run.id) === String(selCourse.id)) return false;
+  selCourse = run;
+  renderDetail();
+  return true;
+}
+addEventListener('resize', ()=>{
+  if (autoCourseOnWide()) renderDetail();
+  else if (V) syncTabOn();
 });
 
 /* ---------- 场景切换 ---------- */
@@ -2818,7 +2965,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.7.3';
+const VER = '1.7.4';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -3275,6 +3422,8 @@ async function liveLoop(){
   await loadSide();
   /* 读不到状态就别清列表：留着上一次的，比给一片空白强 */
   if (st) COURSES.splice(0, COURSES.length, ...liveCourses(st));
+  /* 宽屏不需要「课程」列表页签，直接打开当前课的小节 */
+  autoCourseOnWide() || followRunningCourse();
   V = {plat: cur, s: st || {running:false, needs_login:false, video:{exists:false},
     quiz:{active:false}, course:{}, session:{}, tasks:[], events:[], os:'macos'}};
 
