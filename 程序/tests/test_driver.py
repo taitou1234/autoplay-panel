@@ -318,6 +318,21 @@ def main():
         import shutil as _sh
         _sh.rmtree(tmp2, ignore_errors=True)
 
+    # 视频帧择优（2026-10-25 修复点）：换节瞬间旧的视频帧还挂着（已播完），
+    # 新视频刚创建（d=0 / 刚开播）。挑错那个就会判「这节播完了」→ 反复翻节原地打转。
+    old_done = {"t": 182, "d": 182, "ended": True}
+    new_playing = {"t": 5, "d": 986, "ended": False}
+    new_loading = {"t": 0, "d": 0, "ended": False}
+    check("择优：刚开播的新视频压过已播完的旧视频",
+          driver._video_score(new_playing) > driver._video_score(old_done),
+          (driver._video_score(new_playing), driver._video_score(old_done)))
+    check("择优：还在加载的新视频也压过已播完的旧视频",
+          driver._video_score(new_loading) > driver._video_score(old_done),
+          (driver._video_score(new_loading), driver._video_score(old_done)))
+    check("择优：两个都在播时选时长长的",
+          driver._video_score({"t": 300, "d": 986, "ended": False})
+          > driver._video_score({"t": 3, "d": 12, "ended": False}))
+
     import shutil
     shutil.rmtree(tmp, ignore_errors=True)
 

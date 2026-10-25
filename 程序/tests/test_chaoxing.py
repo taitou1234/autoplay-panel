@@ -199,6 +199,61 @@ function runAll(top_, mid, vid) {
     check("新版目录用例执行", false, String(e));
   }
 
+  // 11 换节瞬间的目录定位（2026-10-25 修复点）
+  //    active class 在换节那几秒常常还是空的，以前 idx=-1 就从目录**第一个**未完成节点找，
+  //    于是往回跳到最前面漏刷的小节 —— 用户看到的就是"两个视频来回跳"。
+  //    现在优先用节点 id（"cur"+URL 里的 chapterId）定位；定位不到也绝不回头找。
+  try {
+    var cat = top_.document.createElement('div');
+    cat.id = 'cat2';
+    cat.innerHTML =
+      '<div class="posCatalog_select" id="cur1"><span class="posCatalog_name">1.1 漏刷的节</span>' +
+        '<input type="hidden" class="jobUnfinishCount" value="1"></div>' +
+      '<div class="posCatalog_select" id="cur2"><span class="posCatalog_name">1.2 当前节</span></div>' +
+      '<div class="posCatalog_select" id="cur3"><span class="posCatalog_name">1.3 下一节</span>' +
+        '<input type="hidden" class="jobUnfinishCount" value="1"></div>';
+    top_.document.body.insertBefore(cat, top_.document.body.firstChild);
+    var _oldUrl = top_.location.href;
+    // cur2 故意不带 active class：这就是换节那一瞬间的真实状态
+    top_.history.replaceState(null, '', '?chapterId=2');
+
+    var n3 = r(top_, JS.NEXT_JS);
+    check("换节时按 chapterId 定位当前节点（不往回跳）",
+          n3 && n3.info === "next-node:1.3 下一节", n3 && n3.info);
+
+    // 对不上任何节点 = 目录状态异常：宁可交给官方按钮，也不许回头点 1.1
+    top_.history.replaceState(null, '', '?chapterId=999');
+    var n4 = r(top_, JS.NEXT_JS);
+    check("chapterId 对不上时不许往回跳",
+          !(n4 && n4.info === "next-node:1.1 漏刷的节"), n4 && n4.info);
+
+    top_.history.replaceState(null, '', _oldUrl);
+    cat.parentNode.removeChild(cat);
+  } catch (e) {
+    check("目录定位用例执行", false, String(e));
+  }
+
+  // 12 目录翻页的跳过词表（2026-10-25 修复点）：
+  //    名字带「实验」的多数是实验课视频，按测验跳过等于整章弃刷
+  //    （实测 13.3~13.7 全是"(实验)"被跳过，直接窜到 14.6）。
+  try {
+    var cat2 = top_.document.createElement('div');
+    cat2.innerHTML =
+      '<div class="posCatalog_select" id="cur10"><span class="posCatalog_name">2.1 当前节</span></div>' +
+      '<div class="posCatalog_select" id="cur11"><span class="posCatalog_name">2.2 酶的性质(实验)</span>' +
+        '<input type="hidden" class="jobUnfinishCount" value="1"></div>';
+    top_.document.body.insertBefore(cat2, top_.document.body.firstChild);
+    var _oldUrl2 = top_.location.href;
+    top_.history.replaceState(null, '', '?chapterId=10');
+    var n5 = r(top_, JS.NEXT_JS);
+    check("带「实验」的小节不再被当测验跳过",
+          n5 && n5.info === "next-node:2.2 酶的性质(实验)", n5 && n5.info);
+    top_.history.replaceState(null, '', _oldUrl2);
+    cat2.parentNode.removeChild(cat2);
+  } catch (e) {
+    check("跳过词表用例执行", false, String(e));
+  }
+
   // 9 登录失效识别（2026-10-25 实测）：缺 clazzid / enc 过期 / 会话被踢，
   //   学习通都只回一个「温馨提示 / 用户未登录」的空壳，而地址栏还是 studentstudy，
   //   所以 URL 规则认不出来。以前漏了这四个字，驱动就在空壳上一直点一直等，

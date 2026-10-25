@@ -123,14 +123,16 @@ def _video_score(v):
 
     换节瞬间页面上可能同时挂着旧视频帧（已 ended、t=d）和新视频帧（还在加载 / 刚开播），
     挑错那个就会误判「这节播完了」，于是反复翻节原地打转、看起来像两个视频来回跳。
-    优先级：未结束且有总时长 > 真有播放进度 > 有时长 > 时长更长（广告/预览片通常很短）。
+    优先级：没结束的优先 > 有总时长 > 有播放进度 > 时长更长（广告/预览片通常很短）。
+    注意第一项只看 ended 不看 d —— 新视频刚挂上时 d=0、t=0，但它是「没结束」的那个，
+    必须压过旁边那个已经播完的旧视频。
     """
     d = v.get("d") or 0
     t = v.get("t") or 0
     ended = bool(v.get("ended"))
-    return (1 if (d > 0 and not ended) else 0,
-            1 if t > 1 else 0,
+    return (1 if not ended else 0,
             1 if d > 0 else 0,
+            1 if t > 1 else 0,
             d)
 
 
