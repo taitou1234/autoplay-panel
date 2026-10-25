@@ -321,8 +321,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
   gap:4px;margin:0;padding:0 2px 2px 0;scrollbar-width:none}
 .he-list::-webkit-scrollbar{display:none}
 .he-list.scrollable:not(.atend){
-  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 52px),transparent);
-  mask-image:linear-gradient(to bottom,#000 calc(100% - 52px),transparent)}
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 36px),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 36px),transparent)}
 .he-list{padding-bottom:6px}
 .he-item{display:flex;gap:8px;font-size:12px;line-height:17px;color:var(--fg-2);min-width:0}
 .he-item time{color:var(--fg-3);flex:none;font-variant-numeric:tabular-nums}
@@ -375,8 +375,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .drows::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
 .drows{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .drows.scrollable:not(.atend){
-  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 52px),transparent);
-  mask-image:linear-gradient(to bottom,#000 calc(100% - 52px),transparent)}
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 36px),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 36px),transparent)}
 .h-stats > span[hidden]{display:none}
 
 .row{
@@ -639,6 +639,293 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
 
 /* 5) 触控目标：底部两个辅按钮在手机宽下只有 38px，按不到 */
 @media (max-width:520px){.chip{height:44px}}
+
+/* ============================================================
+   Codex 版式层（2026-10-26）
+   依据：OpenAI Apps SDK（Apps in ChatGPT）组件系统 + Codex 实机 token
+     · Rafler/codex-design · DESIGN.md
+     · rinDBeans/codex-ui · 实机逐像素测量
+   产品定位：工具 + 数据类 → 清晰、高效、克制；不要营销式 hero
+   原则：边框与色阶优先于阴影；圆角只有一套；语义色只给状态；
+        一个面板一个表面，不套娃
+   ============================================================ */
+
+/* ---------- 1. 色板：Codex 明度阶梯 + 保留冷调（纯中性灰在高饱和屏上偏脏） ---------- */
+:root{
+  color-scheme:dark;
+  --bg:#0d0e11;            /* Codex 窗口底 #111111 */
+  --card:#16181c;          /* surface #181818 */
+  --row:#1e2126;           /* 层1 #212121 */
+  --row-hover:#24282e;     /* 层2 #282828 */
+  --line:rgba(255,255,255,.09);        /* Codex border 10% */
+  --line-strong:rgba(255,255,255,.14); /* Codex border-strong 14% */
+  --fg:#f2f3f5;
+  --fg-2:#a8adb5;          /* Codex #afafaf */
+  --fg-3:#7a808a;          /* Codex #8f8f8f */
+
+  --ok:#3fb950;            /* Codex success 深色提亮 */
+  --warn:#d29922;          /* Codex warning 深色提亮 */
+  --err:#f85149;           /* Codex error 深色提亮 */
+  --info:#339cff;          /* Codex 焦点环 --blue-300 */
+
+  --plat:#339cff;
+  --plat-soft:rgba(51,156,255,.12);
+  --warn-soft:rgba(210,153,34,.12);
+
+  --cta-bg:#f2f3f5;        /* 主按钮=近白（不拿饱和色当主色） */
+  --cta-fg:#0d0e11;
+
+  /* 圆角只留三档：面板 12 / 控件与卡片 8 / 胶囊 */
+  --r-xl:12px;
+  --r-lg:8px;
+  --r-md:6px;
+  --r-full:999px;
+
+  /* 动效：Codex 150ms / cubic-bezier(.4,0,.2,1) */
+  --mo:.15s cubic-bezier(.4,0,.2,1);
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --bg:#f9f9f9;
+  --card:#ffffff;
+  --row:#f3f3f3;
+  --row-hover:#ececec;
+  --line:#ededed;
+  --line-strong:#dfdfdf;
+  --fg:#0d0d0d;
+  --fg-2:#5d5d5d;
+  --fg-3:#8f8f8f;
+  --ok:#00a240;
+  --warn:#b9480d;
+  --err:#e02e2a;
+  --info:#0169cc;
+  --plat:#0169cc;
+  --plat-soft:rgba(1,105,204,.08);
+  --warn-soft:rgba(185,72,13,.08);
+  --cta-bg:#0d0d0d;
+  --cta-fg:#ffffff;
+}
+
+/* ---------- 2. 骨架：顶部导航 + 状态栏（窄）／工作区（宽） ---------- */
+.app{max-width:1440px;padding:0 clamp(12px,2vw,24px) clamp(12px,2vw,24px)}
+
+/* 顶栏：全局定位层，横贯整页，底边一条发丝线 */
+.masthead{
+  height:52px;padding:0;gap:10px;
+  border-bottom:1px solid var(--line);
+  margin-bottom:16px;
+  position:sticky;top:0;z-index:20;
+  background:var(--bg);
+}
+.masthead .mtitle{font-size:14px;font-weight:600;color:var(--fg)}
+.masthead .link{font-size:12.5px;color:var(--fg-3)}
+.masthead .ver{font-size:12px;color:var(--fg-3)}
+.masthead .icon-btn{border-radius:8px;width:30px;height:30px;background:transparent;border-color:transparent}
+.masthead .icon-btn:hover{background:var(--row);border-color:var(--line)}
+
+@container app (min-width:900px){
+  .grid{
+    grid-template-columns:minmax(320px,368px) minmax(0,1fr);
+    gap:16px;align-items:stretch;
+  }
+}
+
+/* 面板：一个表面 + 一条边框，12px 圆角，16px 内衬 */
+.panel{
+  border-radius:var(--r-xl);
+  border-color:var(--line);
+  padding:16px;
+  box-shadow:none;                 /* 层次靠边框与色阶，不靠投影 */
+  gap:0;
+}
+html[data-theme="light"] .panel{box-shadow:0 1px 2px rgba(13,13,13,.04)}
+
+/* ---------- 3. 核心内容区：当前任务 ---------- */
+.h-course span{font-size:12.5px;color:var(--fg-3)}
+.h-course .dot{width:7px;height:7px;background:var(--fg-3)}
+/* 工具面板不做营销大字：22px 足够，靠位置和紧邻的进度条建立优先级 */
+.h-title{
+  font-size:19px;line-height:1.35;font-weight:600;
+  margin-top:4px;text-wrap:balance;
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;
+}
+.h-kick{margin-top:12px;gap:8px}
+.h-state{font-size:13px}
+.h-note{font-size:12.5px;color:var(--fg-3)}
+
+/* 进度：细轨（6px）+ 等宽数字，Codex 的"功率轨"口径 */
+.bigtrack{height:6px;margin-top:12px;background:var(--line);border-radius:3px}
+.bigtrack > i{border-radius:3px}
+.h-num{margin-top:10px}
+.h-num b{font-size:28px;line-height:1.1;letter-spacing:-.01em}
+.h-num span{font-size:13px;color:var(--fg-3)}
+
+.h-stats{margin-top:12px;padding-top:12px;gap:4px 16px;font-size:12.5px;border-top-color:var(--line)}
+.h-stats b{color:var(--fg);font-weight:500}
+
+/* ---------- 4. 操作：主/次/弱 三级，8px 圆角 ---------- */
+.cta{
+  height:40px;border-radius:var(--r-lg);
+  margin-top:14px;font-size:14px;font-weight:500;
+  transition:opacity var(--mo);
+}
+.cta:disabled{border-color:var(--line)}
+.chips{gap:8px;margin-top:8px}
+.chip{height:36px;border-radius:var(--r-lg);font-size:13px;border-color:var(--line);background:transparent}
+.chip:hover:not(:disabled){background:var(--row)}
+
+/* 设置行：窄栏里折行，不撑破 */
+#notifyRow{flex-wrap:wrap;gap:8px}
+#notifyRow .cap{flex:0 0 100%}
+#notifyRow .pill{flex:1 1 auto;justify-content:flex-start}
+
+/* ---------- 5. 状态标签（胶囊保留：Codex 里只给 pill/开关用全圆角） ---------- */
+.pill{height:28px;padding:0 10px;border-radius:var(--r-full);
+  font-size:12.5px;background:var(--row);border-color:transparent;transition:all var(--mo)}
+.pill small{font-size:11.5px}
+#pills .pill,#notifyRow .pill{background:var(--row);border-color:transparent}
+#pills .pill.on{background:rgba(63,185,80,.12);border-color:rgba(63,185,80,.4)}
+
+/* ---------- 6. 告警：12px 圆角 + 语义色只给状态 ---------- */
+.alert-top{border-radius:var(--r-xl);border-color:rgba(248,81,73,.45);
+  background:rgba(248,81,73,.08);padding:12px;font-size:13px}
+.alert-bar{border-radius:var(--r-lg);padding:10px 12px;font-size:13px;border-color:var(--line)}
+.alert-bar.warn{background:var(--warn-soft);border-color:rgba(210,153,34,.4)}
+.alert-bar.err{border-color:rgba(248,81,73,.4)}
+.alert-bar.info{border-color:var(--line)}
+.jump{font-size:12.5px;text-decoration:none;padding:4px 8px;border-radius:6px}
+.jump:hover{background:var(--row)}
+
+/* ---------- 7. 工作区：分段控件 + 清单 ---------- */
+.dtabs{
+  border-radius:var(--r-lg);padding:2px;gap:2px;
+  background:var(--row);border-color:transparent;height:34px;
+}
+.dtabs button{border-radius:6px;height:30px;font-size:13px;transition:background var(--mo),color var(--mo)}
+.dtabs button.on{background:var(--card);color:var(--fg);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+html[data-theme="light"] .dtabs button.on{box-shadow:0 1px 2px rgba(13,13,13,.10)}
+.dtabs .bdg{background:rgba(210,153,34,.14);color:#e3b341;border-radius:4px;
+  font-size:11.5px;min-width:16px;height:16px;padding:0 4px}
+
+.dlead{margin-top:12px;font-size:12.5px;color:var(--fg-3)}
+.drows{margin-top:8px;gap:4px}
+
+/* 清单行：不再做"卡中卡"，行就是行，靠 hover 与分隔建立层级 */
+.row{
+  border-radius:var(--r-lg);
+  border-color:transparent;
+  background:transparent;
+  padding:10px 12px;
+  box-shadow:none;
+  transition:background var(--mo);
+}
+.row:hover{background:var(--row)}
+.row .ico{width:32px;border-radius:8px;border-color:var(--line);background:var(--card)}
+.row .t1{font-size:14px;font-weight:500;line-height:19px}
+.row .t2{font-size:12px;margin-top:1px}
+.row .st{font-size:12.5px}
+.mini{margin-top:6px}
+.track{height:3px;background:var(--line);border-radius:2px}
+.track > i{border-radius:2px}
+
+/* 任务/日志页的行本来就是扁的，跟着收 */
+.log .row{border-radius:6px;padding:8px 10px}
+
+/* ---------- 8. 弹层：Codex 菜单口径（12px 圆角、紧凑行） ---------- */
+.nbox{border-radius:var(--r-xl);border-color:var(--line);background:var(--card)}
+.nitem{border-radius:var(--r-lg);border-color:var(--line)}
+
+/* ============================================================
+   提醒功能族（照 @openai/apps-sdk-ui 的 Alert / Badge 组件重写）
+   官方模式：一个组件 + variant(soft/solid/outline) × color(7 种语义)，
+   不再每种提醒各写一套样式 —— 以前 alert-top / alert-bar / oldBar
+   三条提醒三种圆角三种内距，看着像三个产品拼起来的。
+   ============================================================ */
+
+/* Alert：gap 12、内距 12/16、圆角 12、正文 14（官方 --alert-* 口径） */
+.alert-top,.alert-bar,#oldBar{
+  display:flex;align-items:flex-start;gap:12px;min-width:0;
+  padding:12px 16px;border-radius:12px;
+  font-size:14px;line-height:1.45;
+  border:0;                                  /* 官方用 inset 环，不用 border */
+  transition:background var(--mo),box-shadow var(--mo),color var(--mo);
+}
+/* Indicator：官方 20px 图标，垂直对齐标题首行 */
+.alert-top .aico,.alert-bar .aico,#oldBar .aico{
+  flex:none;display:grid;place-items:center;width:20px;height:20px;margin-top:1px
+}
+.alert-top .aico svg,.alert-bar .aico svg,#oldBar .aico svg{width:17px;height:17px}
+/* Title + Description：标题 600，描述隔 2px（官方 Title ~ Description） */
+.alert-top .amain,.alert-bar > span[id],#oldBar #oldTxt{min-width:0;flex:1}
+#alertTopText{font-weight:600;text-wrap:pretty}
+#alertTopSub{display:block;margin-top:2px;font-weight:400;color:var(--fg-2)}
+/* Actions：gap 8，与正文隔 16 */
+.alert-top .jump,.alert-bar .jump,#oldBar .jump{
+  margin-left:16px;align-self:center;font-size:13px;font-weight:500;
+  text-decoration:none;padding:5px 10px;border-radius:6px;color:inherit;
+  transition:background var(--mo)
+}
+.alert-top .jump:hover,.alert-bar .jump:hover,#oldBar .jump:hover{background:rgba(255,255,255,.08)}
+html[data-theme="light"] .alert-top .jump:hover,
+html[data-theme="light"] .alert-bar .jump:hover,
+html[data-theme="light"] #oldBar .jump:hover{background:rgba(13,13,13,.06)}
+
+/* soft：底色 + inset 1px 环（官方 [data-variant="soft"]） */
+.alert-top{background:rgba(248,81,73,.12);box-shadow:0 0 0 1px rgba(248,81,73,.35) inset;color:#ff7b72}
+.alert-bar.warn{background:rgba(210,153,34,.12);box-shadow:0 0 0 1px rgba(210,153,34,.35) inset;color:#e3b341}
+.alert-bar.err{background:rgba(248,81,73,.12);box-shadow:0 0 0 1px rgba(248,81,73,.35) inset;color:#ff7b72}
+.alert-bar.info{background:var(--row);box-shadow:0 0 0 1px var(--line-strong) inset;color:var(--fg-2)}
+/* outline：只有环没有底 —— 旧版提醒属于"顺带一提"，不该抢注意力 */
+#oldBar{background:transparent;box-shadow:0 0 0 1px var(--line-strong) inset;color:var(--fg-2)}
+html[data-theme="light"] .alert-top{background:#fdecec;box-shadow:0 0 0 1px rgba(224,46,42,.28) inset;color:#b42318}
+html[data-theme="light"] .alert-bar.warn{background:#fdf3e7;box-shadow:0 0 0 1px rgba(185,72,13,.28) inset;color:#8a3a0a}
+html[data-theme="light"] .alert-bar.err{background:#fdecec;box-shadow:0 0 0 1px rgba(224,46,42,.28) inset;color:#b42318}
+html[data-theme="light"] #oldBar{box-shadow:0 0 0 1px var(--line) inset}
+
+/* Badge（顶栏计数）：官方 badge-md = 4px 圆角 / 12.5px / 600 / 色底 + 色字 */
+.mtags{display:flex;gap:8px;flex:none;margin-left:auto}
+.mtags + .ver{margin-left:10px}
+.badge{
+  display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;
+  border-radius:4px;border:0;font-family:inherit;font-size:12.5px;font-weight:600;
+  font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;
+  transition:opacity var(--mo);
+}
+.badge:hover{opacity:.82}
+.badge i{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.badge[data-color="warning"]{background:rgba(210,153,34,.14);color:#e3b341}
+.badge[data-color="danger"]{background:rgba(248,81,73,.14);color:#ff7b72}
+.badge[data-color="success"]{background:rgba(63,185,80,.14);color:#3fb950}
+.badge[data-color="info"]{background:rgba(51,156,255,.14);color:#339cff}
+html[data-theme="light"] .badge[data-color="warning"]{background:#fdf3e7;color:#8a3a0a}
+html[data-theme="light"] .badge[data-color="danger"]{background:#fdecec;color:#b42318}
+
+/* 底部状态栏：Codex status line —— 常驻、只读、一行 dim 文字 */
+.statusbar{
+  display:flex;align-items:center;gap:16px;
+  margin-top:14px;padding-top:10px;
+  border-top:1px solid var(--line);
+  font-size:12px;line-height:18px;color:var(--fg-3);
+  font-variant-numeric:tabular-nums;min-height:28px;
+}
+.statusbar .sb-i{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.statusbar .sb-plat{color:var(--fg-2)}
+.statusbar .sb-plat::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+.statusbar .sb-plat.off::before{background:var(--fg-3)}
+.statusbar .sb-end{margin-left:auto;color:var(--fg-3)}
+@media (max-width:640px){
+  .statusbar{gap:12px;flex-wrap:wrap}
+  .statusbar .sb-end{margin-left:0;flex:1 1 100%}
+}
+
+/* 最近动作：工具面板里日志只是参考，收成 6 条、高度随内容走 ——
+   固定高度会在条目少时留空洞、条目多时把最后一条硬切一半 */
+.h-events{flex:0 1 auto;max-height:none}
+.he-list{padding-bottom:4px;flex:0 0 auto}
+
+/* 主按钮圆角：Codex 控件是 8px，胶囊只留给 pill / 开关 / 圆形图标按钮 */
+.cta,.chip{border-radius:8px}
+
 </style>
 </head>
 <body data-boot>
@@ -647,6 +934,16 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
+    <!-- 顶栏提醒入口：要人工 / 风控两个计数，点一下直达对应页签。
+         以前只在页签角标里藏着，页面滚下去就看不见了 -->
+    <span class="mtags">
+      <button class="badge" id="topManual" data-color="warning" hidden title="点开看哪些要人工">
+        <i></i>要人工 <b id="topManualN">0</b>
+      </button>
+      <button class="badge" id="topRisk" data-color="danger" hidden title="点开看被平台拦过的记录">
+        <i></i>风控 <b id="topRiskN">0</b>
+      </button>
+    </span>
     <span class="ver" id="verTag" title="版本">v1.0.0</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
@@ -746,6 +1043,16 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
       <div class="dfoot" id="dFoot" hidden><button class="ctaGhost" id="btnLog">查看运行日志</button></div>
     </section>
 
+  </div>
+
+  <!-- 底部状态栏（Codex status line 的做法：常驻、只读、一行，不放操作） -->
+  <div class="statusbar" id="statusBar">
+    <span class="sb-i sb-plat" id="sbPlat">—</span>
+    <span class="sb-i" id="sbRate">—</span>
+    <span class="sb-i" id="sbSect">—</span>
+    <span class="sb-i" id="sbTime">—</span>
+    <span class="sb-i" id="sbRisk">—</span>
+    <span class="sb-end" id="sbEnd">—</span>
   </div>
 
 </div>
@@ -1401,7 +1708,7 @@ function renderHero(S){
   /* 最近动作：把 hero 拉高后多出来的空间用掉，别在底下留一大块黑 */
   const evBox = $('#hEvents'), evList = $('#heList');
   if (evBox && evList){
-    const ev = (s.events || []).slice(0, 9);
+    const ev = (s.events || []).slice(0, 6);
     if (ev.length){
       evBox.hidden = false;
       const esig = ev.map(e=>(e.t||'')+(e.a||'')).join('¦');
@@ -1531,6 +1838,45 @@ function renderHero(S){
   if ($('#mastLink').innerHTML !== mastHtml) $('#mastLink').innerHTML = mastHtml;
   document.title = P.name + '挂机 · 挂机台';
   renderTabs(S);
+  renderTopBadges(S);
+  renderStatusBar(S);
+}
+
+/* 顶栏提醒入口：待人工 / 风控两个计数。
+   以前这两个数只藏在页签角标里，页面滚下去或切到别的页签就看不见了 ——
+   要人动手的事必须常驻在视线里。 */
+function renderTopBadges(S){
+  const s = S.s || {};
+  const man = (s.tasks || []).filter(t => t.state === 'manual').length;
+  const bm = $('#topManual');
+  if (bm){ bm.hidden = !man; $('#topManualN').textContent = String(man); }
+  const rk = (s.risk && s.risk.total) || 0;
+  const br = $('#topRisk');
+  if (br){ br.hidden = !rk; $('#topRiskN').textContent = String(rk); }
+}
+
+/* 底部状态栏：只读常驻，一行说清"哪门课 / 多快 / 刷到哪 / 跑了多久 / 被拦几次"。
+   照 Codex 的 status line —— 不放按钮，不做交互，纯状态。 */
+function renderStatusBar(S){
+  const s = S.s || {}, P = PLATS[S.plat] || {};
+  const plat = $('#sbPlat');
+  if (plat){
+    plat.textContent = P.name || '—';
+    plat.classList.toggle('off', !(s.running && !s.paused));
+  }
+  const rate = $('#sbRate');
+  if (rate) rate.textContent = (+s.rate_target ? (+s.rate_target).toFixed(1) + 'x' : '—');
+  const c = s.course || {};
+  const sec = $('#sbSect');
+  /* 驱动没上报课程统计时别显示“0 / 0 节”，那看着像坏了 */
+  if (sec) sec.textContent = (c.sections_total || 0) > 0
+    ? ((c.sections_done || 0) + ' / ' + c.sections_total + ' 节') : '—';
+  const tm = $('#sbTime');
+  if (tm) tm.textContent = '本次 ' + fmt((s.session && s.session.elapsed_sec) || 0);
+  const rk = $('#sbRisk');
+  if (rk) rk.textContent = '风控 ' + ((s.risk && s.risk.total) || 0) + ' 次';
+  const end = $('#sbEnd');
+  if (end) end.textContent = s.paused ? '已暂停' : (s.running ? '运行中' : '未运行');
 }
 
 /* ------------------------------------------------------------
@@ -1670,17 +2016,22 @@ function renderDetail(){
           : (x.st==='done' ? ' done' : ''));
       /* 剩余时间：按平台倍速折算，让人一眼看出先刷哪门 */
       const rem = Math.max(0, (x.total||0) - x.done);
-      li.querySelector('.mini b').textContent = !x.total
-        ? (MODE==='live'
-            ? (x.done ? '已刷完 ' + x.done + ' 节' : '还没开始刷')
-            : '未接入')
-        : (rem>0 ? '剩 '+rem+' 节 · '+fmtLeft(rem*AVG_SECTION_MIN/CP.rate)
-                 : (x.done+'/'+x.total+' 节 · 齐了'));
+      /* 一行只留一个状态词：右侧 .st 已经写了"待刷/播放中/齐了"，
+         左下角再写"还没开始刷"是同一句话说两遍（2026-10-26 精简） */
+      const _mTxt = !x.total ? '' : (rem>0
+        ? '剩 '+rem+' 节 · '+fmtLeft(rem*AVG_SECTION_MIN/CP.rate)
+        : (x.done+'/'+x.total+' 节 · 齐了'));
+      li.querySelector('.mini b').textContent = _mTxt;
+      li.querySelector('.mini').hidden = !_mTxt;
       const stEl = li.querySelector('.st');
       /* 当前课的灯跟主状态走：驱动停了就不能给绿色"已停止" */
       const runningNow = isRunning && V && V.s && V.s.running && !liveDead();
-      stEl.textContent = isRunning ? playWord(V) : (STATE_W[x.st]||'待刷');
-      stEl.className = 'st ' + (isRunning ? (runningNow ? 'running' : 'off') : x.st);
+      const _w = isRunning ? playWord(V) : (STATE_W[x.st]||'待刷');
+      stEl.textContent = _w;
+      /* “没有视频/等待中/加载中”也算 running，但那是没在播，涂绿会读成"一切正常"
+         —— 绿色只留给真在推进的状态（Codex：语义色只给有意义的含义） */
+      const _noPlay = /没有视频|等待中|加载中|画面卡住|本节播完/.test(_w);
+      stEl.className = 'st ' + (isRunning ? (runningNow && !_noPlay ? 'running' : 'off') : x.st);
       li.onclick = ()=>{
         if (CP.planned){ toast('「'+CP.name+'」下一批接入'); return; }
         selCourse = x; dTab = 'course'; renderDetail();
@@ -2285,7 +2636,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.5.0';
+const VER = '1.6.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -2408,7 +2759,9 @@ function fitWorkspace(){
      实测 1440×900 下文档高 902 > 视口 900 → 整页能滚 2px，滚动条一闪很廉价。 */
   const _gtop = grid.getBoundingClientRect().top;
   const _gpadB = parseFloat(getComputedStyle(appEl).paddingBottom) || 26;
-  const cap = Math.max(400, Math.floor(innerHeight - (_gtop > 0 ? _gtop : 96) - _gpadB));
+  const _sbEl = document.getElementById('statusBar');
+  const _sbH = _sbEl ? (_sbEl.offsetHeight + 14) : 0;   /* 底栏 + 它的上边距 */
+  const cap = Math.max(400, Math.floor(innerHeight - (_gtop > 0 ? _gtop : 96) - _gpadB - _sbH));
   if (innerWidth !== lastW || !lastNat){
     const now = performance.now();
     if (now - lastNatT < 120){
@@ -2451,6 +2804,8 @@ addEventListener('resize', fitSoon);
 
 /* 右侧列表滚动时重算"还有更多"渐隐（列表元素是常驻的，监听挂一次就够） */
 $('#dList').addEventListener('scroll', e=>markScroll(e.currentTarget), {passive:true});
+$('#topManual').addEventListener('click', ()=>setDT('tasks'));
+$('#topRisk').addEventListener('click', ()=>setDT('risk'));
 addEventListener('resize', ()=>markScroll($('#dList')));
 
 /* ---------- 小窗（置顶） ---------- */
