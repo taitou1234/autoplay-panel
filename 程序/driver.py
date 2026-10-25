@@ -996,6 +996,7 @@ def _mark_advance():
     _LOOP["advance_need_play"] = True
     _LOOP.pop("pending_done_since", None)
     _LOOP.pop("_vid_n", None)
+    _LOOP.pop("_task_tried", None)
 
 
 BACKFILL_LIMIT = 5      # 一轮里最多回头补几个节
@@ -1058,6 +1059,29 @@ def _try_backfill(cdp):
     log("[补刷] 回头补刷漏掉的节:", name)
     emit("回头补刷:" + name)
     return name
+
+
+def _try_next_task(cdp):
+    """本节顶部有「1 / 2 / 3」任务点标签时，点下一个还没完成的那个。
+
+    学习通有的节把多个任务点做成顶部切换标签，点了才加载、才认时长；
+    光等视频播完永远刷不满（目录上一直挂「还剩 1 个任务点」）。
+    只在「本节视频都播完、平台还不认这节完成」时才调；找不到就返回空串，不影响翻页。
+    """
+    js = getattr(ADP, "NEXT_TASK_JS", "") if ADP else ""
+    if not js:
+        return ""
+    try:
+        r = cdp.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
+        c2 = r and r.get("result", {}).get("value")
+    except Exception:
+        return ""
+    if not (c2 and c2.get("x")):
+        return ""
+    click(cdp, c2["x"], c2["y"])
+    log("[任务点] 切到本节下一个任务点:", c2.get("info"))
+    emit("切到本节下一个任务点")
+    return c2.get("info") or "task"
 
 
 def schedule_rest(kind="section"):
@@ -2316,16 +2340,17 @@ def main():
                     pass
             if _cands:
                 # 同一个 <video> 会被好几层同源 iframe 各报一遍（外层 frame 也能查到内层 DOM）。
-                # 按视频地址去重 —— 否则「3 个视频帧」其实是同一个视频的三份影子，
-                # 「全部播完才翻页」会被影子拖着，日志里也看着像出了大事。
-                _seen_src = set()
+                # 按元素身份证（STATUS_JS 里打在 video 元素上的 __cx_uid）去重 —— 同元素同号、
+                # 不同元素不同号。同一页真挂着 3 个任务点的话，3 个号会都留着，一个都不能少；
+                # 只是同一个视频的 3 份影子时，合并成 1 个，别再被影子拖着。
+                _seen_uid = set()
                 _uniq = []
                 for _c9 in _cands:
-                    _s9 = (_c9[1].get("src") or "").strip()
-                    if _s9 and _s9 in _seen_src:
-                        continue
-                    if _s9:
-                        _seen_src.add(_s9)
+                    _u9 = (_c9[1].get("vid") or "").strip()
+                    if _u9:
+                        if _u9 in _seen_uid:
+                            continue
+                        _seen_uid.add(_u9)
                     _uniq.append(_c9)
                 _cands = _uniq
                 # 挑主视频：优先沿用上一轮那个（还在播），避免每轮换 frame 导致「两个视频跳来跳去」
@@ -2890,8 +2915,17 @@ def main():
                             _LOOP["pending_done_since"] = time.time()
                             _go = False
                             log("[多视频] 视频都播完了但平台没确认整节完成，等 20 秒看有没有别的任务点")
+                        elif time.time() - _pd >= 20:
+                            # 等够了还不认：顶部要是挂着「1 / 2 / 3」任务点标签，点下一个继续刷
+                            if (not _LOOP.get("_task_tried")) and _try_next_task(cdp):
+                                _LOOP["_task_tried"] = True
+                                _LOOP.pop("pending_done_since", None)
+                                _mark_advance()
+                                _go = False
+                            else:
+                                _go = True
                         else:
-                            _go = time.time() - _pd >= 20
+                            _go = False
                     else:
                         _go = False
                     if _go:

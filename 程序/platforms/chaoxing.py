@@ -77,6 +77,15 @@ STATUS_JS = r"""
        || document.querySelector('video');
   if (!v) return null;
   var d = Math.round(v.duration || 0), t = Math.round(v.currentTime || 0);
+  // 给这个 <video> 元素发一个一次性身份证（存在元素自身属性上）。
+  // 学习通的播放器嵌在多层同源 iframe 里，外层 frame 的 querySelector 也能查到内层那个 video，
+  // 于是「同一页 3 个视频帧」可能其实是同一个元素的 3 份影子。属性挂在 DOM 上，
+  // 不同 frame 读同一个元素拿到同一个号，不同元素拿到不同号 —— 靠它去重才准。
+  var uid = '';
+  try {
+    if (!v.__cx_uid) v.__cx_uid = 'v' + Math.random().toString(36).slice(2, 8);
+    uid = v.__cx_uid;
+  } catch (e) {}
   var sig = '';
   try {
     var u = (window.top && window.top.location) ? window.top.location.href : location.href;
@@ -90,7 +99,9 @@ STATUS_JS = r"""
     rate: v.playbackRate || 1,
     muted: !!v.muted,
     // 同一个 <video> 会被好几层同源 iframe 各报一遍（外层 frame 也能查到内层 DOM），
-    // 带上视频地址尾部，driver 靠它去重，别把同一个视频当成两个任务点在等。
+    // vid 是元素身份证（同元素同号、不同元素不同号），driver 靠它去重；
+    // src 只用来在日志里认人。
+    vid: uid,
     src: (v.currentSrc || v.src || '').slice(-70),
     sig: sig,
     hash: location.hash || '',
@@ -383,6 +394,41 @@ CLICK_VIDEO_JS = r"""
 })()
 """
 
+# 本节顶部把多个任务点做成「1 / 2 / 3」切换标签的，点下一个还没完成的那一个。
+# 有的节任务点不是一次全挂出来，点了标签才加载视频 —— 那种节光等视频播完永远刷不满。
+# 只在「视频都播完了、平台还不认这节完成」时才调，找不到就返回 null，不影响正常翻页。
+NEXT_TASK_JS = r"""
+(function(){
+  function c(e){
+    try { e.scrollIntoView({block: 'center'}); } catch (x) {}
+    var r = e.getBoundingClientRect();
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  }
+  var tabs = [].slice.call(document.querySelectorAll(
+    '.prev_ul li, .switch_absolute li, .tab_li, .chapter_tab li, .prev_next li, .task_point li, .ans-attach-ct .tab'));
+  for (var i = 0; i < tabs.length; i++) {
+    var e = tabs[i];
+    if (!e.offsetParent) continue;
+    if (e.getBoundingClientRect().width <= 0) continue;
+    var cls = e.className || '';
+    if (/active|current/i.test(cls)) continue;                 // 已经是当前任务点
+    if (/complete|finish|done/i.test(cls)) continue;           // 已完成
+    var em = e.querySelector('span.icon em');
+    if (em && /blank|complete|finish|done/i.test(em.className || '')) continue;
+    var k = e.querySelector('input.knowledgeJobCount, input.jobUnfinishCount');
+    if (k) {
+      var kv = parseInt(k.value || '0', 10);
+      if (!isNaN(kv) && kv === 0) continue;                    // 这处没有未完成任务
+    }
+    var txt = (e.innerText || '').replace(/\s+/g, '');
+    if (!txt || txt.length > 10) continue;                     // 太长的不像任务点标签
+    if (/测验|作业|考试|测试|问卷|调查/.test(txt)) continue;      // 测验作业不自动点
+    var p = c(e); p.info = 'task-tab:' + txt; return p;
+  }
+  return null;
+})()
+"""
+
 # 阅读类任务（拓展阅读/文档）：不需要翻页——阅读容器整体是一个超长滚动文档。
 # 任务点的授予条件：滚到过底部 + 累计阅读时长。滚到底用直接 scrollTop 赋值（smooth 不生效）。
 SCROLL_PDF_JS = r"""
@@ -539,6 +585,7 @@ class ChaoxingAdapter(Adapter):
     MEMORY_JS = MEMORY_JS
     NEXT_JS = NEXT_JS
     BACKFILL_JS = BACKFILL_JS
+    NEXT_TASK_JS = NEXT_TASK_JS
     CLICK_VIDEO_JS = CLICK_VIDEO_JS
     CLICK_FIRST_SECTION_JS = CLICK_FIRST_SECTION_JS
     PROMPT_JS = PROMPT_JS
