@@ -140,6 +140,66 @@ def main():
     p3 = os.stat(driver.PERSIST_PATH).st_mtime_ns
     check("进度文件换小节会重写", p3 != p2, "%s/%s" % (p3, p2))
 
+    # ---- 6.5) 开场自动续接：只做一次、看页面目录、你一动就收手 ----
+    class ResumeCDP(object):
+        def __init__(self, act_age=1e9, coord=None):
+            self.act_age = act_age
+            self.coord = coord
+            self.calls = []
+
+        def call(self, method, params=None, timeout=25):
+            e = (params or {}).get("expression", "")
+            self.calls.append(e[:24])
+            if "__AP_HOOK" in e:                       # PROBE_JS：问"你多久前动过"
+                act = 0
+                if self.act_age < 900:
+                    act = int((time.time() - self.act_age) * 1000)
+                return {"result": {"value": json.dumps({"vis": "visible", "act": act})}}
+            return {"result": {"value": self.coord}}
+
+    clicked = []
+    real_click = driver.click
+    driver.click = lambda c, x, y: clicked.append((x, y))
+    try:
+        # A 当前节没刷完 → 就地继续，不点任何东西
+        driver._RESUME.update({"done": False, "since": 0.0})
+        driver._LOOP["memory"] = {"current": "1.1 绪论", "current_done": False,
+                                  "sections": []}
+        clicked.clear()
+        driver.resume_once(ResumeCDP(), {"paused": False})
+        check("当前节未完成 → 不点、就地继续",
+              driver._RESUME["done"] is True and not clicked, clicked)
+
+        # B 当前节已完成 → 往前点一格
+        driver._RESUME.update({"done": False, "since": 0.0})
+        driver._LOOP["memory"] = {"current": "1.1 绪论", "current_done": True,
+                                  "sections": []}
+        clicked.clear()
+        driver._LOOP.pop("advance_ts", None)
+        driver.resume_once(ResumeCDP(coord={"x": 12.5, "y": 33.5}), {"paused": False})
+        check("当前节已完成 → 往前点一格", clicked == [(12.5, 33.5)], clicked)
+        check("续接后算了下一个动作的时间",
+              (driver._LOOP.get("advance_ts") or 0) > 0)
+
+        # C 你正在动这个页面 → 立刻收手
+        driver._RESUME.update({"done": False, "since": 0.0})
+        driver._LOOP["memory"] = {"current": "1.1 绪论", "current_done": True,
+                                  "sections": []}
+        clicked.clear()
+        driver.resume_once(ResumeCDP(act_age=3, coord={"x": 1, "y": 1}), {"paused": False})
+        check("检测到你在操作 → 放弃自动续接",
+              driver._RESUME["done"] is True and not clicked, clicked)
+
+        # D 等不到视频/目录 → 90 秒后放弃，不会几分钟后突然跳一下
+        driver._RESUME.update({"done": False, "since": 0.0})
+        driver._LOOP["memory"] = {"current": "", "current_done": False, "sections": []}
+        driver._RESUME["since"] = time.time() - 91
+        driver.resume_once(ResumeCDP(), None)
+        check("90 秒等不到页面 → 放弃", driver._RESUME["done"] is True)
+    finally:
+        driver.click = real_click
+        driver._RESUME.update({"done": True, "since": 0.0})
+
     # ---- 7) 暂停状态在复活后要继承（用户亲手启动则不继承）----
     ctl = os.path.join(tmp, "control.json")
     driver.CONTROL_PATH = ctl
@@ -201,6 +261,31 @@ def main():
         print("FAIL  换倍速时先删旧注册")
     driver._LOOP.pop("_rate_pushed", None)
     driver._LOOP.pop("_rate_script_id", None)
+
+    # ---- 7.5) 开机挑页：启动器说"上次刷它"时，同分也要赢 ----
+    real_tabs, real_vis = driver._page_tabs, driver.tab_visible
+    real_status = driver.STATUS_PATH
+    try:
+        driver.STATUS_PATH = os.path.join(tmp, "status_empty.json")
+        driver._page_tabs = lambda: [
+            {"id": "a", "url": "https://www.uooc.net.cn/league/union",
+             "webSocketDebuggerUrl": "ws://x/a"},
+            {"id": "b", "url": "https://mooc1.chaoxing.com/mycourse/studentstudy?courseId=1",
+             "webSocketDebuggerUrl": "ws://x/b"},
+        ]
+        driver.tab_visible = lambda t: False
+        os.environ.pop("AUTOPLAY_LAUNCH_KEY", None)
+        os.environ["AUTOPLAY_RESTORE_KEY"] = "uooc"
+        t = driver.first_target()
+        check("恢复标记能压过'课页'的天然优势", (t or {}).get("id") == "a", (t or {}).get("id"))
+        os.environ.pop("AUTOPLAY_RESTORE_KEY", None)
+        os.environ["AUTOPLAY_LAUNCH_KEY"] = "uooc"
+        t2 = driver.first_target()
+        check("显式点过的平台仍然优先", (t2 or {}).get("id") == "a", (t2 or {}).get("id"))
+        os.environ.pop("AUTOPLAY_LAUNCH_KEY", None)
+    finally:
+        driver._page_tabs, driver.tab_visible = real_tabs, real_vis
+        driver.STATUS_PATH = real_status
 
     # ---- 8) 认出的课名要顺手补进 courses.json 名册（以前只有读没有写）----
     tmp2 = tempfile.mkdtemp(prefix="drvcourses-")

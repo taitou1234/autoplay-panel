@@ -278,6 +278,63 @@ def emit(action):
     _LOOP["last_action_ts"] = time.time()
 
 
+# 开场自动续接（用户 2026-10-25 要求：从没刷完的地方继续）
+# 只在新会话做一次，做成之后再不插手，之后完全跟随页面。
+_RESUME = {"done": True, "since": 0.0}
+
+
+def resume_once(cdp, st):
+    """开场自动续接：这一节没刷完就就地继续，刷完了就往前点一格。
+
+    判定一律以页面目录为准（MEMORY_JS 的 done），不看本地记忆 —— 本地会过期，
+    平台才是真相。三道闸防止"把你拽回旧位置"（那是 2026-10-24 撤掉的旧行为）：
+      · 只做一次，做完永不插手；
+      · 你 15 秒内在这一页动过鼠标/键盘 → 立刻放弃；
+      · 90 秒内等不到目录/没有视频 → 放弃。
+    """
+    if _RESUME["done"]:
+        return
+    now = time.time()
+    if not _RESUME["since"]:
+        _RESUME["since"] = now
+    if _CTL["paused"] or st is None:
+        if now - _RESUME["since"] > 90:
+            _RESUME["done"] = True
+            log("[续接] 等太久没看到视频，放弃自动续接")
+        return
+    mem = _LOOP.get("memory") or {}
+    cur = mem.get("current") or ""
+    if not cur:
+        if now - _RESUME["since"] > 90:
+            _RESUME["done"] = True
+        return
+    if self_activity(cdp) < 15:
+        _RESUME["done"] = True
+        log("[续接] 你正在动这个页面，跳过自动续接")
+        return
+    if not mem.get("current_done"):
+        _RESUME["done"] = True
+        emit("从「%s」就地继续" % cur)
+        log("[续接] 当前节还没刷完，就地继续:", cur)
+        return
+    _RESUME["done"] = True
+    try:
+        r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+        coord = r and r.get("result", {}).get("value")
+        if coord and coord.get("x"):
+            click(cdp, coord["x"], coord["y"])
+            _LOOP["advance_ts"] = time.time()
+            emit("上一节已完成，跳到下一个没做完的")
+            log("[续接] 当前节已完成，往前跳:", coord.get("info"))
+        else:
+            emit("这一门能刷的都刷完了")
+            log("[续接] 当前节已完成，但找不到下一个未完成的小节")
+            push("这门刷完了", "「%s」没有剩下可刷的小节了，换一门课吧。" % cur,
+                 level="info")
+    except Exception as e:
+        log("[续接] 往前跳失败:", e)
+
+
 # ---- 播放真相 -----------------------------------------------------------------
 # `paused` 和 `playbackRate` 都会撒谎：视频元素可以 paused=false、rate=1.5，
 # 实际 currentTime 一秒都不走（媒体管线卡死时就是这样）。唯一可信的证据是
@@ -340,6 +397,9 @@ def write_status(extra=None):
         "loop": _LOOP["n"],
         "connected": _LOOP.get("connected", False),
         "tab_url": _LOOP.get("tab_url", ""),
+        # 完整地址（不截断）：启动器靠它把上次那一节原样打开。
+        # studentstudy 带着 chapterId/courseId/clazzid 三个参数，120 字符会被截坏。
+        "tab_url_full": _LOOP.get("tab_url_full", ""),
         "platform": _LOOP.get("platform", (ADP.name if ADP else "")),
         "platform_key": _LOOP.get("platform_key", ""),
         "tabs": _LOOP.get("tabs", {}),
@@ -1477,6 +1537,7 @@ def first_target():
       页面类型：is_brush（真在课页）= 3 分，该平台其他页面 = 1 分；
       同分再看：+4 用户双击启动明确点过的平台（环境变量 AUTOPLAY_LAUNCH_KEY）；
                 +3 上次开机刷的平台（status.json 里的 platform_key）；
+                +4 启动器按"上次刷的那家"恢复（环境变量 AUTOPLAY_RESTORE_KEY）；
                 +1/0 眼前可见探针 —— 只作最后决胜，不当主裁判。
     选谁必须写日志，让用户能看懂“为什么接了它”。
 
@@ -1488,6 +1549,8 @@ def first_target():
         return None
     launch_key = (os.environ.get("AUTOPLAY_LAUNCH_KEY") or "").strip().lower()
     launch_name = get_by_key(launch_key) if launch_key else None
+    # 启动器按"上次刷的那家"恢复时会给这个变量：同分情况下它必须赢
+    restore_key = (os.environ.get("AUTOPLAY_RESTORE_KEY") or "").strip().lower()
     last_key = ""
     try:
         with open(STATUS_PATH, "r", encoding="utf-8") as f:
@@ -1506,6 +1569,9 @@ def first_target():
         if launch_key and k == launch_key:
             s += 4
             why += "·你点过它"
+        if restore_key and k == restore_key:
+            s += 4
+            why += "·上次就在刷它"
         if last_key and k == last_key:
             s += 3
             why += "·上次刷它"
@@ -1610,10 +1676,13 @@ def main():
         adp = get_adapter(t.get("url")) or get_by_key(_LOOP.get("platform_key") or "chaoxing")
         _bind_adapter(adp)
         _LOOP["tab_url"] = (t.get("url") or "")[:120]
+        _LOOP["tab_url_full"] = t.get("url") or ""
         _LOOP["target_id"] = t.get("id")
         _LOOP["platform"] = adp.name
         _LOOP["platform_key"] = key_of(adp)
         _LOOP["vid_ctx"] = None
+        _RESUME["done"] = False          # 新会话：允许做一次开场续接
+        _RESUME["since"] = 0.0
         # 换了标签页/平台，页面里的 __CX_RATE 和注入注册都跟着新文档走，旧的作废：
         # 清掉标记让主循环下一轮重新下发倍速（2026-10-25）。
         _LOOP.pop("_rate_pushed", None)
@@ -2753,6 +2822,8 @@ def main():
                                 _LOOP.get("failures", {}))
             except Exception:
                 pass
+            resume_once(cdp, st)
+
             if (not _LOOP.get("resume_checked")) and st and (not _CTL["paused"]):
                 _LOOP["resume_checked"] = True
                 _LOOP["verify"] = None
@@ -2803,6 +2874,7 @@ def main():
                     _LOOP["connected"] = True
                     _LOOP["reconn_fail"] = 0
                     _LOOP["tab_url"] = (t.get("url") or "")[:120]
+                    _LOOP["tab_url_full"] = t.get("url") or ""
                     _LOOP["target_id"] = t.get("id")
                     _new = get_adapter(t.get("url"))
                     if _new is not None and (ADP is None or _new.name != ADP.name):

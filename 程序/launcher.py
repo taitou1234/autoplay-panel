@@ -98,7 +98,35 @@ def _write_port_file(port):
         pass
 
 
-def ensure_browser(platform="uooc"):
+def _url_is_platform(url, key):
+    """这个地址是不是那家平台的（用同一份 DOMAIN 表，别另立标准）。"""
+    u = (url or "").lower()
+    return bool(u) and any(m in u for m in DOMAIN.get(key, ()))
+
+
+def last_session():
+    """上次刷的是哪家、停在哪个页面（24 小时内有心跳才算数）。
+
+    启动器靠它把"上次那一节课"原样打开，省掉"自己找课程、点进去"这几步
+    （用户 2026-10-25 要求）。太旧的记录不算 —— 学期换了、课删了就别硬跳。
+    """
+    try:
+        with open(os.path.join(sysplat.app_dir(), "status.json"), "r", encoding="utf-8") as f:
+            st = json.load(f) or {}
+    except Exception:
+        return "", ""
+    key = (st.get("platform_key") or "").strip().lower()
+    url = (st.get("tab_url_full") or "").strip()
+    try:
+        ts = float(st.get("ts") or 0)
+    except Exception:
+        ts = 0
+    if key in HOME_URL and url and (time.time() - ts) < 24 * 3600:
+        return key, url
+    return "", ""
+
+
+def ensure_browser(platform=None, restore=True):
     """把调试实例拉起来，保证你点的那家平台首页开着。
 
     2026-10-24 起不再自动补开另一家的首页：以前"缺哪个补哪个"，
@@ -111,7 +139,22 @@ def ensure_browser(platform="uooc"):
       1) 写进环境变量 AUTOPLAY_CDP_PORT —— 看板、驱动、看门狗全部跟着用；
       2) 写进「程序」目录的 cdp-port.txt —— 一键刷课脚本和诊断脚本读它。
     """
-    first = HOME_URL.get(platform, HOME_URL["uooc"])
+    # 优先级：命令行显式点过的平台 > 上次刷的那家（含那一页）> 优课首页
+    restored = ""
+    if restore and platform not in HOME_URL:
+        _k, _u = last_session()
+        if _k:
+            platform, restored = _k, _u
+    platform = platform if platform in HOME_URL else "uooc"
+    if not restored:
+        restored = HOME_URL[platform]
+    os.environ["AUTOPLAY_PLATFORM"] = platform
+    if restored != HOME_URL[platform]:
+        # 驱动开机挑页时按这个加分：恢复的那家必须优先，别又去打分猜
+        os.environ["AUTOPLAY_RESTORE_KEY"] = platform
+    else:
+        os.environ.pop("AUTOPLAY_RESTORE_KEY", None)
+    first = restored
 
     # 优先级：环境变量 > 上次记录的 cdp-port.txt > 默认 9222。
     # “补开浏览器”这类二次调用（.command 的已运行分支/诊断脚本）多半不带
@@ -172,9 +215,22 @@ def ensure_browser(platform="uooc"):
         else:
             print("[浏览器] 调试端口没起来（可能被安全软件拦了）", flush=True)
             return False
-    # 端口就绪后保证“用户点的那家”有标签页；另一家不补开，切换时驱动自己开
+    # 端口就绪后：先把"上次那一页"开出来（打不开就退到那家首页），
+    # 另一家也顺手开个首页备用 —— 临时换家点一下就能用，不用自己找
+    # （用户 2026-10-25 要求：1 两家都开 2 记住上次那家 3 恢复到那节课）。
     if not has_platform(platform, port):
-        open_tab(HOME_URL[platform], port)
+        opened = False
+        if restored != HOME_URL[platform] and _url_is_platform(restored, platform):
+            opened = open_tab(restored, port)
+            if opened:
+                print("[浏览器] 已恢复到上次那一页", flush=True)
+            else:
+                print("[浏览器] 上次那一页打不开，退回平台首页", flush=True)
+        if not opened:
+            open_tab(HOME_URL[platform], port)
+    for _k in HOME_URL:
+        if _k != platform and not has_platform(_k, port):
+            open_tab(HOME_URL[_k], port)
     return True
 
 
@@ -210,7 +266,8 @@ def main():
         os.environ.pop("AUTOPLAY_LAUNCH_KEY", None)
 
     if "--no-browser" not in args:
-        ensure_browser(platform)
+        # 显式给了 --platform 就听用户的；没给就让启动器按"上次那家"来
+        ensure_browser(platform if explicit else None)
 
     import serve
     return serve.main()
