@@ -24,6 +24,10 @@ PORT = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
 # 电脑上其他软件占用时会自动挑空闲端口，并通过环境变量把选中的端口传过来。
 HOME_URL = {"uooc": "https://www.uooc.net.cn/",
             "chaoxing": "https://mooc1.chaoxing.com/"}
+# 共用日常浏览器模式（2026-10-25）：刷课跑在用户自己的 Edge 里，书签登录都在。
+# 这种模式下"跟随你切换的标签页"必须关掉 —— 否则你随手点开一个网页，
+# 刷课就跟着跑过去，把视频丢在后台。只保留"原标签没了 → 重新接管平台标签"。
+SHARED_BROWSER = os.environ.get("AUTOPLAY_BROWSER_PROFILE", "shared").strip().lower() != "isolated"
 HERE = sysplat.app_dir()      # 数据/日志目录（打包后=exe 同级目录）
 RES = sysplat.res_dir()       # 只读资源目录（inject_*.js 等）
 STATUS_PATH = os.path.join(HERE, "status.json")
@@ -1865,7 +1869,8 @@ def main():
             cur = next((t for t in tabs if t.get("id") == cur_id), None)
             if cur is None:
                 pk = _LOOP.get("platform_key") or ""
-                t = find_tab(platform=pk) or find_tab()
+                # 共用日常浏览器时，绝不接管用户自己开的网页 —— 只找平台标签
+                t = find_tab(platform=pk) or (None if SHARED_BROWSER else find_tab())
                 if t is None:
                     _LOOP["connected"] = False
                     return
@@ -1877,7 +1882,7 @@ def main():
             # 用户跑去另一个标签页动手了 → 跟过去。
             # 判据是"那个页 15 秒内有过鼠标/键盘"，而且要明显比当前页新。
             # 只看 visibilityState 不行：调试实例开两个窗口时两边都报 visible。
-            if time.time() - _LOOP.get("_follow_switch_ts", 0) > 20:
+            if not SHARED_BROWSER and time.time() - _LOOP.get("_follow_switch_ts", 0) > 20:
                 mine = self_activity(cdp)
                 best, best_age = None, 1e9
                 for t in tabs:

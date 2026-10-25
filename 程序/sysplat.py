@@ -370,7 +370,7 @@ def find_chrome():
 
 
 def default_profile_dir(home=None):
-    """调试专用浏览器配置目录（与用户日常配置隔离）。"""
+    """独立调试浏览器配置目录（书签/登录/扩展都为空）——隔离模式才用。"""
     base = home or os.path.expanduser("~")
     if IS_WIN:
         root = os.environ.get("LOCALAPPDATA") or os.path.join(base, "AppData", "Local")
@@ -381,8 +381,134 @@ def default_profile_dir(home=None):
     return os.path.join(root, "autoplay-debug-profile")
 
 
+def user_profile_dir(exe=None):
+    """用户日常那份浏览器配置：书签、登录、扩展、密码全在里面。
+
+    2026-10-25 用户要求：刷课就用他自己的浏览器，不许再另起一个空白实例。
+    以前默认开独立配置，结果点 Dock 图标进的是空窗口（没有书签、没有登录），
+    而且它是当时唯一的浏览器进程，Dock 一切就被它接管，日常没法用。
+    """
+    exe = exe or find_edge() or find_chrome() or ""
+    is_edge = "edge" in exe.lower()
+    base = os.path.expanduser("~")
+    if IS_WIN:
+        root = os.environ.get("LOCALAPPDATA") or os.path.join(base, "AppData", "Local")
+        return os.path.join(root, "Microsoft" if is_edge else "Google",
+                            "Edge" if is_edge else "Chrome", "User Data")
+    if IS_MAC:
+        root = os.path.join(base, "Library", "Application Support")
+        return os.path.join(root, "Microsoft Edge" if is_edge else "Google Chrome")
+    root = os.environ.get("XDG_DATA_HOME") or os.path.join(base, ".local", "share")
+    return os.path.join(root, "microsoft-edge" if is_edge else "google-chrome")
+
+
+def browser_running(exe=None):
+    """这个浏览器现在有没有在跑。"""
+    exe = exe or find_edge() or find_chrome()
+    if not exe:
+        return False
+    try:
+        if IS_WIN:
+            out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq %s" % os.path.basename(exe)],
+                                 capture_output=True, text=True, timeout=10).stdout or ""
+            return os.path.basename(exe).lower() in out.lower()
+        r = subprocess.run(["pgrep", "-f", exe], capture_output=True, text=True, timeout=10)
+        return r.returncode == 0 and bool((r.stdout or "").strip())
+    except Exception:
+        return False
+
+
+def quit_browser_gracefully(exe=None, wait=12.0):
+    """请浏览器体面退出（正常退出会存会话，重开自动恢复标签，不丢页面）。"""
+    exe = exe or find_edge() or find_chrome()
+    if not exe or not browser_running(exe):
+        return True
+    try:
+        if IS_MAC:
+            name = "Microsoft Edge" if "edge" in exe.lower() else "Google Chrome"
+            subprocess.run(["osascript", "-e", 'tell application "%s" to quit' % name],
+                           capture_output=True, timeout=20)
+        elif IS_WIN:
+            subprocess.run(["taskkill", "/IM", os.path.basename(exe)],
+                           capture_output=True, timeout=20)
+        else:
+            subprocess.run(["pkill", "-f", exe], capture_output=True, timeout=20)
+    except Exception:
+        pass
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        if not browser_running(exe):
+            return True
+        time.sleep(0.5)
+    return not browser_running(exe)
+
+
+# 拷配置时跳过的东西：纯缓存，几百兆，抄过去没意义还慢
+_SEED_SKIP_DIRS = {
+    "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache",
+    "DawnWebGPUCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache",
+    "Service Worker", "Crashpad", "BrowserMetrics", "Segmentation Platform",
+    "component_crx_cache", "extensions_crx_cache", "Snapshots",
+    "OptimizationHints", "Safe Browsing", "ShaderCache2",
+}
+_SEED_SKIP_FILES = {"SingletonLock", "SingletonCookie", "SingletonSocket",
+                    "DevToolsActivePort", "lockfile", "BrowserMetrics-spare.pma"}
+
+_SEED_MARK = ".seeded-from-user"
+
+
+def seed_profile_from_user(profile=None, exe=None):
+    """把用户自己那份浏览器配置（书签/密码/扩展/登录）拷一份到刷课专用目录。
+
+    为什么不能直接用默认配置目录开调试端口：Chromium 136+ 出于安全（防偷 cookie）
+    对"默认 user-data-dir"一律不开 --remote-debugging-port —— 实测浏览器起来了、
+    端口永远不监听。所以只能拷一份过来用，打开看到的就是他熟悉的那套书签和登录。
+    只拷一次：目录里有 .seeded-from-user 标记就跳过。
+    """
+    profile = profile or default_profile_dir()
+    src = user_profile_dir(exe)
+    if not src or not os.path.isdir(src):
+        return False
+    if os.path.exists(os.path.join(profile, _SEED_MARK)):
+        return True
+    if os.path.isdir(os.path.join(profile, "Default")):
+        return False                       # 已经有自己的数据，别覆盖用户的东西
+    os.makedirs(profile, exist_ok=True)
+    n = 0
+    for root, dirs, files in os.walk(src):
+        dirs[:] = [d for d in dirs if d not in _SEED_SKIP_DIRS]
+        rel = os.path.relpath(root, src)
+        dst = profile if rel == "." else os.path.join(profile, rel)
+        try:
+            os.makedirs(dst, exist_ok=True)
+        except Exception:
+            continue
+        for fn in files:
+            if fn in _SEED_SKIP_FILES:
+                continue
+            try:
+                shutil.copy2(os.path.join(root, fn), os.path.join(dst, fn))
+                n += 1
+            except Exception:
+                pass
+    try:
+        with open(os.path.join(profile, _SEED_MARK), "w", encoding="utf-8") as f:
+            f.write("%s\n%d files\n" % (src, n))
+    except Exception:
+        pass
+    return n > 0
+
+
+def browser_profile_mode():
+    """shared（默认，刷课用你配置的副本）= 要空配置请设 AUTOPLAY_BROWSER_PROFILE=isolated。"""
+    return os.environ.get("AUTOPLAY_BROWSER_PROFILE", "shared").strip().lower()
+
+
 def launch_browser(url, port=9222, profile=None, exe=None, size=None):
-    """用调试端口拉起一个独立配置的浏览器，返回子进程（失败返回 None）。
+    """用调试端口拉起浏览器，返回子进程（失败返回 None）。
+
+    默认用"你配置的副本"当刷课浏览器（书签/登录/扩展都在），
+    设 AUTOPLAY_BROWSER_PROFILE=isolated 才用全空配置。
 
     size 给 "宽,高"（如 "1440,900"）。不指定时 Chromium 会用一个很怪的默认尺寸
     （或者沿用 profile 里上次的残留），第一次打开会难看得多。
@@ -391,6 +517,8 @@ def launch_browser(url, port=9222, profile=None, exe=None, size=None):
     if not exe:
         return None
     profile = profile or default_profile_dir()
+    if browser_profile_mode() != "isolated":
+        seed_profile_from_user(profile, exe)
     os.makedirs(profile, exist_ok=True)
     # 13 寸 MacBook 逻辑分辨率约 1440×900，给 1360×860 才不会顶到屏幕边缘
     size = size or os.environ.get("AUTOPLAY_WINDOW", "1360,860")
@@ -406,10 +534,10 @@ def launch_browser(url, port=9222, profile=None, exe=None, size=None):
             "--window-size=%s" % size,
             "--window-position=60,40",
             "--no-first-run", "--no-default-browser-check",
-            "--disable-background-timer-throttling",
-            "--disable-backgrounding-occluded-windows",
-            "--disable-renderer-backgrounding",
-            "--disable-features=Translate,WebContentsOcclusion,CalculateNativeWinOcclusion", url]
+             "--disable-background-timer-throttling",
+             "--disable-backgrounding-occluded-windows",
+             "--disable-renderer-backgrounding",
+             "--disable-features=Translate,WebContentsOcclusion,CalculateNativeWinOcclusion", url]
     kw = {}
     if IS_WIN:
         kw["creationflags"] = 0x00000008  # DETACHED_PROCESS

@@ -232,9 +232,14 @@ def ensure_browser(platform=None, restore=True):
         if not exe:
             print("[浏览器] 没找到 Edge/Chrome，请先安装 Microsoft Edge", flush=True)
             return False
-        print("[浏览器] 启动调试实例: %s" % exe, flush=True)
+        if sysplat.browser_profile_mode() == "isolated":
+            print("[浏览器] 启动独立调试实例（空配置，隔离模式）: %s" % exe, flush=True)
+        else:
+            # 共用模式：用你日常浏览器的配置副本（书签/登录/扩展都在），
+            # 因为 Chromium 136+ 不给默认配置目录开调试端口（安全限制）。
+            print("[浏览器] 启动调试实例（用你浏览器配置的副本）: %s" % exe, flush=True)
         sysplat.launch_browser(first, port=port)
-        for _ in range(40):
+        for _ in range(80):
             time.sleep(0.5)
             if debug_up(port):
                 print("[浏览器] 调试端口已就绪", flush=True)
