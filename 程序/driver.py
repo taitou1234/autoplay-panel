@@ -1001,6 +1001,29 @@ def _mark_advance():
 BACKFILL_LIMIT = 5      # 一轮里最多回头补几个节
 
 
+def _decide_move_on(fin_mode, confirm_now, vid_list, ratio_now, ended):
+    """这一节能不能翻页。返回 (能不能走, 是否全播完, 最短进度, 有效视频列表)。
+
+    关键：一个知识点可能挂多个视频任务点（学习通目录上标「1」「2」，比如 8.1 / 12.5）。
+    只要**有一个还没播完**就不能走，否则那一个任务点永远刷不到，整节卡在「还剩 1 个任务点」。
+    平台已经确认整节完成（confirm_now）时无条件放行 —— 那是平台说了算。
+    """
+    vlist = [x for x in (vid_list or []) if (x.get("d") or 0) > 0]
+    all_ended = all(x.get("ended") for x in vlist) if vlist else bool(ended)
+    try:
+        min_ratio = (min(min(1.0, (x.get("t") or 0) / float(x["d"])) for x in vlist)
+                     if vlist else ratio_now)
+    except Exception:
+        min_ratio = ratio_now
+    if confirm_now:
+        move_on = True
+    elif fin_mode == "skip":
+        move_on = min_ratio >= 0.9
+    else:
+        move_on = all_ended
+    return move_on, all_ended, min_ratio, vlist
+
+
 def _try_backfill(cdp):
     """往后没有"下一节"了，就回头补目录里最早一个还没完成的小节。
 
@@ -2318,14 +2341,15 @@ def main():
                                 except Exception:
                                     pass
                 if len(_cands) > 1:
-                    # 多视频帧是异常现场，记一笔（只在这个数量变化时记，别每轮刷屏）
-                    _mk = tuple((c[1].get("t"), c[1].get("d")) for c in _cands)
+                    # 多视频帧是异常现场，记一笔。判重只看「帧数 + 各自时长」——
+                    # 带上 t 的话每秒都在变，日志会被刷屏。
+                    _mk = tuple(sorted((c[1].get("d") or 0) for c in _cands))
                     if _LOOP.get("_multi_vid") != _mk:
                         _LOOP["_multi_vid"] = _mk
-                        log("[视频] 页面上有 %d 个视频帧，选中 t=%s/d=%s（其余：%s）"
-                            % (len(_cands), st.get("t"), st.get("d"),
-                               "; ".join("t=%s/d=%s" % (c[1].get("t"), c[1].get("d"))
-                                         for c in _cands if c[1] is not st)))
+                        log("[视频] 页面上有 %d 个视频帧（t/d：%s），本轮驱动 t=%s/d=%s"
+                            % (len(_cands),
+                               ", ".join("%s/%s" % (c[1].get("t"), c[1].get("d")) for c in _cands),
+                               st.get("t"), st.get("d")))
             else:
                 _LOOP.pop("_multi_vid", None)
                 _LOOP["vid_list"] = []
@@ -2813,43 +2837,12 @@ def main():
                     _ratio_now = (st.get("t") or 0) / float(st["d"])
             except Exception:
                 _ratio_now = 0.0
-            _move_on = bool(ended) or (_fin_mode == "skip" and
-                                       (_confirm_now or _ratio_now >= 0.9))
-            # 一个知识点挂多个视频任务点（学习通常见：目录上标「1」「2」，比如 8.1 / 12.5）时，
-            # 不能「第一个视频播完就走」—— 会剩一个任务点永远刷不到，整节卡在「还剩 1 个任务点」。
-            # 规则：本节所有已出现的视频都要播完；平台还没确认整节完成时再多等 20 秒，
-            # 给「第二个视频是懒加载、还没进 DOM」的情况一个出现的机会。
-            _vlist = [x for x in (_LOOP.get("vid_list") or []) if (x.get("d") or 0) > 0]
-            _all_ended = all(x.get("ended") for x in _vlist) if _vlist else bool(ended)
-            try:
-                _min_ratio = (min(min(1.0, (x.get("t") or 0) / float(x["d"])) for x in _vlist)
-                              if _vlist else _ratio_now)
-            except Exception:
-                _min_ratio = _ratio_now
+            _move_on, _all_ended, _min_ratio, _vlist = _decide_move_on(
+                _fin_mode, _confirm_now, _LOOP.get("vid_list"), _ratio_now, ended)
             if len(_vlist) > 1 and _LOOP.get("_vid_n") != len(_vlist):
                 _LOOP["_vid_n"] = len(_vlist)
                 log("[多视频] 本节有 %d 个视频任务点（t/d: %s）"
                     % (len(_vlist), ", ".join("%s/%s" % (x.get("t"), x.get("d")) for x in _vlist)))
-            # 一个知识点挂多个视频任务点（学习通常见：目录上标「1」「2」，比如 8.1 / 12.5）时，
-            # 不能「第一个视频播完就走」—— 会剩一个任务点永远刷不到，整节卡在「还剩 1 个任务点」。
-            # 规则：本节所有已出现的视频都要播完（skip 档是都到 90%），平台确认整节完成也放行。
-            _vlist = [x for x in (_LOOP.get("vid_list") or []) if (x.get("d") or 0) > 0]
-            _all_ended = all(x.get("ended") for x in _vlist) if _vlist else bool(ended)
-            try:
-                _min_ratio = (min(min(1.0, (x.get("t") or 0) / float(x["d"])) for x in _vlist)
-                              if _vlist else _ratio_now)
-            except Exception:
-                _min_ratio = _ratio_now
-            if len(_vlist) > 1 and _LOOP.get("_vid_n") != len(_vlist):
-                _LOOP["_vid_n"] = len(_vlist)
-                log("[多视频] 本节有 %d 个视频任务点（t/d: %s）"
-                    % (len(_vlist), ", ".join("%s/%s" % (x.get("t"), x.get("d")) for x in _vlist)))
-            if _confirm_now:
-                _move_on = True
-            elif _fin_mode == "skip":
-                _move_on = _min_ratio >= 0.9
-            else:
-                _move_on = _all_ended
             # 翻节后的“必须真播过”闸门：换节瞬间旧视频帧常常还挂在页面里
             # （ended=True, t=d），驱动会立刻又判“这节播完了”→ 再翻一次 → 原地打转/来回跳。
             # 所以翻了节就先挂上 advance_need_play，只有真看到新视频推进过（t>2 且没结束）

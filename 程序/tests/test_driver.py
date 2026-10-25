@@ -346,6 +346,21 @@ def main():
     check("多视频：上一轮那个播完了才换人",
           driver._pick_cand([a, ended_b], 22) == 0)
 
+    # 翻页判定：一个知识点两个视频任务点（8.1 / 12.5 这种），第一个播完不能就走
+    one_done = [{"t": 611, "d": 611, "ended": True}, {"t": 168, "d": 561, "ended": False}]
+    both_done = [{"t": 611, "d": 611, "ended": True}, {"t": 561, "d": 561, "ended": True}]
+    mv1, ae1, mr1, _ = driver._decide_move_on("finish", False, one_done, 1.0, True)
+    check("多视频：还有一个没播完就不许翻页", (mv1, ae1) == (False, False), (mv1, round(mr1, 2)))
+    mv2, ae2, _, _ = driver._decide_move_on("finish", False, both_done, 1.0, True)
+    check("多视频：都播完了才翻页", (mv2, ae2) == (True, True))
+    mv3, _, mr3, _ = driver._decide_move_on(
+        "skip", False, [{"t": 550, "d": 611, "ended": False}, {"t": 500, "d": 561, "ended": False}], .9, False)
+    check("多视频 skip 档：按最慢那个算 90%", mv3 is False and 0.88 < mr3 < 0.90, round(mr3, 3))
+    mv4, _, _, _ = driver._decide_move_on("finish", True, [{"t": 100, "d": 611, "ended": False}], .16, False)
+    check("平台已确认整节完成时无条件放行", mv4 is True)
+    mv5, _, _, _ = driver._decide_move_on("finish", False, [{"t": 182, "d": 182, "ended": True}], 1.0, True)
+    check("单视频：播完就翻页（向后兼容）", mv5 is True)
+
     import shutil
     shutil.rmtree(tmp, ignore_errors=True)
 
