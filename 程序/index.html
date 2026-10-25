@@ -758,6 +758,18 @@ html[data-theme="light"]{
 .cnav-grp .gref.loading svg{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.cnav-grp .gref.loading svg{animation:none}}
+/* 「不用刷的课」折叠行：默认收起，点一下展开；展开后按原有行样式排 */
+.cnav-fold{display:flex;align-items:center;gap:6px;padding:7px 8px;border-radius:8px;
+  cursor:pointer;flex:none;font-size:11px;line-height:16px;color:var(--fg-3);
+  transition:background var(--mo),color var(--mo)}
+.cnav-fold:hover{background:rgba(255,255,255,.04);color:var(--fg-2)}
+.cnav-fold .fchev{display:grid;place-items:center;flex:none;transform:rotate(90deg);
+  transition:transform var(--mo)}
+.cnav.folded .cnav-fold .fchev{transform:none}
+.cnav-fold .fname{font-weight:500}
+.cnav-fold .fnum{margin-left:auto;font-variant-numeric:tabular-nums}
+.cnav.folded .cnav-unneeded{display:none}
+@media (prefers-reduced-motion:reduce){.cnav-fold .fchev{transition:none}}
 .sgend{flex:none;gap:2px}
 .sbtn{
   display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;
@@ -1907,6 +1919,52 @@ async function refreshCourseProgress(){
   /* 让下一次轮询把新结果带回来 */
   setTimeout(()=>{ liveData.coursesAt = 0; loadSide(); }, 1500);
 }
+function navNeedsBrush(x){
+  if (x.ptCounted === true) return (x.ptPct || 0) < 100;   // 刷满了就不用刷
+  if (x.ptCounted === false) return false;                  // 没有任务点
+  return true;   // 还没统计到的（优课/刚加进来）先按要刷算，别把课藏了
+}
+function navRowEl(x){
+  const isRun = x.plat === cur && x.name === RUNNING_COURSE[cur];
+  const counted = x.ptCounted === true;
+  /* 还没有任务点统计（演示版 / 还没刷过的课）但有节数时，退回节进度 */
+  const secPct = x.total ? Math.round((x.done||0) / x.total * 100) : null;
+  const showSec = !counted && x.ptCounted == null && secPct != null;
+  const noCount = x.ptCounted === false;
+  const unknown = !counted && !showSec && !noCount;
+  const pct = counted ? Math.max(0, Math.min(100, x.ptPct || 0)) : (showSec ? secPct : 0);
+  const li = document.createElement('li');
+  li.className = 'cnav-i' + (isRun ? ' on' : '') +
+    (counted || showSec ? '' : (unknown ? ' unknown' : ' nocount')) +
+    ((counted || showSec) && pct >= 100 ? ' finished' : '');
+  li.innerHTML = '<i class="cdot"></i><span class="cn"></span><span class="cnum"></span>'
+    + '<div class="cbar"><i></i></div><div class="cdet"></div>';
+  li.querySelector('.cn').textContent = x.name || '课程';
+  const num = li.querySelector('.cnum');
+  const det = li.querySelector('.cdet');
+  if (counted || showSec){
+    num.textContent = pct + '%';
+    li.querySelector('.cbar > i').style.width = pct + '%';
+    det.textContent = counted
+      ? ('任务点 ' + (x.ptDone||0) + ' / ' + (x.ptTotal||0))
+      : ('已刷 ' + (x.done||0) + ' / ' + x.total + ' 节');
+  } else if (unknown){
+    num.textContent = '—';
+    det.textContent = (x.done ? ('已刷 ' + x.done + ' 节') : '还没刷') + ' · 总数待统计';
+  } else {
+    num.textContent = '不计进度';
+    det.textContent = '无任务点';
+  }
+  li.title = (x.name || '') +
+    (counted ? (' · 任务点 ' + (x.ptDone||0) + '/' + (x.ptTotal||0) + '（' + pct + '%）')
+      : (showSec ? (' · 已刷 ' + (x.done||0) + '/' + x.total + ' 节')
+        : (unknown ? ' · 还没有任务点统计' : ' · 这门课没有任务点'))) +
+    (x.upd ? ' · 更新 ' + x.upd : '');
+  li.onclick = ()=>{ selCourse = x; dTab = 'course'; renderDetail(); };
+  return li;
+}
+/* null = 默认折叠（要刷的课之外都收进「不用刷的课」）；一门要刷的都没有时自动展开 */
+let navFoldOpen = null;
 function renderCourseNav(){
   const ul = $('#courseNav');
   if (!ul) return;
@@ -1919,7 +1977,11 @@ function renderCourseNav(){
   const keepY = ul.scrollTop;
   ul.dataset.sig = sig;
   ul.innerHTML = '';
-  navGroups().forEach(g=>{
+  const groups = navGroups();
+  const hasNeed = groups.some(g=>g.rows.some(navNeedsBrush));
+  const open = navFoldOpen === null ? !hasNeed : !!navFoldOpen;
+  ul.classList.toggle('folded', !open);
+  groups.forEach(g=>{
     const hd = document.createElement('li');
     hd.className = 'cnav-grp';
     hd.innerHTML = '<i class="gdot"></i><span class="gnm"></span><span class="gn"></span>';
@@ -1935,45 +1997,28 @@ function renderCourseNav(){
       hd.appendChild(btn);
     }
     ul.appendChild(hd);
-    g.rows.forEach(x=>{
-      const isRun = x.plat === cur && x.name === RUNNING_COURSE[cur];
-      const counted = x.ptCounted === true;
-      /* 还没有任务点统计（演示版 / 还没刷过的课）但有节数时，退回节进度 */
-      const secPct = x.total ? Math.round((x.done||0) / x.total * 100) : null;
-      const showSec = !counted && x.ptCounted == null && secPct != null;
-      const noCount = x.ptCounted === false;
-      const unknown = !counted && !showSec && !noCount;
-      const pct = counted ? Math.max(0, Math.min(100, x.ptPct || 0)) : (showSec ? secPct : 0);
-      const li = document.createElement('li');
-      li.className = 'cnav-i' + (isRun ? ' on' : '') +
-        (counted || showSec ? '' : (unknown ? ' unknown' : ' nocount')) +
-        ((counted || showSec) && pct >= 100 ? ' finished' : '');
-      li.innerHTML = '<i class="cdot"></i><span class="cn"></span><span class="cnum"></span>'
-        + '<div class="cbar"><i></i></div><div class="cdet"></div>';
-      li.querySelector('.cn').textContent = x.name || '课程';
-      const num = li.querySelector('.cnum');
-      const det = li.querySelector('.cdet');
-      if (counted || showSec){
-        num.textContent = pct + '%';
-        li.querySelector('.cbar > i').style.width = pct + '%';
-        det.textContent = counted
-          ? ('任务点 ' + (x.ptDone||0) + ' / ' + (x.ptTotal||0))
-          : ('已刷 ' + (x.done||0) + ' / ' + x.total + ' 节');
-      } else if (unknown){
-        num.textContent = '—';
-        det.textContent = (x.done ? ('已刷 ' + x.done + ' 节') : '还没刷') + ' · 总数待统计';
-      } else {
-        num.textContent = '不计进度';
-        det.textContent = '无任务点';
-      }
-      li.title = (x.name || '') +
-        (counted ? (' · 任务点 ' + (x.ptDone||0) + '/' + (x.ptTotal||0) + '（' + pct + '%）')
-          : (showSec ? (' · 已刷 ' + (x.done||0) + '/' + x.total + ' 节')
-            : (unknown ? ' · 还没有任务点统计' : ' · 这门课没有任务点'))) +
-        (x.upd ? ' · 更新 ' + x.upd : '');
-      li.onclick = ()=>{ selCourse = x; dTab = 'course'; renderDetail(); };
-      ul.appendChild(li);
-    });
+    const need = g.rows.filter(navNeedsBrush);
+    const rest = g.rows.filter(x=>!navNeedsBrush(x));
+    need.forEach(x=>ul.appendChild(navRowEl(x)));
+    if (rest.length){
+      const fh = document.createElement('li');
+      fh.className = 'cnav-fold';
+      fh.innerHTML = '<span class="fchev">' + svgOf('next', 12) + '</span>'
+        + '<span class="fname">不用刷的课</span><span class="fnum"></span>';
+      fh.querySelector('.fnum').textContent = rest.length + ' 门';
+      fh.title = '不计进度 / 已刷满的课；点一下' + (open ? '收起' : '展开');
+      fh.onclick = ()=>{
+        navFoldOpen = !open;
+        ul.dataset.sig = '';
+        renderCourseNav();
+      };
+      ul.appendChild(fh);
+      rest.forEach(x=>{
+        const li = navRowEl(x);
+        li.classList.add('cnav-unneeded');
+        ul.appendChild(li);
+      });
+    }
   });
   ul.scrollTop = keepY;
 }
@@ -2773,7 +2818,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.7.1';
+const VER = '1.7.2';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
