@@ -2670,7 +2670,24 @@ def main():
                         if _LOOP["dead_end"] >= 3:
                             _c = _LOOP.get("course") or {}
                             _left = (_c.get("sections_total") or 0) - (_c.get("sections_done") or 0)
-                            if _left > 0:
+                            # 先确认页面真的在课程里。页面被甩去登录页 / 个人空间 / enc 校验失败时，
+                            # sections_total 是旧的或空的，_left 会算成 0 —— 于是误判「本课程已无剩余
+                            # 可刷任务」并自动暂停（2026-10-25 踩过：明明还有 338 个任务点没做，
+                            # 面板却说刷完了）。这种时候要的是「等你打开课程」，不是「宣布完工」。
+                            try:
+                                _nt = cdp.call("Runtime.evaluate", {"expression":
+                                    "document.querySelectorAll('.posCatalog_select, .chapter_item, .timeline h3').length",
+                                    "returnByValue": True})
+                                _cat_n = int((_nt or {}).get("result", {}).get("value") or 0)
+                            except Exception:
+                                _cat_n = 0
+                            if _cat_n <= 0:
+                                _LOOP["dead_end"] = 0
+                                _LOOP["novid_cycles"] = 0
+                                emit("页面不在课程里 —— 请在浏览器打开课程，点进任意一节")
+                                log("[等待] 页面上没有课程目录，不判定「刷完了」")
+                                time.sleep(10)
+                            elif _left > 0:
                                 _LOOP["dead_end"] = 0
                                 _LOOP["novid_cycles"] = 0
                                 emit("没找到下一节，但还有 %d 个任务点 —— 请在浏览器里点进任意一节" % _left)
