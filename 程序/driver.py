@@ -122,6 +122,27 @@ def _eval_video(cdp, expr, byref=True):
     return cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": byref})
 
 
+# 在「某个指定视频 frame」里推一把播放。多任务点并行播放时用它管那些没被选中、但暂停了的视频。
+def _pick_cand(cands, prev_cid=None):
+    """从本轮所有视频候选里挑出主视频，返回下标。
+
+    稳定优先：上一轮选中的那个 frame 还在、还没播完，就继续用它。
+    别每轮重新打分 —— 同一节里两个视频（学习通一个知识点常挂 2 个任务点，比如 8.1/12.5）
+    时长接近时分数会互有胜负，vid_ctx 来回切，倍速/续播/静音指令一会儿发这个一会儿发那个，
+    用户看到的就是「两个视频跳来跳去」。上一轮那个播完了才换人。
+    """
+    if prev_cid is not None:
+        for i, (cid, v) in enumerate(cands):
+            if cid == prev_cid and not v.get("ended"):
+                return i
+    return max(range(len(cands)), key=lambda i: (_video_score(cands[i][1]), -i))
+
+
+_PLAY_ONE_JS = ("var v=document.querySelector('#video_html5_api')||document.querySelector('video.vjs-tech')"
+                "||document.querySelector('video');"
+                "if(v&&v.paused&&!v.ended){try{v.play()}catch(e){}}")
+
+
 def _video_score(v):
     """给一个视频状态打分：分数高的那个才是「当前正在刷的视频」。
 
@@ -973,6 +994,47 @@ def _mark_advance():
     """
     _LOOP["advance_ts"] = time.time()
     _LOOP["advance_need_play"] = True
+    _LOOP.pop("pending_done_since", None)
+    _LOOP.pop("_vid_n", None)
+
+
+BACKFILL_LIMIT = 5      # 一轮里最多回头补几个节
+
+
+def _try_backfill(cdp):
+    """往后没有"下一节"了，就回头补目录里最早一个还没完成的小节。
+
+    为什么需要：一个知识点挂两个视频任务点（8.1 / 12.5 这种）、中途登录掉线、
+    平台没回写完成标记，都会在身后留下 done=False 的节；原来的逻辑碰到 NEXT_JS
+    返回 null 就直接"本轮刷完了"，这些节永远补不上。
+    同一个节本轮只补一次、最多补 BACKFILL_LIMIT 个，避免在坏节上来回点。
+    """
+    js = getattr(ADP, "BACKFILL_JS", "") if ADP else ""
+    if not js:
+        return ""
+    bf = _LOOP.setdefault("backfill", {"done": [], "calls": 0})
+    if bf.get("calls", 0) >= BACKFILL_LIMIT:
+        return ""
+    try:
+        # 本轮失败过的节也跳过：不然会一直卡在最早那个坏节上（比如没有视频、
+        # 或者要人工做的节），补刷永远轮不到后面真正漏掉的 8.1 / 12.5。
+        _skip = list(bf.get("done") or []) + list((_LOOP.get("failures") or {}).keys())
+        expr = js.replace("__SKIP_NAMES__", json.dumps(_skip, ensure_ascii=False))
+        r = cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+        c2 = r and r.get("result", {}).get("value")
+    except Exception:
+        return ""
+    if not (c2 and c2.get("x")):
+        return ""
+    name = (c2.get("info") or "").replace("backfill:", "").strip()
+    if not name or name in (bf.get("done") or []):
+        return ""
+    bf.setdefault("done", []).append(name)
+    bf["calls"] = bf.get("calls", 0) + 1
+    click(cdp, c2["x"], c2["y"])
+    log("[补刷] 回头补刷漏掉的节:", name)
+    emit("回头补刷:" + name)
+    return name
 
 
 def schedule_rest(kind="section"):
@@ -2230,11 +2292,31 @@ def main():
                 except Exception:
                     pass
             if _cands:
-                _best = max(range(len(_cands)), key=lambda i: (_video_score(_cands[i][1]), -i))
+                # 挑主视频：优先沿用上一轮那个（还在播），避免每轮换 frame 导致「两个视频跳来跳去」
+                _best = _pick_cand(_cands, _LOOP.get("vid_ctx"))
                 cid, st = _cands[_best]
                 _LOOP["vid_ctx"] = cid if (ADP and ADP.needs_iframe) else None
                 if st.get("ended"):
                     ended = True
+                # 本节所有视频的快照，给「翻页前必须全部播完」用（一个知识点常挂 2 个任务点）
+                _LOOP["vid_list"] = [{"t": c[1].get("t"), "d": c[1].get("d"),
+                                      "ended": c[1].get("ended")} for c in _cands]
+                # 同时挂着的其他视频也要有人管：学习通多任务点是并行播放的，
+                # 哪个暂停了就推一把，否则那一条永远到不了 90%，整节卡在「还剩 1 个任务点」。
+                if len(_cands) > 1 and not _CTL["paused"]:
+                    _nudge = _LOOP.setdefault("_nudge", {})
+                    _now_n = time.time()
+                    for _c2 in _cands:
+                        _v2 = _c2[1]
+                        if (_v2.get("d") or 0) > 0 and _v2.get("paused") and not _v2.get("ended"):
+                            if _now_n - (_nudge.get(_c2[0]) or 0) > 10:
+                                _nudge[_c2[0]] = _now_n
+                                try:
+                                    cdp.call("Runtime.evaluate",
+                                             {"expression": _PLAY_ONE_JS,
+                                              "contextId": _c2[0], "returnByValue": True})
+                                except Exception:
+                                    pass
                 if len(_cands) > 1:
                     # 多视频帧是异常现场，记一笔（只在这个数量变化时记，别每轮刷屏）
                     _mk = tuple((c[1].get("t"), c[1].get("d")) for c in _cands)
@@ -2246,6 +2328,7 @@ def main():
                                          for c in _cands if c[1] is not st)))
             else:
                 _LOOP.pop("_multi_vid", None)
+                _LOOP["vid_list"] = []
             if st is None:
                 try:
                     r = cdp.call("Runtime.evaluate", {"expression": STATUS_JS, "returnByValue": True})
@@ -2732,6 +2815,41 @@ def main():
                 _ratio_now = 0.0
             _move_on = bool(ended) or (_fin_mode == "skip" and
                                        (_confirm_now or _ratio_now >= 0.9))
+            # 一个知识点挂多个视频任务点（学习通常见：目录上标「1」「2」，比如 8.1 / 12.5）时，
+            # 不能「第一个视频播完就走」—— 会剩一个任务点永远刷不到，整节卡在「还剩 1 个任务点」。
+            # 规则：本节所有已出现的视频都要播完；平台还没确认整节完成时再多等 20 秒，
+            # 给「第二个视频是懒加载、还没进 DOM」的情况一个出现的机会。
+            _vlist = [x for x in (_LOOP.get("vid_list") or []) if (x.get("d") or 0) > 0]
+            _all_ended = all(x.get("ended") for x in _vlist) if _vlist else bool(ended)
+            try:
+                _min_ratio = (min(min(1.0, (x.get("t") or 0) / float(x["d"])) for x in _vlist)
+                              if _vlist else _ratio_now)
+            except Exception:
+                _min_ratio = _ratio_now
+            if len(_vlist) > 1 and _LOOP.get("_vid_n") != len(_vlist):
+                _LOOP["_vid_n"] = len(_vlist)
+                log("[多视频] 本节有 %d 个视频任务点（t/d: %s）"
+                    % (len(_vlist), ", ".join("%s/%s" % (x.get("t"), x.get("d")) for x in _vlist)))
+            # 一个知识点挂多个视频任务点（学习通常见：目录上标「1」「2」，比如 8.1 / 12.5）时，
+            # 不能「第一个视频播完就走」—— 会剩一个任务点永远刷不到，整节卡在「还剩 1 个任务点」。
+            # 规则：本节所有已出现的视频都要播完（skip 档是都到 90%），平台确认整节完成也放行。
+            _vlist = [x for x in (_LOOP.get("vid_list") or []) if (x.get("d") or 0) > 0]
+            _all_ended = all(x.get("ended") for x in _vlist) if _vlist else bool(ended)
+            try:
+                _min_ratio = (min(min(1.0, (x.get("t") or 0) / float(x["d"])) for x in _vlist)
+                              if _vlist else _ratio_now)
+            except Exception:
+                _min_ratio = _ratio_now
+            if len(_vlist) > 1 and _LOOP.get("_vid_n") != len(_vlist):
+                _LOOP["_vid_n"] = len(_vlist)
+                log("[多视频] 本节有 %d 个视频任务点（t/d: %s）"
+                    % (len(_vlist), ", ".join("%s/%s" % (x.get("t"), x.get("d")) for x in _vlist)))
+            if _confirm_now:
+                _move_on = True
+            elif _fin_mode == "skip":
+                _move_on = _min_ratio >= 0.9
+            else:
+                _move_on = _all_ended
             # 翻节后的“必须真播过”闸门：换节瞬间旧视频帧常常还挂在页面里
             # （ended=True, t=d），驱动会立刻又判“这节播完了”→ 再翻一次 → 原地打转/来回跳。
             # 所以翻了节就先挂上 advance_need_play，只有真看到新视频推进过（t>2 且没结束）
@@ -2763,12 +2881,25 @@ def main():
                 else:
                     elapsed = time.time() - ver["since"]
                     # 放行条件：
-                    # · finish 档：平台确认完成就立刻走（现状不变）
-                    # · skip 档：到 90%/确认后，再晾满随机 wait 秒就走
-                    _go = bool(_confirm_now)
-                    if not _go and _fin_mode == "skip" and (_confirm_now or _ratio_now >= 0.9):
-                        _go = elapsed >= (ver.get("wait") or 5)
+                    # · finish 档：平台确认整节完成就立刻走；平台不给标记但本节视频确实全播完了，
+                    #   等满 20 秒也走（有的节平台就是不回写完成，一直等就永远卡在这一节）
+                    # · skip 档：都到 90%/确认后，再晾满随机 wait 秒就走
+                    if _fin_mode == "skip":
+                        _go = (bool(_confirm_now) or _min_ratio >= 0.9) and elapsed >= (ver.get("wait") or 5)
+                    elif _confirm_now:
+                        _go = True
+                    elif _all_ended and _vlist:
+                        _pd = _LOOP.get("pending_done_since")
+                        if not _pd:
+                            _LOOP["pending_done_since"] = time.time()
+                            _go = False
+                            log("[多视频] 视频都播完了但平台没确认整节完成，等 20 秒看有没有别的任务点")
+                        else:
+                            _go = time.time() - _pd >= 20
+                    else:
+                        _go = False
                     if _go:
+                        _LOOP.pop("pending_done_since", None)
                         _LOOP["verify"] = None
                         emit("平台已确认完成" if _confirm_now else "到点了，进下一节")
                         log("[核验] 完成确认:", ver.get("name"))
@@ -2786,15 +2917,23 @@ def main():
                             _LOOP["switched"] = _LOOP.get("switched", 0) + 1
                             schedule_rest("section")
                         else:
-                            _LOOP["finished_all"] = True
-                            tks = build_tasks(_LOOP.get("memory"), _LOOP.get("failures", {}))
-                            cnt = {"done": 0, "failed": 0, "manual": 0, "pending": 0, "in_progress": 0}
-                            for t in tks:
-                                cnt[t["state"]] = cnt.get(t["state"], 0) + 1
-                            emit("已完成全部可刷小节")
-                            log("[完成] 本轮统计:", cnt)
-                            notify(_title(), "本轮结束:完成%d,失败%d,待人工%d" %
-                                   (cnt["done"], cnt["failed"], cnt["manual"]))
+                            # 往后没有可刷的节了 —— 先回头补：一个知识点两个视频任务点、
+                            # 中途登录掉线、平台没回写完成标记，都会在身后留下没刷完的节。
+                            if _try_backfill(cdp):
+                                _LOOP["videos_done"] = _LOOP.get("videos_done", 0) + 1
+                                _LOOP["switched"] = _LOOP.get("switched", 0) + 1
+                                _mark_advance()
+                                schedule_rest("section")
+                            else:
+                                _LOOP["finished_all"] = True
+                                tks = build_tasks(_LOOP.get("memory"), _LOOP.get("failures", {}))
+                                cnt = {"done": 0, "failed": 0, "manual": 0, "pending": 0, "in_progress": 0}
+                                for t in tks:
+                                    cnt[t["state"]] = cnt.get(t["state"], 0) + 1
+                                emit("已完成全部可刷小节")
+                                log("[完成] 本轮统计:", cnt)
+                                notify(_title(), "本轮结束:完成%d,失败%d,待人工%d" %
+                                       (cnt["done"], cnt["failed"], cnt["manual"]))
                             push("本轮刷完了",
                                  "完成 %d 节，失败 %d 节，待人工处理 %d 节。" %
                                  (cnt["done"], cnt["failed"], cnt["manual"]), level="info")

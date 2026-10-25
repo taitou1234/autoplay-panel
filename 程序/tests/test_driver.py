@@ -333,6 +333,19 @@ def main():
           driver._video_score({"t": 300, "d": 986, "ended": False})
           > driver._video_score({"t": 3, "d": 12, "ended": False}))
 
+    # 同节两个视频（8.1 / 12.5 这种一知识点两个任务点）：
+    # 选中的 frame 必须稳定，不能每轮重新挑 —— 换来换去就是用户说的「两个视频跳来跳去」。
+    a = (11, {"t": 100, "d": 561, "ended": False})
+    b = (22, {"t": 95, "d": 600, "ended": False})
+    pick1 = driver._pick_cand([a, b], None)
+    pick2 = driver._pick_cand([a, b], 11)
+    pick3 = driver._pick_cand([a, b], 22)
+    check("多视频：上一轮选中的还活着就继续用它（换了 frame 号也认）",
+          (pick1, pick2, pick3) == (1, 0, 1), (pick1, pick2, pick3))
+    ended_b = (22, {"t": 600, "d": 600, "ended": True})
+    check("多视频：上一轮那个播完了才换人",
+          driver._pick_cand([a, ended_b], 22) == 0)
+
     import shutil
     shutil.rmtree(tmp, ignore_errors=True)
 

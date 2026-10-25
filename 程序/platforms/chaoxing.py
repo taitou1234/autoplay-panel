@@ -327,6 +327,39 @@ __HELPER__
 })()
 """.replace("__HELPER__", CATALOG_HELPER).replace("__SKIP_WORDS__", json.dumps(NEXT_SKIP_PATTERN, ensure_ascii=False))
 
+# 顺序刷到没有"下一节"之后，回头找**最早**一个还没完成的小节。
+# 为什么需要：一个知识点挂两个视频任务点（8.1 / 12.5 这种）、中途登录掉线、
+# 平台没回写完成标记，都会在身后留下 done=False 的节；只往后翻永远补不到。
+# __SKIP_NAMES__ 是本轮已经补过的小节名，避免在同一个坏节上来回点。
+BACKFILL_JS = r"""
+(function(){
+__HELPER__
+  var SKIP = __SKIP_NAMES__;
+  function c(e){
+    try { if (e.scrollIntoViewIfNeeded) e.scrollIntoViewIfNeeded(true); else e.scrollIntoView({block: 'center'}); } catch (x) {}
+    var r = e.getBoundingClientRect();
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (r.top < 0 || r.top + r.height > vh) {
+      try { window.scrollBy(0, r.top - vh / 2); } catch (x) {}
+      r = e.getBoundingClientRect();
+    }
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  }
+  var nodes = cNodes();
+  var QUIZ = new RegExp(__SKIP_WORDS__);
+  for (var i = 0; i < nodes.length; i++) {
+    if (cDone(nodes[i])) continue;
+    var nm = cName(nodes[i]);
+    if (SKIP.indexOf(nm) >= 0) continue;      // 本轮已经补过，别再点
+    if (!nm || QUIZ.test(nm)) continue;       // 测验/作业不自动进
+    var tgt = nodes[i].querySelector('.posCatalog_name, .catalog_name') || nodes[i];
+    var p = c(tgt); p.info = 'backfill:' + nm; return p;
+  }
+  return null;
+})()
+""".replace("__HELPER__", CATALOG_HELPER) \
+   .replace("__SKIP_WORDS__", json.dumps(NEXT_SKIP_PATTERN, ensure_ascii=False))
+
 # 任务点页面顶部有“视频/文档/章节测验”标签，没有视频时先点“视频”
 CLICK_VIDEO_JS = r"""
 (function(){
@@ -502,6 +535,7 @@ class ChaoxingAdapter(Adapter):
     PROGRESS_JS = PROGRESS_JS
     MEMORY_JS = MEMORY_JS
     NEXT_JS = NEXT_JS
+    BACKFILL_JS = BACKFILL_JS
     CLICK_VIDEO_JS = CLICK_VIDEO_JS
     CLICK_FIRST_SECTION_JS = CLICK_FIRST_SECTION_JS
     PROMPT_JS = PROMPT_JS
