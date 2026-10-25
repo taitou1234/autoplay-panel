@@ -45,13 +45,15 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 open_dash() {
-  if [ -x "$EDGEBIN" ]; then
-    # 用平时那个 Edge(默认配置)开新窗口,不污染刷课专用窗口
-    nohup "$EDGEBIN" --new-window "$DASH" >/dev/null 2>&1 &
-    disown
-  else
-    open "$DASH" >/dev/null 2>&1
-  fi
+  # 看板开在**刷课那个浏览器**里（整台机器只留一个浏览器窗口）。
+  # 以前是 "$EDGEBIN" --new-window，走的是用户平时的 Edge 配置 ——
+  # 等于又开了一个浏览器，用户原话「不然开几个浏览器」（2026-10-25）。
+  # 调试口调不通（浏览器还没起来）才退回系统默认浏览器。
+  python3 - "$DASH" "$EPORT" <<'PYEOF' || { open "$DASH" >/dev/null 2>&1; }
+import sys
+import sysplat
+sys.exit(0 if sysplat.open_url(sys.argv[1], cdp_port=int(sys.argv[2])) else 1)
+PYEOF
 }
 
 # ---------- 1) 看板已在跑:只补调试浏览器和看板窗口,收工 ----------

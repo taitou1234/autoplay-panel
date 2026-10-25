@@ -702,8 +702,51 @@ def popen_detached(args, cwd=None, log_path=None, env_extra=None):
                 pass
 
 
+def _cdp_open_tab(port, url):
+    """在调试浏览器里打开一个标签（已有同地址就激活它）。
+
+    为什么要这样：`open -a "Microsoft Edge"` 走的是**用户平时那个配置**，
+    会在另一个窗口里再开一个 Edge —— 机器上就出现了两个浏览器窗口，
+    用户原话「不然开几个浏览器」（2026-10-25）。
+    调试口是唯一那个刷课窗口，看板开在里面最省事。
+    """
+    import json as _json
+    import urllib.request
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 本机地址别走系统代理
+    base = "http://127.0.0.1:%d" % port
+    want = url.rstrip("/")
+    try:
+        with opener.open(base + "/json/list", timeout=2) as r:
+            tabs = _json.loads(r.read().decode("utf-8", "replace") or "[]")
+    except Exception:
+        return False
+    for t in (tabs if isinstance(tabs, list) else []):
+        if t.get("type") == "page" and (t.get("url") or "").rstrip("/") == want:
+            try:
+                opener.open(base + "/json/activate/" + str(t.get("id")), timeout=2).read()
+            except Exception:
+                pass
+            return True
+    try:
+        req = urllib.request.Request(base + "/json/new?" + url, method="PUT")
+        opener.open(req, timeout=3).read()
+        return True
+    except Exception:
+        return False
+
+
 def open_url(url, cdp_port=None):
-    """打开一个地址（面板用）。macOS 上点名 Open 用 Edge/Chrome，绝不弹 Safari。"""
+    """打开一个地址（面板用）。
+
+    优先开在刷课那个调试浏览器里（cdp_port 通了就走这条），
+    这样整台机器只有一个浏览器窗口；调试口不通才退回系统默认浏览器。
+    """
+    if cdp_port:
+        try:
+            if _cdp_open_tab(int(cdp_port), url):
+                return True
+        except Exception:
+            pass
     try:
         if IS_MAC:
             if find_edge():
