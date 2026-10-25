@@ -12,6 +12,9 @@
 ROOT="$(cd "$(dirname "$0")" && pwd)"   # 脚本在哪个文件夹,程序就在旁边的「程序」里(换电脑/改名都能跑)
 cd "$ROOT/程序" || { echo "找不到「程序」文件夹: $ROOT/程序"; read -r _; exit 1; }
 EPORT=9222
+# 注意：本机地址一律加 --noproxy '*' —— 开了系统代理时 curl 会走代理，
+# 面板没起来时代理返回 502、curl 退出码仍然是 0，脚本会误判"看板已在运行"。
+# 加 -f 让非 2xx 直接算失败（2026-10-25 修）。
 WPORT=8787
 DASH="http://127.0.0.1:$WPORT/"
 PDIR="$ROOT/程序"
@@ -52,9 +55,9 @@ open_dash() {
 }
 
 # ---------- 1) 看板已在跑:只补调试浏览器和看板窗口,收工 ----------
-if curl -s --max-time 1 "$DASH" >/dev/null 2>&1; then
+if curl -sf --noproxy '*' --max-time 1 "$DASH" >/dev/null 2>&1; then
   echo "[1/2] 看板已在运行,不重复起"
-  if curl -s --max-time 2 "http://127.0.0.1:$EPORT/json/version" >/dev/null 2>&1; then
+  if curl -sf --noproxy '*' --max-time 2 "http://127.0.0.1:$EPORT/json/version" >/dev/null 2>&1; then
     echo "[2/2] 调试浏览器已就绪"
   else
     echo "[2/2] 调试浏览器没开,补开..."
@@ -93,7 +96,7 @@ for i in $(seq 1 40); do
     _u2=$(grep -m1 -o "http://127.0.0.1:[0-9]*/" "$PDIR/panel-url.txt" 2>/dev/null)
     [ -n "$_u2" ] && DASH="$_u2"
   fi
-  curl -s --max-time 1 "$DASH" >/dev/null 2>&1 && { ok=1; break; }
+  curl -sf --noproxy '*' --max-time 1 "$DASH" >/dev/null 2>&1 && { ok=1; break; }
   sleep 1
 done
 
