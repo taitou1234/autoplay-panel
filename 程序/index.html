@@ -320,6 +320,10 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .he-list{flex:0 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;
   gap:4px;margin:0;padding:0 2px 2px 0;scrollbar-width:none}
 .he-list::-webkit-scrollbar{display:none}
+.he-list.scrollable:not(.atend){
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 52px),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 52px),transparent)}
+.he-list{padding-bottom:6px}
 .he-item{display:flex;gap:8px;font-size:12px;line-height:17px;color:var(--fg-2);min-width:0}
 .he-item time{color:var(--fg-3);flex:none;font-variant-numeric:tabular-nums}
 .he-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -371,8 +375,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .drows::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
 .drows{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .drows.scrollable:not(.atend){
-  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),transparent);
-  mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),transparent)}
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 52px),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 52px),transparent)}
 .h-stats > span[hidden]{display:none}
 
 .row{
@@ -390,19 +394,19 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .row .txt{flex:1;min-width:0}
 .row .t1{font-size:14px;line-height:20px;font-weight:600;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.row .t2{font-size:11px;line-height:16px;color:var(--fg-3);margin-top:1px;
+.row .t2{font-size:12px;line-height:17px;color:var(--fg-3);margin-top:2px;
   display:flex;align-items:center;gap:6px;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ptag{display:inline-flex;align-items:center;gap:5px;flex:none}
 .ptag i{width:5px;height:5px;border-radius:50%;flex:none}
-.mini{display:flex;align-items:center;gap:8px;margin-top:6px}
+.mini{display:flex;align-items:center;gap:8px;margin-top:8px}
 .track{height:4px;border-radius:99px;background:var(--line-strong);overflow:hidden;flex:1;
   margin-top:0}
 .track > i{display:block;height:100%;width:0;background:var(--fg-3);border-radius:inherit;
   transition:width .2s ease,background .2s}
 .track.live > i{background:var(--ok)}
 .track.done > i{background:var(--info)}
-.mini b{font-size:11px;line-height:16px;color:var(--fg-3);font-variant-numeric:tabular-nums;
+.mini b{font-size:12px;line-height:17px;color:var(--fg-3);font-variant-numeric:tabular-nums;
   font-weight:500;flex:none}
 .row .side{flex:none;display:flex;align-items:center;gap:10px;color:var(--fg-3)}
 .row .st{font-size:12px;line-height:18px;font-weight:500;color:var(--fg-3);flex:none}
@@ -511,7 +515,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .ntag{font-size:11px;line-height:16px;color:var(--fg-3);border:1px solid var(--line-strong);
   border-radius:var(--r-full);padding:0 7px;flex:none}
 .ntag.on{color:var(--ok);border-color:var(--ok)}
-.nsub{font-size:11.5px;line-height:17px;color:var(--fg-3);word-break:break-all}
+.nsub{font-size:11px;line-height:17px;color:var(--fg-3);word-break:break-all}
 .nin{width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--line-strong);
   border-radius:10px;padding:9px 11px;color:var(--fg);font-size:12.5px;line-height:18px;
   font-family:inherit;outline:none;min-width:0}
@@ -522,7 +526,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 
 /* —— 一级面板的风控一行（ Analog “最近动作”那路的收尾小字，不抢戏）—— */
 .rb-foot{display:flex;align-items:center;gap:8px;margin-top:4px}
-.rb-foot span{font-size:11.5px;line-height:17px;color:var(--fg-3);margin-right:auto;flex:1}
+.rb-foot span{font-size:11px;line-height:17px;color:var(--fg-3);margin-right:auto;flex:1}
 /* 风险页签的内容区：跟列表一样吃掉剩余高度，自己滚动 */
 .riskpane{margin-top:10px;flex:1;min-height:0;overflow-y:auto;padding-bottom:8px}
 .riskpane[hidden]{display:none}
@@ -553,16 +557,16 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
   width:1px;background:var(--line-strong)}
 .rb-tl li:last-child::after{display:none}
 .rb-time{font-size:12px;font-weight:500;color:var(--fg);line-height:18px}
-.rb-desc{font-size:11.5px;line-height:17px;color:var(--fg-2);margin-top:2px}
+.rb-desc{font-size:11px;line-height:17px;color:var(--fg-2);margin-top:2px}
 .nstate{font-size:12px;line-height:18px;padding:10px 12px;border-radius:10px;
   background:var(--row);border:1px solid var(--line);color:var(--fg-2)}
 .nstate.ok{color:var(--ok);border-color:rgba(63,185,80,.35);background:rgba(63,185,80,.08)}
 .nstate.warn{color:var(--warn);border-color:rgba(210,153,34,.35);background:rgba(210,153,34,.08)}
 .nsteps{margin:0;padding-left:19px;font-size:12px;line-height:19px;color:var(--fg-2)}
 .nsteps li{margin:2px 0}
-.nsteps code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+.nsteps code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;
   background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:1px 5px;color:var(--fg);word-break:break-all}
-.nlink{font-size:11.5px;line-height:17px;color:var(--info);text-decoration:none;align-self:flex-start}
+.nlink{font-size:11px;line-height:17px;color:var(--info);text-decoration:none;align-self:flex-start}
 .nlink:hover{text-decoration:underline}
 .ndot{width:7px;height:7px;border-radius:50%;background:var(--fg-3);flex:none;margin-left:auto}
 .ndot.on{background:var(--info)}
@@ -575,9 +579,69 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .npick button.on{background:rgba(47,129,247,.14);border-color:var(--info);color:var(--fg)}
 .nitem.dim{opacity:.45}
 .nitem.hot{border-color:var(--info)}
+
+/* ============================================================
+   打磨层（2026-10-25）
+   只调排版细节，不动结构 / 配色 / 交互。
+   每条都对应一个实测问题，不是照搬清单。
+   ============================================================ */
+
+/* 1) 平衡换行：标题掉到第二行时不留一两个孤字 */
+.h-title{text-wrap:balance}
+.dlead{text-wrap:pretty}
+
+/* 2) 错开入场：hero / 明细面板 / 页头依次浮起，一屏之内看出层次。
+   只在 body[data-boot]（首屏 1.2 秒内）生效 —— 状态每 3 秒轮询一次，
+   列表节点会被重建，如果动画常开就是不停闪，反而更糟。 */
+@keyframes riseIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+body[data-boot] .masthead > *,
+body[data-boot] .hero > *,
+body[data-boot] .detail > *{animation:riseIn .44s cubic-bezier(.2,.7,.3,1) both}
+body[data-boot] .hero > *:nth-child(1){animation-delay:.02s}
+body[data-boot] .hero > *:nth-child(2){animation-delay:.05s}
+body[data-boot] .hero > *:nth-child(3){animation-delay:.08s}
+body[data-boot] .hero > *:nth-child(4){animation-delay:.11s}
+body[data-boot] .hero > *:nth-child(5){animation-delay:.14s}
+body[data-boot] .hero > *:nth-child(6){animation-delay:.17s}
+body[data-boot] .hero > *:nth-child(7){animation-delay:.20s}
+body[data-boot] .hero > *:nth-child(8){animation-delay:.23s}
+body[data-boot] .hero > *:nth-child(9){animation-delay:.26s}
+body[data-boot] .hero > *:nth-child(10){animation-delay:.29s}
+body[data-boot] .hero > *:nth-child(11){animation-delay:.32s}
+body[data-boot] .hero > *:nth-child(12){animation-delay:.35s}
+body[data-boot] .detail > *:nth-child(1){animation-delay:.10s}
+body[data-boot] .detail > *:nth-child(2){animation-delay:.14s}
+body[data-boot] .detail > *:nth-child(3){animation-delay:.18s}
+body[data-boot] .detail > *:nth-child(4){animation-delay:.22s}
+@media (prefers-reduced-motion:reduce){
+  body[data-boot] .masthead > *,body[data-boot] .hero > *,
+  body[data-boot] .detail > *{animation:none}
+}
+
+/* 3) 用柔和投影替代硬边框的“刀切感”：边框已经够淡，再叠一层环境影，
+   卡片才像浮在画布上，而不是被线框住 */
+.panel{box-shadow:0 30px 60px -44px rgba(0,0,0,.95)}
+.row{box-shadow:0 1px 2px rgba(0,0,0,.30)}
+html[data-theme="light"] .panel{box-shadow:0 20px 40px -32px rgba(16,19,23,.28)}
+html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
+
+/* 4) 旧版提醒条：窄屏按钮被文字挤成两截、文字断四行。
+   窄屏改成"图标+文字一行，两个按钮整组落到下一行右对齐" —— 让文字撑满
+   第一行剩余宽度，按钮才不会被拆散到两头 */
+#oldBar{flex-wrap:wrap;row-gap:8px}
+#oldBar #oldTxt{flex:1 1 240px}
+@media (max-width:520px){
+  #oldBar{align-items:flex-start}
+  #oldBar #oldTxt{flex:1 1 calc(100% - 26px);padding-top:1px}
+  #oldBar #oldClear{margin-left:auto}
+  #oldBar .jump{padding-block:8px}
+}
+
+/* 5) 触控目标：底部两个辅按钮在手机宽下只有 38px，按不到 */
+@media (max-width:520px){.chip{height:44px}}
 </style>
 </head>
-<body>
+<body data-boot>
 <div class="app">
 
   <div class="masthead">
@@ -814,6 +878,9 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 
 <script>
 const $ = s => document.querySelector(s);
+/* 首屏入场动画只在开头 1.2 秒内挂 body[data-boot]，之后摘掉，
+   免得每 3 秒的状态轮询重建列表时又闪一遍 */
+setTimeout(()=>document.body.removeAttribute('data-boot'),1200);
 
 /* ═══════════════════════════════════════════════════════════════
    模式开关：本文件一身两职——
@@ -1044,9 +1111,9 @@ function predClock(minutes){
 /* 剩余时长口语化：59 分以内用分，往上“X 小时 Y 分”，避免“125 分”这种读着累的 */
 function fmtLeft(min){
   min = Math.max(1, Math.round(min||0));
-  if (min < 60) return '~' + min + ' 分';
+  if (min < 60) return '约 ' + min + ' 分';
   const h = Math.floor(min/60), mm = min%60;
-  return '~' + h + ' 小时' + (mm ? ' ' + mm + ' 分' : '');
+  return '约 ' + h + ' 小时' + (mm ? ' ' + mm + ' 分' : '');
 }
 function logLevel(txt){
   if(/失败|错误|异常|超时/.test(txt)) return ' lv-err';
@@ -1350,6 +1417,7 @@ function renderHero(S){
           evList.appendChild(li);
         });
       }
+      requestAnimationFrame(()=>markScroll(evList));
     } else evBox.hidden = true;
   }
 
@@ -2217,7 +2285,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.4.15';
+const VER = '1.5.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -2335,7 +2403,12 @@ function fitWorkspace(){
     lastNat = 0; lastW = innerWidth; lastIH = innerHeight;
     return;
   }
-  const cap = Math.max(400, innerHeight - 96);   /* 页脚已删，只扣页头 */
+  /* 可用高度 = 视口 - 网格上方（页头 + 外边距）- 底部内边距。
+     以前写死 innerHeight-96，页头随字号/窄屏变高时就会多出几像素，
+     实测 1440×900 下文档高 902 > 视口 900 → 整页能滚 2px，滚动条一闪很廉价。 */
+  const _gtop = grid.getBoundingClientRect().top;
+  const _gpadB = parseFloat(getComputedStyle(appEl).paddingBottom) || 26;
+  const cap = Math.max(400, Math.floor(innerHeight - (_gtop > 0 ? _gtop : 96) - _gpadB));
   if (innerWidth !== lastW || !lastNat){
     const now = performance.now();
     if (now - lastNatT < 120){
