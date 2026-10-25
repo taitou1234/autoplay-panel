@@ -294,6 +294,20 @@ __HELPER__
       try { window.scrollBy(0, r.top - vh / 2); } catch (x) {}
       r = e.getBoundingClientRect();
     }
+    // 目录树挂在自己的 overflow 容器里，window.scrollBy 推不动它 —— 实测点 15.2.7 时
+    // 返回 y=1010 而视口只有 997，鼠标事件直接落到窗口外，等于没点（2026-10-25 22:57）。
+    // 所以越界就往上找可滚动祖先，手动改它的 scrollTop。
+    if (r.top < 0 || r.top + r.height > vh) {
+      var p = e.parentElement;
+      while (p && p !== document.documentElement) {
+        if (p.scrollHeight > p.clientHeight + 4) {
+          try { p.scrollTop = p.scrollTop + (r.top - vh / 2); } catch (x) {}
+          r = e.getBoundingClientRect();
+          if (r.top >= 0 && r.top + r.height <= vh) break;
+        }
+        p = p.parentElement;
+      }
+    }
     return {x: r.left + r.width / 2, y: r.top + r.height / 2};
   }
   // 1) 目录里下一个未完成任务点（GitHub 上的成熟脚本都是点这个，底部按钮只在跳测验时用）
@@ -322,7 +336,10 @@ __HELPER__
     if (cDone(nodes[k])) continue;
     if (QUIZ.test(cName(nodes[k]))) continue;      // 测验/作业不自动进，交给按钮跳过
     var tgt = nodes[k].querySelector('.posCatalog_name, .catalog_name') || nodes[k];
-    var p0 = c(tgt); p0.info = 'next-node:' + cName(nodes[k]); return p0;
+    var p0 = c(tgt); p0.info = 'next-node:' + cName(nodes[k]);
+    // sel 是给 driver 的兜底：坐标万一还落在视口外，直接按 id 在页内 .click()
+    p0.sel = nodes[k].id ? '#' + nodes[k].id : '';
+    return p0;
   }
   // 2) 官方“下一节”按钮（兜底）
   var btn = document.querySelector('#prevNextFocusNext');

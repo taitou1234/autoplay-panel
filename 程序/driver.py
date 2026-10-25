@@ -397,7 +397,7 @@ def resume_once(cdp, st):
         r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
         coord = r and r.get("result", {}).get("value")
         if coord and coord.get("x"):
-            click(cdp, coord["x"], coord["y"])
+            _click_coord(cdp, coord)
             _mark_advance()
             emit("上一节已完成，跳到下一个没做完的")
             log("[续接] 当前节已完成，往前跳:", coord.get("info"))
@@ -994,6 +994,7 @@ def _mark_advance():
     """
     _LOOP["advance_ts"] = time.time()
     _LOOP["advance_need_play"] = True
+    _LOOP["advance_need_play_ts"] = time.time()
     _LOOP.pop("pending_done_since", None)
     _LOOP.pop("_vid_n", None)
     _LOOP.pop("_task_tried", None)
@@ -1516,6 +1517,42 @@ def click(cdp, x, y):
     time.sleep(random.uniform(0.05, 0.11))
     cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y,
              "button": "left", "buttons": 0, "clickCount": 1})
+
+
+def _click_coord(cdp, coord):
+    """按脚本返回的坐标点击；坐标落在视口外时退化成页内直点。
+
+    2026-10-25 22:57 现场：NEXT_JS 对 15.2.7 返回 y=1010，而视口只有 997 ——
+    鼠标事件被派发到窗口外，页面毫无反应，驱动却以为“点过了”，于是死等。
+    越界且脚本给了 sel 就直接在页里 .click()，事件照常冒泡到 SPA 的监听上。
+    """
+    if not coord or not coord.get("x"):
+        return False
+    x, y = float(coord["x"]), float(coord["y"])
+    try:
+        vp = cdp.call("Runtime.evaluate",
+                      {"expression": "JSON.stringify([innerWidth,innerHeight])",
+                       "returnByValue": True})
+        iw, ih = json.loads((vp or {}).get("result", {}).get("value") or "[0,0]")
+    except Exception:
+        iw, ih = 0, 0
+    if iw and ih and (x < 2 or y < 2 or x > iw - 2 or y > ih - 2):
+        sel = coord.get("sel") or ""
+        log("[点击] 目标在视口外(%.0f,%.0f / %.0fx%.0f)%s"
+            % (x, y, iw, ih, "，改用页内直点 " + sel if sel else ""))
+        if sel:
+            try:
+                r = cdp.call("Runtime.evaluate", {"expression":
+                    "(function(){var e=document.querySelector(%s);if(!e)return 'no';"
+                    "var t=e.querySelector('.posCatalog_name')||e;t.click();return 'ok'})()"
+                    % json.dumps(sel), "returnByValue": True})
+                if (r or {}).get("result", {}).get("value") == "ok":
+                    return True
+            except Exception:
+                pass
+        return False
+    click(cdp, x, y)
+    return True
 
 
 # 把“视频 frame 里的坐标”换算成顶层视口坐标：学习通弹题/继续播放按钮坐标来自
@@ -2435,6 +2472,16 @@ def main():
                 # 新视频真播起来了（推进过 2 秒、没结束）→ 解除“翻节后不许判完成”的闸门
                 if _LOOP.get("advance_need_play") and not st.get("ended") and (st.get("t") or 0) > 2:
                     _LOOP.pop("advance_need_play", None)
+                    _LOOP.pop("advance_need_play_ts", None)
+                # 闸门超时自解（2026-10-25 22:52 现场：15.2.5 翻节后页面里只剩上一个
+                # 已结束的视频帧 503/503，新视频根本没加载，闸门永远等不到“推进 2 秒”，
+                # 于是死等 5 分钟——日志每 30 秒刷一行 video 就没了下文）。
+                # 闸门只是防连翻，不是防卡死，超时就必须放手，交给无视频/翻页兜底处理。
+                elif _LOOP.get("advance_need_play") and \
+                        time.time() - _LOOP.get("advance_need_play_ts", 0) > 60:
+                    _LOOP.pop("advance_need_play", None)
+                    _LOOP.pop("advance_need_play_ts", None)
+                    log("[闸门] 翻节后 60 秒仍没有新视频推进,解除“必须真播过”限制")
                 if _LOOP.get("finished_all") and not st.get("ended"):
                     _LOOP["finished_all"] = False
                     emit("检测到新播放,恢复推进")
@@ -2505,7 +2552,7 @@ def main():
                             r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
                             coord = r and r.get("result", {}).get("value")
                             if coord and coord.get("x"):
-                                click(cdp, coord["x"], coord["y"])
+                                _click_coord(cdp, coord)
                                 _mark_advance()
                                 _moved = True
                         except Exception:
@@ -2564,7 +2611,7 @@ def main():
                             r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
                             coord = r and r.get("result", {}).get("value")
                             if coord and coord.get("x"):
-                                click(cdp, coord["x"], coord["y"])
+                                _click_coord(cdp, coord)
                                 _mark_advance()
                         except Exception:
                             pass
@@ -2721,7 +2768,7 @@ def main():
                         r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
                         coord = r and r.get("result", {}).get("value")
                         if coord and coord.get("x"):
-                            click(cdp, coord["x"], coord["y"]); emit("跳过异常任务")
+                            _click_coord(cdp, coord); emit("跳过异常任务")
                             _mark_advance()
                             advanced = True
                     except Exception:
@@ -3024,7 +3071,7 @@ def main():
                         coord = r and r.get("result", {}).get("value")
                         if coord and coord.get("x"):
                             log("[核验] 进入下一节")
-                            click(cdp, coord["x"], coord["y"]); emit("进入下一节")
+                            _click_coord(cdp, coord); emit("进入下一节")
                             _mark_advance()
                             _LOOP["videos_done"] = _LOOP.get("videos_done", 0) + 1
                             _LOOP["switched"] = _LOOP.get("switched", 0) + 1
@@ -3061,7 +3108,7 @@ def main():
                             r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
                             coord = r and r.get("result", {}).get("value")
                             if coord and coord.get("x"):
-                                click(cdp, coord["x"], coord["y"]); emit("跳过失败任务")
+                                _click_coord(cdp, coord); emit("跳过失败任务")
                                 _mark_advance()
                             else:
                                 _LOOP["finished_all"] = True
