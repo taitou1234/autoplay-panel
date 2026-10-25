@@ -2520,6 +2520,42 @@ def main():
                         last_video_click_ts = time.time()
                         continue
                     if _done_hint:
+                        # 原地打转看门狗（2026-10-25 现场：14.10 平台已确认完成，
+                        # 但点下一节点不动，页面每 6 秒刷一次"确认完成"空转 3 分钟，
+                        # 最后被无视频兜底暂停 —— 用户看到的就是"又卡住了"）。
+                        # NEXT_JS 能返回坐标 ≠ 翻页成功，所以这里必须核对节名有没有真的变。
+                        if _LOOP.get("_spin_name") == _name_now:
+                            _LOOP["_spin_n"] = _LOOP.get("_spin_n", 0) + 1
+                        else:
+                            # 节名真的变了 = 上一节脱困成功，重置全部计数
+                            _LOOP["_spin_name"] = _name_now
+                            _LOOP["_spin_n"] = 1
+                            _LOOP["_spin_reloads"] = 0
+                            _LOOP.pop("_spin_alerted", None)
+                        if _LOOP["_spin_n"] >= 3:
+                            _rl = _LOOP.get("_spin_reloads", 0) + 1
+                            _LOOP["_spin_reloads"] = _rl
+                            _LOOP["_spin_n"] = 0
+                            if _rl <= 3:
+                                log("[卡住] 同一节连续 3 次判定完成却翻不动,整页重载 (%d/3): %s" % (_rl, _name_now))
+                                emit("同一节翻不动，重新加载页面")
+                                _LOOP["reading_since"] = None
+                                _LOOP["reading_name"] = None
+                                _LOOP["_spin_name"] = ""
+                                try:
+                                    cdp.call("Page.reload", {"ignoreCache": True}, timeout=15)
+                                except Exception as _e:
+                                    log("[卡住] 重载失败:", _e)
+                                write_status()
+                                time.sleep(8)
+                                last_video_click_ts = time.time()
+                                continue
+                            if not _LOOP.get("_spin_alerted"):
+                                _LOOP["_spin_alerted"] = True
+                                notify(_title(), "「%s」平台说已完成但页面翻不动,重载 3 次没恢复,请人工看一眼" % _name_now)
+                                push("翻页卡死", "「%s」平台已确认完成，但页面反复翻不动，重载 3 次无效，请人工处理。"
+                                     % _name_now, level="warn")
+                                emit("⚠️ 翻页卡死，需要人工:" + _name_now)
                         _LOOP["reading_since"] = None
                         _LOOP["reading_name"] = None
                         emit("阅读任务完成确认,进入下一节")
@@ -2655,6 +2691,22 @@ def main():
                     if not _LOOP.get("_novid_since"):
                         _LOOP["_novid_since"] = time.time()
                     if time.time() - _LOOP["_novid_since"] > 180:
+                        # 先别急着停：3 分钟没视频绝大多数是页面/播放器卡死，
+                        # 整页重载能救回来（2026-10-25 14.10 就是重载后才恢复）。
+                        _nr = _LOOP.get("_novid_reloads", 0)
+                        if _nr < 2:
+                            _LOOP["_novid_reloads"] = _nr + 1
+                            _LOOP["_novid_since"] = 0
+                            log("[异常] 连续 3 分钟无视频,先整页重载再试 (%d/2)" % (_nr + 1))
+                            emit("长时间无视频，正在重新加载页面")
+                            try:
+                                cdp.call("Page.reload", {"ignoreCache": True}, timeout=15)
+                            except Exception as _e:
+                                log("[异常] 重载失败:", _e)
+                            write_status()
+                            time.sleep(8)
+                            continue
+                        _LOOP["_novid_reloads"] = 0
                         _CTL["paused"] = True
                         _CTL["reason"] = "连续 3 分钟没有任何视频(可能只剩测验/页面异常),已暂停"
                         emit("⚠️ 连续无视频,已自动暂停")

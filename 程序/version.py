@@ -11,7 +11,7 @@
     patch  修 bug、调样式、改文案
 """
 
-VERSION = "1.4.13"
+VERSION = "1.4.14"
 BUILD = "20261025"       # 构建日期 YYYYMMDD，bump.py 自动更新
 CODENAME = ""            # 可选：给版本起个好记的名字
 
