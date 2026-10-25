@@ -1608,11 +1608,25 @@ def find_tab(platform=None, prefer_url=None):
         pool = [t for t in tabs if any(h in (t.get("url") or "").lower() for h in hint_list)]
     if not pool:
         return None
+    # 「可刷页」优先：studentstudy / knowledge/cards / 播放器那种。
+    # 个人空间、课程列表、登录页都在这家域名下，不排后面的话，驱动会接管错标签页，
+    # 然后在没有视频的页面上反复「找不到任务 → 判定刷完 → 暂停」
+    # （2026-10-25 现场：还剩 338 个任务点，面板却说本课程已刷完）。
+    try:
+        _brush = (ADP.brush_re if ADP else "") or ""
+    except Exception:
+        _brush = ""
+
+    def _is_brush(u):
+        return bool(_brush) and re.search(_brush, u or "", re.I)
+
     if prefer_url:
         same = [t for t in pool if (t.get("url") or "") == prefer_url]
-        if same:
+        if same and _is_brush(same[0].get("url")):
             return same[0]
-    pool.sort(key=lambda t: (-sum(1 for p in prefer if p in (t.get("url") or "").lower()),
+        # 上次停的那一页不能刷（个人空间/登录页/课程列表）→ 不粘着它，往下走正常排序
+    pool.sort(key=lambda t: (0 if _is_brush(t.get("url")) else 1,
+                             -sum(1 for p in prefer if p in (t.get("url") or "").lower()),
                              t.get("url") or ""))
     return pool[0]
 
