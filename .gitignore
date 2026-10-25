@@ -16,6 +16,7 @@ caffeinate.log
 程序/status.json
 程序/courses.json
 程序/course_names.json
+程序/course_progress.json
 程序/notify.json
 程序/control.json
 程序/risk.json

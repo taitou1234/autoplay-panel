@@ -335,6 +335,179 @@ def _last_status_key():
     return ""
 
 
+# ============================================================
+# 课程任务点进度（学习通「我的课程」列表页）
+# ============================================================
+# 数据来源：学习通课程列表页的课程卡，卡片上直接写「任务点进度: 32/48」。
+# 页面上没有这条线的课程 = 没有任务点 / 不计进度 —— 正好回答"哪些算进度"。
+# 做法：用 CDP 在后台开一个标签页读 DOM，读完立刻关掉。属于正常页面加载，
+# 不是接口抓取（直接 fetch 课程页会被 9010 拦，实测过），别改成 requests。
+COURSE_PROGRESS_PATH = os.path.join(APP_DIR, "course_progress.json")
+COURSE_PROGRESS_URL = ("https://mooc2-ans.chaoxing.com/mooc2-ans/visit/interaction"
+                       "?moocDomain=https://mooc1-1.chaoxing.com/mooc-ans")
+COURSE_PROGRESS_TTL = 600          # 10 分钟；面板上点刷新可强制重扫
+_PROGRESS_LOCK = threading.Lock()
+_PROGRESS_STATE = {"running": False, "last_try": 0.0, "err": ""}
+_PROGRESS_JS = r"""
+(function(){
+  function txt(e){ return e ? ((e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim()) : ''; }
+  var out = [];
+  [].slice.call(document.querySelectorAll('li.course.learnCourse, .course.learnCourse')).forEach(function(card){
+    var cls = card.getAttribute('class') || '';
+    var m = cls.match(/(?:^|\s)stu_(\d+)/);
+    var name = txt(card.querySelector('.course-name')) || txt(card.querySelector('h3 a')) || txt(card.querySelector('h3'));
+    var ps = card.querySelectorAll('p.line2.color3');
+    var teacher = ps.length ? txt(ps[ps.length - 1]) : '';
+    var bar = txt(card.querySelector('.btm-cover .fl.l-txt'));
+    var pctTxt = txt(card.querySelector('.btm-cover .fr'));
+    var dm = bar.match(/(\d+)\s*\/\s*(\d+)/);
+    out.push({clazzid: m ? m[1] : '', name: name, teacher: teacher, counted: !!dm,
+      done: dm ? parseInt(dm[1], 10) : null, total: dm ? parseInt(dm[2], 10) : null,
+      pct: pctTxt ? parseInt(pctTxt, 10) : null});
+  });
+  return JSON.stringify(out);
+})()
+"""
+
+
+def _cdp_port():
+    try:
+        with open(os.path.join(APP_DIR, "cdp-port.txt"), "r", encoding="utf-8") as f:
+            return int((f.read() or "").strip() or 9222)
+    except Exception:
+        return 9222
+
+
+def read_course_progress():
+    try:
+        with open(COURSE_PROGRESS_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _driver_running():
+    try:
+        st = json.loads(read("status.json") or "{}")
+        return bool(st.get("running"))
+    except Exception:
+        return False
+
+
+def _scan_course_progress():
+    """后台标签页读学习通课程列表；失败抛异常，由调用方记进 _PROGRESS_STATE。"""
+    import cdp
+    port = _cdp_port()
+    b = cdp.connect(cdp.version_info(port)["webSocketDebuggerUrl"])
+    tid = None
+    try:
+        r = b.call("Target.createTarget", {"url": COURSE_PROGRESS_URL, "background": True})
+        tid = (r or {}).get("targetId")
+        if not tid:
+            raise RuntimeError("打不开后台标签页")
+        page = None
+        for _ in range(40):
+            time.sleep(0.5)
+            try:
+                for t in cdp.list_targets(port):
+                    if t.get("id") == tid:
+                        page = t
+                        break
+            except Exception:
+                pass
+            if page:
+                break
+        if not page:
+            raise RuntimeError("后台标签页没起来")
+        c = cdp.connect(page["webSocketDebuggerUrl"])
+        try:
+            for _ in range(30):
+                st = c.call("Runtime.evaluate",
+                            {"expression": "document.readyState", "returnByValue": True})
+                if ((st or {}).get("result") or {}).get("value") == "complete":
+                    break
+                time.sleep(0.4)
+            for _ in range(20):
+                n = c.call("Runtime.evaluate",
+                           {"expression": "document.querySelectorAll('.course.learnCourse').length",
+                            "returnByValue": True})
+                if (((n or {}).get("result") or {}).get("value") or 0):
+                    break
+                time.sleep(0.4)
+            rr = c.call("Runtime.evaluate",
+                        {"expression": _PROGRESS_JS, "returnByValue": True})
+            raw = ((rr or {}).get("result") or {}).get("value") or ""
+        finally:
+            try:
+                c.ws.close()
+            except Exception:
+                pass
+        items = json.loads(raw) if raw else []
+        if not isinstance(items, list) or not items:
+            raise RuntimeError("课程列表是空的（可能要重新登录学习通）")
+        return items
+    finally:
+        if tid:
+            try:
+                b.call("Target.closeTarget", {"targetId": tid})
+            except Exception:
+                pass
+        try:
+            b.ws.close()
+        except Exception:
+            pass
+
+
+def _progress_worker():
+    """统计线程：成功后原子写缓存；失败把原因留给接口显示。"""
+    try:
+        items = _scan_course_progress()
+        data = {"updated": time.time(),
+                "updated_str": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "items": items}
+        tmp = COURSE_PROGRESS_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, COURSE_PROGRESS_PATH)
+        with _PROGRESS_LOCK:
+            _PROGRESS_STATE["err"] = ""
+    except Exception as e:
+        with _PROGRESS_LOCK:
+            _PROGRESS_STATE["err"] = str(e)[:160]
+    finally:
+        with _PROGRESS_LOCK:
+            _PROGRESS_STATE["running"] = False
+
+
+def course_progress_tick(force=False):
+    """返回课程进度缓存；缓存过期就起后台线程统计，不阻塞面板请求。
+
+    刷课中不主动扫（避免多开标签页干扰驱动挑页），暂停/停止后自动补。
+    """
+    now = time.time()
+    cache = read_course_progress()
+    items = cache.get("items") or []
+    updated = float(cache.get("updated") or 0)
+    stale = (not items) or (now - updated > COURSE_PROGRESS_TTL)
+    note = ""
+    with _PROGRESS_LOCK:
+        if _driver_running():
+            note = "刷课中不刷新统计（暂停后自动统计）"
+        elif not _PROGRESS_STATE["running"] and (force or stale) \
+                and (force or now - _PROGRESS_STATE["last_try"] > 30):
+            _PROGRESS_STATE["running"] = True
+            _PROGRESS_STATE["last_try"] = now
+            _PROGRESS_STATE["err"] = ""
+            threading.Thread(target=_progress_worker, daemon=True).start()
+    with _PROGRESS_LOCK:
+        running = _PROGRESS_STATE["running"]
+        err = _PROGRESS_STATE["err"]
+    return {"ok": True, "items": items, "updated": updated,
+            "updated_str": cache.get("updated_str", ""),
+            "stale": stale, "scanning": running, "err": err, "note": note}
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     # HTTP/1.0 每条请求都新建 TCP 连接（看板 1 秒一轮、每轮 2~3 个请求），
     # 日志里全是 accept/close。开 keep-alive 让浏览器复用连接（2026-10-25）。
@@ -433,6 +606,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(read("course_names.json") or "{}", "application/json; charset=utf-8")
         if p == "/memory.json":
             return self._send(read("memory.json") or "{}", "application/json; charset=utf-8")
+        if p == "/course_progress":
+            q = urllib.parse.parse_qs(parsed.query or "")
+            force = (q.get("force") or [""])[0] in ("1", "true")
+            return self._json(course_progress_tick(force=force))
         if p == "/driver.log":
             return self._send(tail("driver.log"), "text/plain; charset=utf-8")
         if p == "/platforms":

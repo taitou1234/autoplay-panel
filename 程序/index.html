@@ -77,7 +77,7 @@ ul{list-style:none;padding:0;margin:0}
 li{list-style:none}
 button{font:inherit;color:inherit;margin:0;border:0;background:none;padding:0;cursor:pointer}
 svg{display:block;flex:none}
-:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:10px}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-track{background:transparent}
@@ -273,7 +273,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .jump{padding-block:5px;margin-block:-5px}
 /* 内容少时把提示条 / 主按钮整组沉到底：空白集中在一处，而不是散在各段之间 */
 .hero > .alert-bar:not([hidden]){margin-top:auto}
-.hero > .alert-bar[hidden] + .cta{margin-top:auto}
+.hero > .alert-bar[hidden] + .hero-actions{margin-top:auto}
 
 /* ---------- 情节行：平台行下面独立一行，窄屏也不许被横向滚动吞掉 ---------- */
 .scnrow{margin-top:3px}
@@ -399,8 +399,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ptag{display:inline-flex;align-items:center;gap:5px;flex:none}
 .ptag i{width:5px;height:5px;border-radius:50%;flex:none}
-.mini{display:flex;align-items:center;gap:8px;margin-top:8px}
-.track{height:4px;border-radius:99px;background:var(--line-strong);overflow:hidden;flex:1;
+.mini{display:flex;align-items:center;gap:8px;margin-top:7px}
+.track{height:3px;border-radius:99px;background:var(--line);overflow:hidden;flex:1;
   margin-top:0}
 .track > i{display:block;height:100%;width:0;background:var(--fg-3);border-radius:inherit;
   transition:width .2s ease,background .2s}
@@ -408,6 +408,11 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .track.done > i{background:var(--info)}
 .mini b{font-size:12px;line-height:17px;color:var(--fg-3);font-variant-numeric:tabular-nums;
   font-weight:500;flex:none}
+/* 没有总数的课不画空轨道，只留一行数字，靠右跟状态列对齐 */
+.row.nobar .track{display:none}
+.row.nobar .mini{margin-top:6px;justify-content:flex-end}
+/* 没有任务点的课：右侧状态已经说明，不再重复一行小字 */
+.row.noline .mini{display:none}
 .row .side{flex:none;display:flex;align-items:center;gap:10px;color:var(--fg-3)}
 .row .st{font-size:12px;line-height:18px;font-weight:500;color:var(--fg-3);flex:none}
 .row .st.running{color:var(--ok)}
@@ -499,17 +504,23 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 }
 
 /* ---------- 手机通知设置（弹窗） ---------- */
-.ndlg{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;
-  background:rgba(0,0,0,.56);padding:18px}
+.ndlg{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:24px;
+  background:rgba(0,0,0,.55)}
 .ndlg[hidden]{display:none}
-.nbox{width:min(540px,100%);max-height:min(88dvh,760px);overflow-y:auto;background:var(--card);
-  border:1px solid var(--line-strong);border-radius:var(--r-xl);padding:20px;
-  display:flex;flex-direction:column;gap:13px;min-width:0}
+.nbox{position:relative;width:min(560px,100%);max-height:min(86dvh,760px);overflow-y:auto;
+  background:var(--card);border:0;border-radius:16px;padding:20px 20px 0;
+  display:flex;flex-direction:column;gap:14px;min-width:0;
+  box-shadow:0 24px 48px -20px rgba(0,0,0,.7);
+  scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+.nbox::-webkit-scrollbar{width:8px}
+.nbox::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
+html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .nhead{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.nhead b{font-size:15px;font-weight:500;color:var(--fg)}
+.nhead b{font-size:16px;font-weight:600;color:var(--fg)}
+.nhead .icon-btn{width:28px;height:28px;border-radius:8px;background:transparent;border-color:transparent}
 .nhint{margin:0;font-size:12px;line-height:18px;color:var(--fg-2)}
-.nitem{background:var(--row);border:1px solid var(--line);border-radius:var(--r-md);
-  padding:12px 13px;display:flex;flex-direction:column;gap:7px;min-width:0}
+.nitem{background:var(--row);border:0;border-radius:8px;
+  padding:12px 14px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .ntop{display:flex;align-items:center;gap:8px}
 .ntop b{font-size:13px;font-weight:500;color:var(--fg)}
 .ntag{font-size:11px;line-height:16px;color:var(--fg-3);border:1px solid var(--line-strong);
@@ -517,11 +528,20 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .ntag.on{color:var(--ok);border-color:var(--ok)}
 .nsub{font-size:11px;line-height:17px;color:var(--fg-3);word-break:break-all}
 .nin{width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--line-strong);
-  border-radius:10px;padding:9px 11px;color:var(--fg);font-size:12.5px;line-height:18px;
+  border-radius:10px;padding:9px 11px;color:var(--fg);font-size:13px;line-height:18px;
   font-family:inherit;outline:none;min-width:0}
 .nin:focus{border-color:var(--info);box-shadow:0 0 0 2px rgba(47,129,247,.18)}
 .nin::placeholder{color:var(--fg-3)}
-.nfoot{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:4px;flex-wrap:wrap}
+/* 长表单（手机通知 / 刷课偏好）底栏吸底：滚到哪「保存」都在手边 */
+.nfoot{position:sticky;bottom:0;z-index:2;display:flex;gap:8px;align-items:center;
+  justify-content:flex-end;margin:0 -20px 0;padding:14px 20px 18px;flex-wrap:wrap;
+  background:var(--card);border-top:1px solid var(--line)}
+.nfoot .cta{height:40px;width:auto;margin-top:0;padding:0 20px;border-radius:8px;
+  font-size:13.5px;font-weight:600;flex:none}
+.nfoot .ctaGhost{height:40px;padding:0 16px;border-radius:8px;border:1px solid var(--line);
+  background:transparent;color:var(--fg-2);font-size:13.5px;font-weight:500;flex:none;
+  font-family:inherit;transition:color var(--mo),border-color var(--mo)}
+.nfoot .ctaGhost:hover{color:var(--fg);border-color:var(--line-strong)}
 .nstat{font-size:12px;line-height:17px;color:var(--fg-2);margin-right:auto;flex:1;min-width:0}
 
 /* —— 一级面板的风控一行（ Analog “最近动作”那路的收尾小字，不抢戏）—— */
@@ -573,10 +593,11 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .ndot.ok{background:var(--ok)}
 .npick{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .npick .npcap{font-size:11px;color:var(--fg-3);flex:none}
-.npick button{height:30px;padding:0 12px;border-radius:var(--r-full);border:1px solid var(--line-strong);
-  background:transparent;color:var(--fg-2);font-size:12px;font-family:inherit;cursor:pointer;flex:none}
-.npick button:hover{border-color:var(--fg-3);color:var(--fg)}
-.npick button.on{background:rgba(47,129,247,.14);border-color:var(--info);color:var(--fg)}
+.npick button{height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--line);
+  background:transparent;color:var(--fg-2);font-size:12px;font-family:inherit;cursor:pointer;flex:none;
+  transition:background var(--mo),border-color var(--mo),color var(--mo)}
+.npick button:hover{border-color:var(--line-strong);color:var(--fg)}
+.npick button.on{background:var(--line-strong);border-color:transparent;color:var(--fg);font-weight:500}
 .nitem.dim{opacity:.45}
 .nitem.hot{border-color:var(--info)}
 
@@ -665,7 +686,8 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
   --ok:#3fb950; --warn:#d29922; --err:#f85149; --info:#339cff;
   --cta-bg:#f2f3f5; --cta-fg:#0d0e11;
   --r-xl:12px; --r-lg:8px; --r-md:6px; --r-full:999px;
-  --mo:.15s cubic-bezier(.4,0,.2,1);
+  --ease:cubic-bezier(.4,0,.2,1);
+  --mo:.15s var(--ease);
 }
 html[data-theme="light"]{
   color-scheme:light;
@@ -683,7 +705,7 @@ html[data-theme="light"]{
   border-bottom:1px solid var(--line);
 }
 .masthead .mtitle{font-size:14px;font-weight:600;color:var(--fg)}
-.masthead .link{font-size:12.5px;color:var(--fg-3)}
+.masthead .link{font-size:12px;color:var(--fg-3)}
 .masthead .ver{font-size:12px;color:var(--fg-3)}
 .masthead .icon-btn{width:30px;height:30px;border-radius:8px;background:transparent;border-color:transparent}
 
@@ -700,22 +722,47 @@ html[data-theme="light"]{
 .cnav::-webkit-scrollbar{width:6px}
 .cnav::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
 .cnav-i{
-  display:flex;align-items:center;gap:8px;
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
   padding:7px 8px;border-radius:8px;cursor:pointer;min-width:0;
-  font-size:12.5px;color:var(--fg-2);
+  font-size:13px;color:var(--fg-2);
   transition:background var(--mo),color var(--mo);
 }
 .cnav-i:hover{background:rgba(255,255,255,.05);color:var(--fg)}
 .cnav-i.on{background:var(--row);color:var(--fg);font-weight:500}
-.cnav-i .cdot{width:6px;height:6px;border-radius:50%;background:var(--fg-3);flex:none}
+.cnav-i .cdot{width:6px;height:6px;border-radius:50%;background:var(--fg-3);flex:none;margin-top:1px}
 .cnav-i.on .cdot{background:var(--ok)}
 .cnav-i .cn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cnav-i .cnum{font-size:11px;color:var(--fg-3);font-variant-numeric:tabular-nums;flex:none}
+/* 每门课都带进度：名字 + 百分比，下面一条 3px 细条（只给有任务点的课画） */
+.cnav-i .cbar{display:block;flex:1 1 100%;height:3px;background:var(--line);
+  border-radius:2px;overflow:hidden;margin:1px 2px 0}
+.cnav-i .cbar > i{display:block;height:100%;background:var(--ok);border-radius:2px;
+  transition:width var(--mo)}
+.cnav-i .cdet{display:none;flex:1 1 100%;font-size:11px;line-height:15px;color:var(--fg-3);
+  margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 没有任务点的课不画空条，右侧直接写「不计进度」；优课没统计到总数的写已刷几节 */
+.cnav-i.nocount .cbar,.cnav-i.unknown .cbar{display:none}
+.cnav-i.nocount .cdet{display:none}
+.cnav-i.unknown .cdet{display:block}
+.cnav-i.finished .cnum{color:var(--ok)}
+/* 平台分组标题：学习通 / 优课，带数量；学习通那组多一个重新统计按钮 */
+.cnav-grp{display:flex;align-items:center;gap:6px;padding:12px 8px 3px;
+  font-size:11px;line-height:16px;color:var(--fg-3);flex:none}
+.cnav-grp:first-child{padding-top:2px}
+.cnav-grp .gdot{width:6px;height:6px;border-radius:50%;flex:none}
+.cnav-grp .gnm{font-weight:500}
+.cnav-grp .gn{margin-left:auto;font-variant-numeric:tabular-nums}
+.cnav-grp .gref{width:20px;height:20px;border-radius:5px;flex:none;display:grid;place-items:center;
+  color:var(--fg-3);margin-left:1px;transition:background var(--mo),color var(--mo)}
+.cnav-grp .gref:hover{background:rgba(255,255,255,.06);color:var(--fg)}
+.cnav-grp .gref.loading svg{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.cnav-grp .gref.loading svg{animation:none}}
 .sgend{flex:none;gap:2px}
 .sbtn{
   display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;
   padding:8px;border:0;background:transparent;border-radius:8px;cursor:pointer;
-  font-family:inherit;font-size:12.5px;color:var(--fg-2);text-align:left;
+  font-family:inherit;font-size:13px;color:var(--fg-2);text-align:left;
   transition:background var(--mo),color var(--mo);
 }
 .sbtn:hover{background:rgba(255,255,255,.05);color:var(--fg)}
@@ -731,14 +778,14 @@ html[data-theme="light"] .sbtn:hover,html[data-theme="light"] .cnav-i:hover{back
 .hero::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
 .detail{min-height:0}
 
-.h-course span{font-size:12.5px;color:var(--fg-3)}
+.h-course span{font-size:12px;color:var(--fg-3)}
 .h-title{font-size:19px;line-height:1.35;margin-top:4px;text-wrap:balance}
 .bigtrack{height:5px;margin-top:14px;background:var(--line);border-radius:3px}
 .h-num b{font-size:28px;letter-spacing:-.01em}
-.h-stats{font-size:12.5px;border-top-color:var(--line)}
-.pill{height:28px;background:var(--row);border-color:transparent;border-radius:999px;font-size:12.5px}
+.h-stats{font-size:12px;border-top-color:var(--line)}
+.pill{height:28px;background:var(--row);border-color:transparent;border-radius:999px;font-size:12px}
 .h-events{border-top-color:var(--line)}
-.he-item{font-size:12.5px}
+.he-item{font-size:12px}
 
 .dtabs{background:var(--row);border-color:transparent;border-radius:8px;padding:2px;gap:2px;height:34px}
 .dtabs button{border-radius:6px;height:30px;font-size:13px}
@@ -757,25 +804,31 @@ html[data-theme="light"] .sbtn:hover,html[data-theme="light"] .cnav-i:hover{back
 .alert-bar.warn{background:rgba(210,153,34,.10);box-shadow:0 0 0 1px rgba(210,153,34,.32) inset;color:#e3b341}
 .alert-bar.err{background:rgba(248,81,73,.10);box-shadow:0 0 0 1px rgba(248,81,73,.32) inset;color:#ff7b72}
 .alert-bar.info{background:var(--row);box-shadow:0 0 0 1px var(--line-strong) inset;color:var(--fg-2)}
-.jump{border-radius:6px;padding:4px 8px;font-size:12.5px;text-decoration:none}
+.jump{border-radius:6px;padding:4px 8px;font-size:12px;text-decoration:none}
 .jump:hover{background:rgba(255,255,255,.07)}
 
-/* ---------- ⑤ 操作条：composer 式 ---------- */
-.ctrlbar{
-  display:flex;align-items:center;gap:10px;flex:none;
-  background:var(--card);border-radius:16px;padding:10px 12px;
+/* ---------- ⑤ 主操作：放进「当前任务」卡片底部（composer 式） ----------
+   不再单独做底部通栏：刷课按钮属于这张卡上的动作，跟着卡片走。
+   主按钮整行，停止/小窗在下面并排；8px 圆角与全站控件同一档。 */
+.hero-actions{margin-top:14px;flex:none;display:flex;flex-direction:column;gap:8px}
+.hero-actions .cta{width:100%;height:44px;border-radius:8px;margin-top:0;font-size:14.5px}
+.hero-actions .chips{margin-top:0;display:flex;gap:8px;justify-content:center}
+.hero-actions .chip{flex:0 1 auto;min-width:112px;padding:0 18px;height:36px;border-radius:8px;
+  font-size:13px;background:transparent;border-color:var(--line);color:var(--fg-2)}
+.hero-actions .chip:hover:not(:disabled){background:var(--row);border-color:var(--line-strong);color:var(--fg)}
+.hero-actions .chip.danger:hover:not(:disabled){color:var(--err);border-color:rgba(248,81,73,.4)}
+@media (max-width:520px){
+  .hero-actions .cta{height:46px}
+  .hero-actions .chip{height:42px}
 }
-.ctrlbar .cta{margin-top:0;width:auto;flex:1;height:40px;border-radius:8px;font-size:14px}
-.ctrlbar .chips{margin-top:0;gap:8px;flex:none}
-.ctrlbar .chip{height:40px;padding:0 14px;border-radius:8px}
 
 /* ---------- 栅格：按功能分区 ---------- */
 @media (min-width:900px){
   .app{
     display:grid;
     grid-template-columns:256px minmax(0,1fr);
-    grid-template-rows:auto minmax(0,1fr) auto;
-    grid-template-areas:"top top" "side work" "ctrl ctrl";
+    grid-template-rows:auto minmax(0,1fr);
+    grid-template-areas:"top top" "side work";
     column-gap:14px;row-gap:0;
     height:calc(100dvh - 4px);
     padding:0 clamp(12px,2vw,24px) 0;
@@ -787,29 +840,27 @@ html[data-theme="light"] .sbtn:hover,html[data-theme="light"] .cnav-i:hover{back
   .grid{grid-area:work;display:grid;
     grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);
     gap:14px;min-height:0;height:auto !important;margin:10px 0}
-  .ctrlbar{grid-area:ctrl;margin:10px 0 12px}
 }
 @media (max-width:899px){
   .sidebar{display:none}
-  .ctrlbar{margin-bottom:12px}
   .app{max-width:1440px}
 }
-@media (max-width:520px){
-  .ctrlbar{flex-wrap:wrap}
-  .ctrlbar .cta{flex:1 1 100%}
-  .ctrlbar .chips{flex:1 1 100%}
-  .ctrlbar .chip{flex:1}
-}
 
-/* ---------- 弹窗（Apps SDK Modal：遮罩 + 居中面板 + 标题/描述/清单/操作） ---------- */
+/* ---------- 弹窗（Apps SDK Modal：遮罩 + 居中面板 + 标题/描述/清单/操作） ----------
+   四种弹窗（旧版清理 / 手机通知 / 刷课偏好 / 停止确认）共用这套外壳：
+   同一遮罩、同一 16px 圆角、同一 20px 内边距、同一标题字号。 */
 .dlg{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:24px}
 .dlg[hidden]{display:none}
 .dlg-scrim{position:absolute;inset:0;background:rgba(0,0,0,.55)}
 .dlg-box{
-  position:relative;width:min(420px,100%);max-height:82dvh;overflow-y:auto;
+  position:relative;width:min(420px,100%);max-height:min(86dvh,760px);overflow-y:auto;
   background:var(--card);border:0;border-radius:16px;padding:20px;
   box-shadow:0 24px 48px -20px rgba(0,0,0,.7);
+  scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent;
 }
+.dlg-box::-webkit-scrollbar{width:8px}
+.dlg-box::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
+html[data-theme="light"] .dlg-box{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .dlg-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
 .dlg-head b{font-size:16px;font-weight:600;color:var(--fg);flex:1}
 .dlg-head .icon-btn{width:28px;height:28px;border-radius:8px;background:transparent;border-color:transparent}
@@ -821,16 +872,48 @@ html[data-theme="light"] .sbtn:hover,html[data-theme="light"] .cnav-i:hover{back
 }
 .dlg-list .on{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dlg-list .sz{font-size:12px;color:var(--fg-3);font-variant-numeric:tabular-nums;flex:none}
-.dlg-foot{display:flex;gap:8px;margin-top:18px}
+.dlg-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .dlg-foot .btn-ghost,.dlg-foot .btn-main{
-  height:38px;padding:0 16px;border-radius:8px;font-family:inherit;font-size:13.5px;
-  font-weight:500;cursor:pointer;transition:opacity var(--mo),background var(--mo);
+  height:38px;min-width:92px;padding:0 16px;border-radius:8px;font-family:inherit;font-size:13.5px;
+  font-weight:500;cursor:pointer;transition:opacity var(--mo),background var(--mo),color var(--mo);
 }
-.dlg-foot .btn-ghost{flex:1;background:var(--row);border:0;color:var(--fg-2)}
-.dlg-foot .btn-ghost:hover{color:var(--fg)}
-.dlg-foot .btn-main{flex:1;background:var(--cta-bg);color:var(--cta-fg);border:0}
+.dlg-foot .btn-ghost{background:transparent;border:1px solid var(--line);color:var(--fg-2)}
+.dlg-foot .btn-ghost:hover{color:var(--fg);border-color:var(--line-strong)}
+.dlg-foot .btn-main{background:var(--cta-bg);color:var(--cta-fg);border:0}
 .dlg-foot .btn-main:hover{opacity:.88}
 .dlg-foot .btn-main:disabled{background:var(--row);color:var(--fg-3);cursor:default}
+.dlg-foot .btn-main.danger{background:var(--err);color:#fff}
+@media (max-width:520px){
+  .dlg-foot{gap:6px}
+  .dlg-foot .btn-ghost,.dlg-foot .btn-main{flex:1;min-width:0}
+}
+
+/* ---------- 动效：Codex 口径（150ms / cubic-bezier(.4,0,.2,1)） ----------
+   开关弹窗只做淡入 + 轻微上浮，不做缩放弹跳；提醒条出现时轻微下滑，
+   状态每 3 秒轮询不会重播（display:none → flex 时才触发一次）。 */
+@keyframes scrimIn{from{opacity:0}to{opacity:1}}
+@keyframes panelIn{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes alertIn{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+@keyframes listIn{from{opacity:.55;transform:translateY(2px)}to{opacity:1;transform:none}}
+.dlg:not([hidden]) .dlg-scrim{animation:scrimIn .15s var(--ease) both}
+.dlg:not([hidden]) .dlg-box{animation:panelIn .16s var(--ease) both}
+.ndlg:not([hidden]){animation:scrimIn .15s var(--ease) both}
+.ndlg:not([hidden]) .nbox{animation:panelIn .16s var(--ease) both}
+.alert-top:not([hidden]),.alert-bar:not([hidden]){animation:alertIn .18s var(--ease) both}
+/* 切换页签时列表轻轻落下；轮询重画不播（只在 setDT 里加一次 .swap） */
+.drows.swap{animation:listIn .16s var(--ease) both}
+@media (prefers-reduced-motion:reduce){
+  .dlg:not([hidden]) .dlg-scrim,.dlg:not([hidden]) .dlg-box,
+  .ndlg:not([hidden]),.ndlg:not([hidden]) .nbox,
+  .alert-top:not([hidden]),.alert-bar:not([hidden]),.drows.swap{animation:none}
+}
+
+/* ---------- 轻提示：浮在操作条上方，别压住按钮 ---------- */
+#toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(8px);
+  max-width:min(84vw,560px);padding:10px 16px;border-radius:10px;background:var(--card);
+  border:1px solid var(--line-strong);box-shadow:0 18px 40px -22px rgba(0,0,0,.8);
+  font-size:13px;line-height:19px;color:var(--fg);opacity:0;pointer-events:none;
+  transition:opacity var(--mo),transform var(--mo);z-index:70}
 </style>
 </head>
 <body data-boot>
@@ -914,6 +997,12 @@ html[data-theme="light"] .sbtn:hover,html[data-theme="light"] .cnav-i:hover{back
         <button class="jump" id="alertJump" hidden>去看</button>
       </div>
 
+      <!-- 主操作就在这张卡里：刷课按钮属于「当前任务」 -->
+      <div class="hero-actions">
+        <button class="cta" id="btnPrimary">开始刷课</button>
+        <div class="chips" id="chips"></div>
+      </div>
+
     </section>
 
 
@@ -936,12 +1025,6 @@ html[data-theme="light"] .sbtn:hover,html[data-theme="light"] .cnav-i:hover{back
       <div class="dfoot" id="dFoot" hidden><button class="ctaGhost" id="btnLog">查看运行日志</button></div>
     </section>
 
-  </div>
-
-  <!-- 操作层：按钮单独成条，不再混在状态卡里 -->
-  <div class="ctrlbar">
-    <button class="cta" id="btnPrimary">开始刷课</button>
-    <div class="chips" id="chips"></div>
   </div>
 
 </div>
@@ -1085,10 +1168,20 @@ html[data-theme="light"] .sbtn:hover,html[data-theme="light"] .cnav-i:hover{back
   </div>
 </div>
 
-<div id="toast" style="position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(8px);
-  max-width:min(84vw,560px);padding:10px 18px;border-radius:14px;background:var(--card);
-  border:1px solid var(--line-strong);font-size:13px;line-height:19px;color:var(--fg);
-  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:9"></div>
+<!-- 停止确认：面板自己的弹窗，跟其余弹层同一套外壳（不用浏览器自带的 confirm） -->
+<div id="cfDlg" class="dlg" hidden>
+  <div class="dlg-scrim" id="cfScrim"></div>
+  <div class="dlg-box" role="dialog" aria-modal="true" aria-labelledby="cfTitle">
+    <div class="dlg-head"><b id="cfTitle">确认一下</b></div>
+    <p class="dlg-desc" id="cfDesc"></p>
+    <div class="dlg-foot">
+      <button class="btn-ghost" id="cfCancel">再想想</button>
+      <button class="btn-main danger" id="cfOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -1121,7 +1214,8 @@ const ADAPTER = {             // 真实 adapter 字段 → 平台卡键名
 const liveData = {            // 实盘补充数据（课程名册 + 记忆进度 + 手工登记的课名）
   courses: null, coursesAt: 0,
   tasks: null, tasksAt: 0,      // 任务表缓存（3 秒一拉，别每秒整份重拉）
-  memory: null, memoryAt: 0
+  memory: null, memoryAt: 0,
+  progress: null                // 学习通「任务点进度」（服务端缓存，10 分钟一刷）
 };
 const scnsRow = $('#scns');
 
@@ -1347,9 +1441,34 @@ function toast(msg){
   toastT = setTimeout(()=>{ t.style.opacity='0'; t.style.transform='translateX(-50%) translateY(8px)'; }, 2600);
 }
 
-/* ------------------------------------------------------------
-   HERO 渲染
-   ------------------------------------------------------------ */
+/* 停止确认：用面板自己的弹窗，不用浏览器自带 confirm（样式和主题对不上，
+   按钮还会写成 OK / Cancel）。 */
+let cfResolve = null;
+function askConfirm(opt){
+  return new Promise(res=>{
+    cfResolve = res;
+    $('#cfTitle').textContent = opt.title || '确认一下';
+    $('#cfDesc').textContent = opt.desc || '';
+    const ok = $('#cfOk');
+    ok.textContent = opt.ok || '确定';
+    ok.className = 'btn-main' + (opt.danger ? ' danger' : '');
+    $('#cfDlg').hidden = false;
+    setTimeout(()=>{ try{ ok.focus(); }catch(e){} }, 30);
+  });
+}
+function closeCf(v){
+  const d = $('#cfDlg');
+  if (!d || d.hidden) return;
+  d.hidden = true;
+  const r = cfResolve; cfResolve = null;
+  if (r) r(v);
+}
+$('#cfOk').onclick = ()=>closeCf(true);
+$('#cfCancel').onclick = ()=>closeCf(false);
+$('#cfScrim').onclick = ()=>closeCf(false);
+document.addEventListener('keydown', e=>{
+  if (e.key === 'Escape' && $('#cfDlg') && !$('#cfDlg').hidden) closeCf(false);
+});
 function renderPills(cur){
   const row = $('#pills');
   /* 实盘：驱动会告诉我们哪几家平台开着标签页（V.s.tabs） */
@@ -1719,7 +1838,13 @@ function renderHero(S){
     b.onclick = ()=>{
       if (MODE === 'live'){
         if (act === 'pause') ctl('pause');
-        else if (act === 'stop'){ if (confirm('确定停止刷课？停止后可用「开始」重新启动。')) ctl('stop'); }
+        else if (act === 'stop'){
+          askConfirm({
+            title: '停止刷课？',
+            desc: '停止后可以用「开始刷课」重新启动，本节课已经播的进度会保留。',
+            ok: '停止刷课', danger: true
+          }).then(ok => { if (ok) ctl('stop'); });
+        }
         else if (act === 'pip') toggleMini();
         return;
       }
@@ -1748,27 +1873,109 @@ function renderHero(S){
   renderCourseNav();
 }
 
-/* 侧栏课程导航：和课程页签共用 COURSES 这一份数据，
-   点一下直接下钻到那门课的小节。选中态就是"正在刷的那门"。 */
+/* 侧栏课程导航：按平台分组（学习通 / 优课），每门课都带任务点进度。
+   数据源两份：COURSES 提供课程名与已刷节数，liveData.progress 提供学习通官方的
+   「任务点进度」（页面上没有这条线的课 = 没有任务点，标「不计进度」）。 */
+function navGroups(){
+  const order = ['chaoxing', 'uooc', 'zhihuishu', 'yuketang'];
+  const buckets = {};
+  COURSES.forEach(x=>{
+    const k = x.plat || 'chaoxing';
+    (buckets[k] = buckets[k] || []).push(x);
+  });
+  const out = [];
+  order.forEach(k=>{
+    if (!buckets[k] || !buckets[k].length) return;
+    const rows = buckets[k].slice().sort((a, b)=>{
+      const ar = (a.plat === cur && a.name === RUNNING_COURSE[cur]) ? 0 : 1;
+      const br = (b.plat === cur && b.name === RUNNING_COURSE[cur]) ? 0 : 1;
+      return ar - br;
+    });
+    const P = PLATS[k] || {name: k, color: '#8b919c'};
+    out.push({key: k, name: P.name, color: P.color, rows});
+  });
+  return out;
+}
+async function refreshCourseProgress(){
+  const btn = document.querySelector('#courseNav .gref');
+  if (btn) btn.classList.add('loading');
+  try{
+    const r = await (await fetch('/course_progress?force=1&t=' + Date.now(), {cache:'no-store'})).json();
+    if (r && r.ok) toast(r.note || '正在统计任务点进度，几秒后自动更新');
+    else toast('统计没成功：' + ((r && r.err) || '面板服务没响应'));
+  }catch(e){ toast('统计请求没发出去 · 检查面板服务'); }
+  /* 让下一次轮询把新结果带回来 */
+  setTimeout(()=>{ liveData.coursesAt = 0; loadSide(); }, 1500);
+}
 function renderCourseNav(){
   const ul = $('#courseNav');
   if (!ul) return;
-  const sig = 'nav|' + COURSES.map(x => String(x.id||'') + ':' + (x.done||0) + ':' + (x.total||0)
-    + ':' + (x.plat === cur && x.name === RUNNING_COURSE[cur] ? 'r' : '')).join('.');
+  const scanning = !!(liveData.progress && liveData.progress.scanning);
+  const sig = 'nav2|' + (scanning ? '1' : '0') + '|' +
+    COURSES.map(x => [String(x.id||''), x.done||0, x.total||0, x.ptDone, x.ptTotal,
+      x.ptPct, x.ptCounted, x.plat,
+      (x.plat === cur && x.name === RUNNING_COURSE[cur] ? 'r' : '')].join(':')).join('.');
   if (ul.dataset.sig === sig) return;
+  const keepY = ul.scrollTop;
   ul.dataset.sig = sig;
   ul.innerHTML = '';
-  COURSES.forEach(x=>{
-    const isRun = x.plat === cur && x.name === RUNNING_COURSE[cur];
-    const li = document.createElement('li');
-    li.className = 'cnav-i' + (isRun ? ' on' : '');
-    li.innerHTML = '<i class="cdot"></i><span class="cn"></span><span class="cnum"></span>';
-    li.querySelector('.cn').textContent = x.name || '课程';
-    li.querySelector('.cnum').textContent = x.total ? (Math.round((x.done||0)/x.total*100) + '%') : '';
-    li.title = (x.name||'') + (x.total ? ' · 已刷 ' + (x.done||0) + '/' + x.total + ' 节' : '');
-    li.onclick = ()=>{ selCourse = x; dTab = 'course'; renderDetail(); };
-    ul.appendChild(li);
+  navGroups().forEach(g=>{
+    const hd = document.createElement('li');
+    hd.className = 'cnav-grp';
+    hd.innerHTML = '<i class="gdot"></i><span class="gnm"></span><span class="gn"></span>';
+    hd.querySelector('.gdot').style.background = g.color;
+    hd.querySelector('.gnm').textContent = g.name;
+    hd.querySelector('.gn').textContent = g.rows.length;
+    if (g.key === 'chaoxing'){
+      const btn = document.createElement('button');
+      btn.className = 'gref' + (scanning ? ' loading' : '');
+      btn.title = scanning ? '正在统计任务点进度…' : '重新统计任务点进度（后台开一个标签页，约 3 秒）';
+      btn.innerHTML = svgOf('refresh', 12);
+      btn.onclick = e=>{ e.stopPropagation(); refreshCourseProgress(); };
+      hd.appendChild(btn);
+    }
+    ul.appendChild(hd);
+    g.rows.forEach(x=>{
+      const isRun = x.plat === cur && x.name === RUNNING_COURSE[cur];
+      const counted = x.ptCounted === true;
+      /* 还没有任务点统计（演示版 / 还没刷过的课）但有节数时，退回节进度 */
+      const secPct = x.total ? Math.round((x.done||0) / x.total * 100) : null;
+      const showSec = !counted && x.ptCounted == null && secPct != null;
+      const noCount = x.ptCounted === false;
+      const unknown = !counted && !showSec && !noCount;
+      const pct = counted ? Math.max(0, Math.min(100, x.ptPct || 0)) : (showSec ? secPct : 0);
+      const li = document.createElement('li');
+      li.className = 'cnav-i' + (isRun ? ' on' : '') +
+        (counted || showSec ? '' : (unknown ? ' unknown' : ' nocount')) +
+        ((counted || showSec) && pct >= 100 ? ' finished' : '');
+      li.innerHTML = '<i class="cdot"></i><span class="cn"></span><span class="cnum"></span>'
+        + '<div class="cbar"><i></i></div><div class="cdet"></div>';
+      li.querySelector('.cn').textContent = x.name || '课程';
+      const num = li.querySelector('.cnum');
+      const det = li.querySelector('.cdet');
+      if (counted || showSec){
+        num.textContent = pct + '%';
+        li.querySelector('.cbar > i').style.width = pct + '%';
+        det.textContent = counted
+          ? ('任务点 ' + (x.ptDone||0) + ' / ' + (x.ptTotal||0))
+          : ('已刷 ' + (x.done||0) + ' / ' + x.total + ' 节');
+      } else if (unknown){
+        num.textContent = '—';
+        det.textContent = (x.done ? ('已刷 ' + x.done + ' 节') : '还没刷') + ' · 总数待统计';
+      } else {
+        num.textContent = '不计进度';
+        det.textContent = '无任务点';
+      }
+      li.title = (x.name || '') +
+        (counted ? (' · 任务点 ' + (x.ptDone||0) + '/' + (x.ptTotal||0) + '（' + pct + '%）')
+          : (showSec ? (' · 已刷 ' + (x.done||0) + '/' + x.total + ' 节')
+            : (unknown ? ' · 还没有任务点统计' : ' · 这门课没有任务点'))) +
+        (x.upd ? ' · 更新 ' + x.upd : '');
+      li.onclick = ()=>{ selCourse = x; dTab = 'course'; renderDetail(); };
+      ul.appendChild(li);
+    });
   });
+  ul.scrollTop = keepY;
 }
 
 /* ------------------------------------------------------------
@@ -1860,6 +2067,7 @@ function renderDetail(){
   let sig = 'd|' + dTab + (dTab === 'tasks' ? '/' + tFilter + '/' + tGCourse : '');
   if (dTab === 'courses'){
     sig += '|' + COURSES.map(x=>String(x.id)+':'+x.done+':'+(x.total||0)+':'+
+      (x.ptPct==null?'':x.ptPct)+':'+(x.ptCounted==null?'?':(x.ptCounted?1:0))+':'+
       ((x.plat===cur && x.name===RUNNING_COURSE[x.plat]) ? 'r' : '')).join('.');
   } else if (dTab === 'course' && selCourse){
     sig += '|c' + String(selCourse.id) + '|' +
@@ -1900,25 +2108,40 @@ function renderDetail(){
       ptag.querySelector('i').style.background = CP.planned ? 'var(--fg-3)' : CP.color;
       ptag.querySelector('.nm').textContent = CP.name;
       li.querySelector('.tval').textContent = (x.teacher && x.teacher!=='—' ? x.teacher+' · ' : '') + x.upd;
-      const pct = x.total ? Math.min(100, Math.round(x.done/x.total*100)) : 0;
+      /* 课程进度优先用学习通官方「任务点进度」；没有任务点的课直接说清楚，
+         别拿"已刷 0 节"糊弄成 0%。 */
+      const hasPt = x.ptCounted === true;
+      const pct = hasPt ? Math.min(100, x.ptPct || 0)
+        : (x.total ? Math.min(100, Math.round(x.done/x.total*100)) : 0);
       li.querySelector('.mini .track i').style.width = pct+'%';
+      /* 没有分母的课不画空轨道：一条灰线横在行里像分隔线，反而添乱 */
+      li.classList.toggle('nobar', !(hasPt || x.total));
+      /* 没有任务点的课右侧已经写了「不计进度」，行里不再重复一行小字 */
+      li.classList.toggle('noline', x.ptCounted === false);
       /* 同上：绿色进度条 = 真在跑。停了还留一条绿，跟右边的"已停止"打架 */
       li.querySelector('.mini .track').className = 'track' +
         (isRunning && V && V.s && V.s.running && !liveDead() ? ' live'
           : (x.st==='done' ? ' done' : ''));
       /* 剩余时间：按平台倍速折算，让人一眼看出先刷哪门 */
       const rem = Math.max(0, (x.total||0) - x.done);
-      li.querySelector('.mini b').textContent = !x.total
-        ? (MODE==='live'
-            ? (x.done ? '已刷完 ' + x.done + ' 节' : '还没开始刷')
-            : '未接入')
-        : (rem>0 ? '剩 '+rem+' 节 · '+fmtLeft(rem*AVG_SECTION_MIN/CP.rate)
-                 : (x.done+'/'+x.total+' 节 · 齐了'));
+      li.querySelector('.mini b').textContent = hasPt
+        ? ('任务点 ' + (x.ptDone||0) + '/' + (x.ptTotal||0) + ' · ' + pct + '%')
+        : (x.ptCounted === false ? '无任务点 · 不计进度'
+          : (!x.total
+              ? (MODE==='live'
+                  ? (x.done ? '已刷完 ' + x.done + ' 节' : '还没开始刷')
+                  : '未接入')
+              : (rem>0 ? '剩 '+rem+' 节 · '+fmtLeft(rem*AVG_SECTION_MIN/CP.rate)
+                       : (x.done+'/'+x.total+' 节 · 齐了'))));
       const stEl = li.querySelector('.st');
       /* 当前课的灯跟主状态走：驱动停了就不能给绿色"已停止" */
       const runningNow = isRunning && V && V.s && V.s.running && !liveDead();
-      stEl.textContent = isRunning ? playWord(V) : (STATE_W[x.st]||'待刷');
-      stEl.className = 'st ' + (isRunning ? (runningNow ? 'running' : 'off') : x.st);
+      if (x.ptCounted === false){ stEl.textContent = '不计进度'; stEl.className = 'st off'; }
+      else if (x.ptCounted === true && (x.ptPct || 0) >= 100){ stEl.textContent = '已刷完'; stEl.className = 'st done'; }
+      else {
+        stEl.textContent = isRunning ? playWord(V) : (STATE_W[x.st]||'待刷');
+        stEl.className = 'st ' + (isRunning ? (runningNow ? 'running' : 'off') : x.st);
+      }
       li.onclick = ()=>{
         if (CP.planned){ toast('「'+CP.name+'」下一批接入'); return; }
         selCourse = x; dTab = 'course'; renderDetail();
@@ -2153,6 +2376,13 @@ function setDT(t){
   dTab = t; selCourse = null;
   [...$('#dtabs').children].forEach(x=>x.classList.toggle('on', x.dataset.dt===t));
   renderDetail();
+  /* 切页签才播一次列表落场；别的路径重画不加 class，避免轮询闪 */
+  const dl = $('#dList');
+  if (dl && !dl.hidden){
+    dl.classList.remove('swap');
+    void dl.offsetWidth;
+    dl.classList.add('swap');
+  }
 }
 $('#dtabs').addEventListener('click',e=>{
   const b = e.target.closest('button[data-dt]');
@@ -2543,7 +2773,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.7.0';
+const VER = '1.7.1';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -2848,6 +3078,24 @@ function matchCourse(st){
 function liveCourses(st){
   const sc = (liveData.courses && liveData.courses.scanned) || [];
   const memAll = (liveData.memory && liveData.memory.courses) || {};
+  /* 任务点进度来自学习通课程列表页（服务端用后台标签页读一次，缓存 10 分钟）。
+     页面上没画「任务点进度」的课 = 没有任务点，counted=false → 界面写「不计进度」。 */
+  const ptItems = (liveData.progress && liveData.progress.items) || [];
+  const ptByClz = {}, clzById = {};
+  sc.forEach(x=>{ if (x && x.courseid) clzById[String(x.courseid)] = String(x.clazzid || ''); });
+  ptItems.forEach(it=>{ if (it && it.clazzid) ptByClz[String(it.clazzid)] = it; });
+  const ptOf = cid => ptByClz[clzById[String(cid)] || ''] || null;
+  const ptFields = p => ({
+    ptDone: p && p.counted ? p.done : null,
+    ptTotal: p && p.counted ? p.total : null,
+    ptPct: p && p.counted ? (p.pct != null ? p.pct
+      : (p.total ? Math.round(p.done / p.total * 100) : 0)) : null,
+    ptCounted: p ? !!p.counted : null
+  });
+  const platKeyOf = name => {
+    const hit = Object.entries(PLATS).find(([, p]) => p.name === name);
+    return hit ? hit[0] : cur;
+  };
   const seen = new Set();
   /* 当前这门课的“节数”一律用逐节完成标记（和主卡的小节口径同源）；
      sections_total 其实是任务点数，拿它当节数是把单位搞混，废弃 */
@@ -2859,12 +3107,14 @@ function liveCourses(st){
     const done = isCur && curMem ? curMem.filter(z=>z && z.done).length
       : Object.keys(m.done_sections || {}).length;
     return {
-      plat: cur,
+      plat: 'chaoxing',
       id: x.courseid,
+      clazzid: x.clazzid || '',
       name: x.name,
       teacher: (x.teacher && x.teacher !== '') ? x.teacher : '—',
       done,
       total: isCur && curMem && curMem.length ? curMem.length : null,
+      ...ptFields(ptOf(x.courseid)),
       st: 'pending',
       upd: m.updated ? m.updated.slice(5, 10) : '还没开始'
     };
@@ -2876,18 +3126,26 @@ function liveCourses(st){
     seen.add(k);
     const m = memAll[k] || {};
     const tks = taskGroupsOf({task_groups: [g]})[0] || g;
-    const done = (tks.tasks || []).filter(x=>x.state==='done').length;
+    /* 学习通的任务表就是逐节清单；优课的旧记录只有记忆里的已完成节数 */
+    const done = clzById[k] ? (tks.tasks || []).filter(x=>x.state==='done').length
+      : Object.keys(m.done_sections || {}).length;
+    const nm = groupNameOf(g) || ('课程 ' + k);
     rows.push({
-      plat: cur,
+      /* 任务表里 platform 为空 + 没有学习通班级号的，是优课那边留下的旧记录 */
+      plat: clzById[k] ? 'chaoxing' : (g.platform ? platKeyOf(g.platform) : 'uooc'),
       id: k,
-      name: groupNameOf(g),
+      clazzid: clzById[k] || '',
+      name: nm,
       teacher: (m.teacher && m.teacher !== '') ? m.teacher : '—',
       done,
       total: null,
+      ...ptFields(ptOf(k)),
       st: 'pending',
       upd: m.updated ? m.updated.slice(5, 10) : '还没开始'
     });
   });
+  /* 记忆里有、课程表里没有的老记录：优课那几门没有课程名册，只能按 id 列出来。
+     学习通课程会在驱动认出来时写进 courses.json，所以这里的按优课归类。 */
   Object.keys(memAll).forEach(k=>{
     if (k === 'default' || seen.has(k)) return;
     const m = memAll[k] || {};
@@ -2895,15 +3153,23 @@ function liveCourses(st){
     if (!done) return;
     seen.add(k);
     rows.push({
-      plat: cur,
+      plat: 'uooc',
       id: k,
+      clazzid: '',
       name: '课程 ' + k,
       teacher: '—',
       done,
       total: null,
+      ...ptFields(null),
       st: 'pending',
       upd: m.updated ? m.updated.slice(5, 10) : '还没开始'
     });
+  });
+  /* 正在刷的那门排最前：侧栏和「课程」页签用同一份顺序 */
+  rows.sort((a, b)=>{
+    const ar = (a.plat === cur && a.name === RUNNING_COURSE[cur]) ? 0 : 1;
+    const br = (b.plat === cur && b.name === RUNNING_COURSE[cur]) ? 0 : 1;
+    return ar - br;
   });
   return rows;
 }
@@ -2918,6 +3184,9 @@ async function loadSide(){
        if (m) liveData.memory = m; }catch(e){}
   try{ const n = await (await fetch('/course_names.json?t='+Date.now(), {cache:'no-store'})).json();
        if (n) liveData.names = n; }catch(e){}
+  /* 课程任务点进度：接口只回缓存（过期才在后台扫），不会拖慢这一轮 */
+  try{ const pr = await (await fetch('/course_progress?t='+Date.now(), {cache:'no-store'})).json();
+       if (pr && pr.ok) liveData.progress = pr; }catch(e){}
 }
 
 async function liveLoop(){
