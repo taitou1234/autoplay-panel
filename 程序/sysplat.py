@@ -519,6 +519,9 @@ def launch_browser(url, port=9222, profile=None, exe=None, size=None):
     profile = profile or default_profile_dir()
     if browser_profile_mode() != "isolated":
         seed_profile_from_user(profile, exe)
+        # 同一时间只留一个浏览器窗口：如果你的 Edge 正开着（没带调试端口），
+        # 先让它体面退出，再带着端口把这份配置拉起来，避免出现两个窗口。
+        quit_browser_gracefully(exe)
     os.makedirs(profile, exist_ok=True)
     # 13 寸 MacBook 逻辑分辨率约 1440×900，给 1360×860 才不会顶到屏幕边缘
     size = size or os.environ.get("AUTOPLAY_WINDOW", "1360,860")
