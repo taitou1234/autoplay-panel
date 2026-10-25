@@ -394,12 +394,19 @@ def launch_browser(url, port=9222, profile=None, exe=None, size=None):
     os.makedirs(profile, exist_ok=True)
     # 13 寸 MacBook 逻辑分辨率约 1440×900，给 1360×860 才不会顶到屏幕边缘
     size = size or os.environ.get("AUTOPLAY_WINDOW", "1360,860")
+    # 这几个开关是"卡死"的根治手段：窗口被别的窗口挡住（你在干别的事）时，
+    # Chromium 会把被遮挡的渲染进程降频、甚至挂起媒体解码，表现就是视频时间轴
+    # 停在某一秒不动，页面里暂停/播放/seek 全都没反应，只能重开窗口
+    # （2026-10-25 按 driver.log 的 [卡死] 现场定位）。
     args = [exe, "--remote-debugging-port=%d" % port,
             "--user-data-dir=%s" % profile,
             "--window-size=%s" % size,
             "--window-position=60,40",
             "--no-first-run", "--no-default-browser-check",
-            "--disable-features=Translate", url]
+            "--disable-background-timer-throttling",
+            "--disable-backgrounding-occluded-windows",
+            "--disable-renderer-backgrounding",
+            "--disable-features=Translate,CalculateNativeWinOcclusion", url]
     kw = {}
     if IS_WIN:
         kw["creationflags"] = 0x00000008  # DETACHED_PROCESS

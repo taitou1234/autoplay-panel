@@ -1896,14 +1896,16 @@ def main():
                 _LOOP.pop("_alert_clean_n", None)    # 真拦住了：连续干净计数清零
             if _al:
                 if not _LOOP.get("alert"):
-                    _shot = grab_shot(cdp, "alert")
+                    # 9010 这种验证码页不截图：日志里已经写清"操作异常、要输验证码"，
+                    # 图上一模一样的提示没有新信息，纯占地方（用户 2026-10-25 要求）。
+                    # 只有"页面白了/404 重载也救不回来"那种才截（见下面的 404 分支）。
                     _LOOP["alert"] = {
                         "kind": _al.get("kind") or "verify",
                         "code": _al.get("code") or "",
                         "text": _al.get("text") or "被平台拦截",
                         "url": (_al.get("url") or "")[:140],
                         "since": time.time(),
-                        "shot": os.path.basename(_shot) if _shot else "",
+                        "shot": "",
                     }
                     _CTL["paused"] = True
                     _CTL["reason"] = _LOOP["alert"]["text"]
@@ -2678,7 +2680,20 @@ def main():
                             pv = (pr or {}).get("result", {}).get("value")
                             if pv == "playing":
                                 last_resume_ts = time.time()
-                                log("paused -> play() in video frame")
+                                # 每 60 秒带一次"谁按的暂停"（脚本里记了 pause() 的调用栈）：
+                                # 学习通每二三十秒自己暂停一次，光看 paused 查不出元凶
+                                # （2026-10-25 加，排查"老是不自动播放"）。
+                                _why = ""
+                                if time.time() - _LOOP.get("_why_ts", 0) > 60:
+                                    _LOOP["_why_ts"] = time.time()
+                                    try:
+                                        _wr = _eval_video(cdp,
+                                            "window.__CX_LASTPAUSE&&Date.now()-window.__CX_LASTPAUSE.t<15000"
+                                            "?window.__CX_LASTPAUSE.s:''")
+                                        _why = (_wr or {}).get("result", {}).get("value") or ""
+                                    except Exception:
+                                        _why = ""
+                                log("paused -> play() in video frame" + ("  ← " + _why if _why else ""))
                                 emit("暂停 → 自动续播")
                                 handled = True
                             elif pv not in (None, "novideo"):

@@ -44,7 +44,12 @@ class Adapter:
     MUTE_JS = "var v=document.querySelector('video'); if(v){v.muted=true;}"
     # 直接起播：iframe 平台（学习通）靠不住坐标点击 —— RESUME_JS 给的是 frame 内坐标，
     # 而 Input.dispatchMouseEvent 吃的是顶层视口坐标，中间隔着两三层 iframe 必然打偏。
+    # 起播时顺手把"用户手动暂停"的标记清掉：页面里那个 800ms 自动续播脚本认这两个标记，
+    # 标记一旦残留（比如暂停过一次之后驱动重启了、没人再点继续），页面自己的续播就
+    # 永久失灵，只能靠驱动每 3 秒救一次 —— 表现成"老是卡在暂停"（2026-10-25 修）。
     PLAY_JS = ("(function(){var v=document.querySelector('video'); if(!v) return 'novideo';"
+               "try{window.__CX_HOLD=false;window.__UOOC_PAUSED=false;}catch(e){}"
+               "try{v.removeAttribute('data-cx-hold');}catch(e){}"
                "try{v.muted=true;v.play();}catch(e){return 'err:'+e.message;}"
                "return v.paused?'still-paused':'playing';})()")
     RATE_JS = "var v=document.querySelector('video'); if(v){v.playbackRate=%s;}"

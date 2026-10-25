@@ -31,11 +31,42 @@
   hook(document);
 
   // ---------- 2) 伪装可见 / 有焦点 ----------
+  // 注意 configurable:false：学习通自己的播放器脚本也会 defineProperty 这些东西，
+  // 以前是可配置的，被它后改一次我们的伪装就失效了（页面以为你在别的标签页 → 暂停）。
   try {
-    Object.defineProperty(document, "hidden", { get: function () { return false; }, configurable: true });
-    Object.defineProperty(document, "visibilityState", { get: function () { return "visible"; }, configurable: true });
+    Object.defineProperty(document, "hidden", { get: function () { return false; }, configurable: false });
+  } catch (e) {}
+  try {
+    Object.defineProperty(document, "visibilityState", { get: function () { return "visible"; }, configurable: false });
+  } catch (e) {}
+  try {
     document.hasFocus = function () { return true; };
     window.onblur = null;
+  } catch (e) {}
+  // 每 2 秒补一次：页面能改挂上去的 hasFocus，改不了已定义成不可配置的 hidden/visibilityState
+  setInterval(function () {
+    try { if (!document.hasFocus || !document.hasFocus()) document.hasFocus = function () { return true; }; } catch (e) {}
+    try { if (document.hidden !== false) { /* 被覆盖成不可改写了，只能靠驱动侧续播 */ } } catch (e) {}
+  }, 2000);
+
+  // ---------- 2.6) 记录"谁把视频暂停了" ----------
+  // 学习通的播放器会隔二三十秒自己 pause 一次，驱动只能不停把它续上。
+  // 光看 paused=true 查不出是谁干的，这里把 pause() 的调用栈记下来，
+  // 驱动读过去写进日志（只存最近一次，超 15 秒就不认，防止旧记录误导）。
+  try {
+    var _op = HTMLMediaElement.prototype.pause;
+    if (_op && !_op.__cx_hooked_pause) {
+      var _wp = function () {
+        try {
+          var st = (new Error()).stack || '';
+          var lines = String(st).split('\n').slice(1, 5).join(' <- ');
+          window.__CX_LASTPAUSE = { t: Date.now(), s: lines.replace(/\s+/g, ' ').slice(0, 300) };
+        } catch (e) {}
+        return _op.apply(this, arguments);
+      };
+      _wp.__cx_hooked_pause = true;
+      HTMLMediaElement.prototype.pause = _wp;
+    }
   } catch (e) {}
 
   // ---------- 2.5) 干掉 video 的 crossorigin ----------
@@ -116,13 +147,25 @@
     if (!v || v === lastV) return;
     lastV = v;
     v.addEventListener("pause", function () {
+      // 记一笔当时的环境：如果这里没记到 pause() 调用栈，说明是浏览器/页面别处暂停的，
+      // 顺便带上可见性/焦点状态，驱动写进日志就能一眼看出是不是"被当成切走了"。
+      try {
+        var lp = window.__CX_LASTPAUSE;
+        if (!lp || Date.now() - lp.t > 1200) {
+          window.__CX_LASTPAUSE = {
+            t: Date.now(),
+            s: "无 pause() 调用 · hidden=" + document.hidden + " · vis=" + document.visibilityState +
+               " · focus=" + (document.hasFocus ? document.hasFocus() : "?") +
+               " · hold=" + (window.__CX_HOLD ? 1 : 0)
+          };
+        }
+      } catch (e) {}
       if (window.__CX_HOLD) return;
       if (v.getAttribute && v.getAttribute("data-cx-hold") === "1") return;
-      setTimeout(function () {
-        if (!v.ended && v.paused && !window.__CX_HOLD &&
-            !(v.getAttribute && v.getAttribute("data-cx-hold") === "1")) safePlay(v);
-      }, 800);
-    });
+      // 200ms 先抢一次，1.5 秒再兜一次（以前只等 800ms 试一次，被拒就彻底不动了）
+      setTimeout(function () { if (!v.ended && v.paused) safePlay(v); }, 200);
+      setTimeout(function () { if (!v.ended && v.paused) safePlay(v); }, 1500);
+    }, true);
     // 倍速只服从驱动下发的 window.__CX_RATE（谁也没交代就别自己定）。
     // 以前这里写的是 `window.__CX_RATE || 2`，而全项目没人给这个变量赋值 ——
     // 于是看板里选 1.5 / 1.0 全被这里按回 2 倍，设置等于不存在
