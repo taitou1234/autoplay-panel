@@ -77,7 +77,10 @@ def main():
         os.environ.pop("AUTOPLAY_CDP_PORT", None)
         os.environ.pop("AUTOPLAY_RESTORE_KEY", None)
         launcher.ensure_browser(None)          # 不带平台 = 按上次记录恢复
-        check("恢复到上次那一页（地址没被截断）", course in opened, opened)
+        # 记录里是深链接，恢复时必须收敛成课程入口（深链接的 enc 会过期）
+        want = ("https://mooc1.chaoxing.com/visit/stucoursemiddle"
+                "?courseid=265876361&clazzid=151649446&vc=1")
+        check("恢复到上次那门课（收敛成稳定入口）", want in opened, opened)
         check("另一家首页也开着", any("uooc.net.cn" in u for u in opened), opened)
         check("恢复时给驱动打上 RESTORE_KEY",
               os.environ.get("AUTOPLAY_RESTORE_KEY") == "chaoxing",
@@ -111,6 +114,44 @@ def main():
             os.environ["AUTOPLAY_CDP_PORT"] = old_env
         import shutil
         shutil.rmtree(tmp, ignore_errors=True)
+
+    # ---- 9) 恢复地址必须是"能反复打开"的课程入口 ----
+    # 深链接（带 enc）会「enc校验失败」，登录页会「用户未登录」，
+    # 两者都是 2026-10-25 实测到的"怎么都登录不上"的成因。
+    deep = ("https://mooc1.chaoxing.com/mooc-ans/mycourse/studentstudy?"
+            "chapterId=1212250729&courseId=265876361&clazzid=151387633&enc=2bcbb6b8")
+    ent = launcher._to_course_entry(deep)
+    check("深链接收敛成课程入口",
+          ent == ("https://mooc1.chaoxing.com/visit/stucoursemiddle"
+                  "?courseid=265876361&clazzid=151387633&vc=1"), ent)
+    check("登录页不许当恢复地址",
+          launcher._to_course_entry(
+              "https://passport2.chaoxing.com/login?refer=https%3A%2F%2Fmooc1") == "")
+    check("缺 clazzid 的残缺地址不认",
+          launcher._to_course_entry(
+              "https://mooc1.chaoxing.com/mycourse/studentstudy?chapterId=1&courseId=265876361") == "")
+    check("已经是入口的地址原样保留", launcher._to_course_entry(ent) == ent)
+
+    # 旧 status.json 里存的是深链接时，last_session 也要收敛
+    tmp2 = tempfile.mkdtemp(prefix="launch2-")
+    real_dir = sysplat.app_dir
+    try:
+        with open(os.path.join(tmp2, "status.json"), "w", encoding="utf-8") as f:
+            json.dump({"platform_key": "chaoxing", "tab_url_full": deep,
+                       "ts": time.time()}, f)
+        sysplat.app_dir = lambda: tmp2
+        k, u = launcher.last_session()
+        check("旧记录里的深链接被收敛后再恢复", k == "chaoxing" and u == ent, (k, u))
+        with open(os.path.join(tmp2, "status.json"), "w", encoding="utf-8") as f:
+            json.dump({"platform_key": "chaoxing",
+                       "tab_url_full": "https://passport2.chaoxing.com/login?refer=x",
+                       "ts": time.time()}, f)
+        k2, u2 = launcher.last_session()
+        check("记录只剩登录页时不恢复（交给首页兜底）", (k2, u2) == ("", ""), (k2, u2))
+    finally:
+        sysplat.app_dir = real_dir
+        import shutil
+        shutil.rmtree(tmp2, ignore_errors=True)
 
     print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL
                          else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))

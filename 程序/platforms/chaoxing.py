@@ -108,7 +108,11 @@ LOGIN_JS = r"""
   var u = location.href || '';
   if (/passport|login|sso/i.test(u) && !/mycourse|studentstudy|knowledge|mooc-ans|mooc2-ans/i.test(u)) return true;
   var b = (document.body && document.body.innerText) || '';
-  if (/手机号登录|账号登录|扫码登录|请先登录|用户名登录/.test(b)) return true;
+  // 「用户未登录」是学习通最常用的一句：地址栏还是 studentstudy（所以上面的 URL 规则
+  // 认不出来），页面上只有一张写着「温馨提示 / 用户未登录」的空壳。缺 clazzid、enc 过期、
+  // 会话被踢都会落到这个页面（2026-10-25 实测三种都能复现）。以前漏了这一句，
+  // 驱动就以为页面正常，在空壳上一直点、一直等，表现是「登录不上、也不开刷」。
+  if (/用户未登录|请先登录|手机号登录|账号登录|扫码登录|用户名登录/.test(b)) return true;
   return !!(document.querySelector('#loginBox, .login-box, #phone'));
 })()
 """

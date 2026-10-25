@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -104,11 +105,35 @@ def _url_is_platform(url, key):
     return bool(u) and any(m in u for m in DOMAIN.get(key, ()))
 
 
-def last_session():
-    """上次刷的是哪家、停在哪个页面（24 小时内有心跳才算数）。
+def _to_course_entry(url):
+    """把记录下来的地址收敛成"能反复打开"的课程入口（认不出返回空串）。
 
-    启动器靠它把"上次那一节课"原样打开，省掉"自己找课程、点进去"这几步
+    旧版本存的是整个标签地址，可能是 studentstudy 深链接（enc 会过期 → 「enc校验
+    失败」）、也可能跟随到了登录页（→ 「温馨提示 / 用户未登录」）。这两种都在
+    2026-10-25 实测复现过，表现就是用户说的"怎么都登录不上"。
+    """
+    u = (url or "").strip()
+    if not u or "/login" in u or "passport" in u:
+        return ""
+    try:
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(u).query)
+    except Exception:
+        return ""
+    low = {k.lower(): v for k, v in q.items() if v}
+    cid = (low.get("courseid") or [""])[0]
+    clz = (low.get("clazzid") or [""])[0]
+    if cid.isdigit() and clz.isdigit():
+        return ("https://mooc1.chaoxing.com/visit/stucoursemiddle"
+                "?courseid=%s&clazzid=%s&vc=1" % (cid, clz))
+    return ""
+
+
+def last_session():
+    """上次刷的是哪家、打开哪个地址（24 小时内有心跳才算数）。
+
+    启动器靠它把"上次那门课"直接开出来，省掉"自己找课程、点进去"这几步
     （用户 2026-10-25 要求）。太旧的记录不算 —— 学期换了、课删了就别硬跳。
+    地址一律收敛成课程入口，不直接复用深链接（原因见 _to_course_entry）。
     """
     try:
         with open(os.path.join(sysplat.app_dir(), "status.json"), "r", encoding="utf-8") as f:
@@ -121,6 +146,8 @@ def last_session():
         ts = float(st.get("ts") or 0)
     except Exception:
         ts = 0
+    if key == "chaoxing":
+        url = _to_course_entry(url)
     if key in HOME_URL and url and (time.time() - ts) < 24 * 3600:
         return key, url
     return "", ""

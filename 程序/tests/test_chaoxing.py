@@ -163,6 +163,24 @@ function runAll(top_, mid, vid) {
   } catch (e) {
     check("inject_chx.js 执行", false, String(e));
   }
+
+  // 9 登录失效识别（2026-10-25 实测）：缺 clazzid / enc 过期 / 会话被踢，
+  //   学习通都只回一个「温馨提示 / 用户未登录」的空壳，而地址栏还是 studentstudy，
+  //   所以 URL 规则认不出来。以前漏了这四个字，驱动就在空壳上一直点一直等，
+  //   用户看到的就是"登录不上、也不开刷"。
+  try {
+    // 顺序不能反：check() 会把用例名写进 #out，而 #out 的文本也算 innerText。
+    // 先测"正常页不误判"，再加"用户未登录"的假提示测命中 —— 否则第一条用例名
+    // 自己就把第二条喂成阳性了（这里踩过）。
+    check("正常课程页不误判为要登录", r(top_, JS.LOGIN_JS) === false,
+          top_.document.body.innerText.replace(/\s+/g, " ").slice(0, 90));
+    var d = top_.document.createElement("div");
+    d.textContent = "温馨提示 用户未登录";
+    top_.document.body.appendChild(d);
+    check("「用户未登录」判为要登录", r(top_, JS.LOGIN_JS) === true);
+  } catch (e) {
+    check("登录识别用例执行", false, String(e));
+  }
 }
 
 // 5.1 注入脚本的倍速纪律（2026-10-25 修复点）：

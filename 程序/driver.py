@@ -283,6 +283,38 @@ def emit(action):
 _RESUME = {"done": True, "since": 0.0}
 
 
+def _course_entry(url):
+    """把课程页地址收敛成「可以反复打开」的稳定入口。
+
+    为什么不能直接存当前地址（2026-10-25 实测，三种都复现过）：
+      · studentstudy?...&enc=xxx 的 enc 是动态校验串，隔一会儿直接导航只会得到
+        「enc校验失败」；
+      · 少了 clazzid → 页面只回「温馨提示 / 用户未登录」；
+      · 跟随到登录页还会把 passport2/login 存下来，下次启动直接开登录页，
+        用户看到的就是"永远登录不上"。
+    课程入口 visit/stucoursemiddle?courseid=..&clazzid=.. 不需要 enc，实测能稳定
+    进到课程首页；进去以后由 resume_once 点第一个没做完的节。认不出就返回空串，
+    调用方据此「不覆盖上次记下的地址」。
+    """
+    u = (url or "").strip()
+    if not u or "/login" in u or "passport" in u:
+        return ""
+    if not re.search(r"chaoxing|mooc", u, re.I):
+        return ""
+    try:
+        import urllib.parse
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(u).query)
+    except Exception:
+        return ""
+    low = {k.lower(): v for k, v in q.items() if v}
+    cid = (low.get("courseid") or [""])[0]
+    clz = (low.get("clazzid") or [""])[0]
+    if cid.isdigit() and clz.isdigit():
+        return ("https://mooc1.chaoxing.com/visit/stucoursemiddle"
+                "?courseid=%s&clazzid=%s&vc=1" % (cid, clz))
+    return ""
+
+
 def resume_once(cdp, st):
     """开场自动续接：这一节没刷完就就地继续，刷完了就往前点一格。
 
@@ -1676,7 +1708,10 @@ def main():
         adp = get_adapter(t.get("url")) or get_by_key(_LOOP.get("platform_key") or "chaoxing")
         _bind_adapter(adp)
         _LOOP["tab_url"] = (t.get("url") or "")[:120]
-        _LOOP["tab_url_full"] = t.get("url") or ""
+        # 只记"认得出来的课程入口"，认不出就保留上次的（登录页/提示页不许覆盖）
+        _ent = _course_entry(t.get("url"))
+        if _ent:
+            _LOOP["tab_url_full"] = _ent
         _LOOP["target_id"] = t.get("id")
         _LOOP["platform"] = adp.name
         _LOOP["platform_key"] = key_of(adp)
@@ -2874,7 +2909,9 @@ def main():
                     _LOOP["connected"] = True
                     _LOOP["reconn_fail"] = 0
                     _LOOP["tab_url"] = (t.get("url") or "")[:120]
-                    _LOOP["tab_url_full"] = t.get("url") or ""
+                    _ent = _course_entry(t.get("url"))
+                    if _ent:
+                        _LOOP["tab_url_full"] = _ent
                     _LOOP["target_id"] = t.get("id")
                     _new = get_adapter(t.get("url"))
                     if _new is not None and (ADP is None or _new.name != ADP.name):
