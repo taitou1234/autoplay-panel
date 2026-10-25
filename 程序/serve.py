@@ -388,9 +388,10 @@ def read_course_progress():
 
 
 def _driver_running():
+    """驱动是不是正在“干活”（真在刷）。暂停态不算 —— 暂停时开后台标签页统计是安全的。"""
     try:
         st = json.loads(read("status.json") or "{}")
-        return bool(st.get("running"))
+        return bool(st.get("running")) and not bool(st.get("paused"))
     except Exception:
         return False
 
