@@ -36,8 +36,14 @@ def check_python():
 
 def check_files():
     here = os.path.dirname(os.path.abspath(__file__))
+    # 清单必须跟 driver/serve 真正 import 的东西对齐：漏了谁，用户拿到不完整的包
+    # 也会看到"齐全"，然后在启动时炸在 ImportError（2026-10-25 补齐）。
     need = ["driver.py", "serve.py", "launcher.py", "sysplat.py", "cdp.py",
+            "netnotify.py", "cleanup.py", "version.py",
             "index.html", "inject.js", "inject_chx.js",
+            os.path.join("platforms", "__init__.py"),
+            os.path.join("platforms", "base.py"),
+            os.path.join("platforms", "uooc.py"),
             os.path.join("platforms", "chaoxing.py")]
     miss = [f for f in need if not os.path.isfile(os.path.join(here, f))]
     add(OK if not miss else FAIL, "必需文件", "缺: " + ", ".join(miss) if miss else "齐全")

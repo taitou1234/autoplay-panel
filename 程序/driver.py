@@ -1614,6 +1614,9 @@ def main():
         _LOOP["platform"] = adp.name
         _LOOP["platform_key"] = key_of(adp)
         _LOOP["vid_ctx"] = None
+        # 换了标签页/平台，页面里的 __CX_RATE 和注入注册都跟着新文档走，旧的作废：
+        # 清掉标记让主循环下一轮重新下发倍速（2026-10-25）。
+        _LOOP.pop("_rate_pushed", None)
         # 换了标签页/平台，旧的拦截状态作废，重新判。旧告警如果正是“暂停理由”，
         # 暂停也一起解除——之前只清告警不清暂停，用户把被拦的标签页一关，
         # 面板就永远显示“已暂停：操作异常”，得人工去点继续
@@ -2796,6 +2799,9 @@ def main():
                     _LOOP["no_video_since"] = 0
                     _LOOP["video"] = {"exists": None}
                     _LOOP["resume_checked"] = False
+                    # 重连是新会话：倍速脚本的注册跟着旧会话没了，重下一遍
+                    _LOOP.pop("_rate_pushed", None)
+                    _LOOP.pop("_rate_script_id", None)
                     emit("已重新连接")
                     log("[恢复] 已重新连接页面:", _LOOP["tab_url"][:60])
             except Exception as e2:

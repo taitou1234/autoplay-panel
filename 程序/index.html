@@ -244,6 +244,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .h-stats em{font-style:normal;color:var(--fg-3)}
 /* “待人工”是能点的统计项：样式同 span，但有手型 + hover 提亮 */
 .h-stats .stat-jump{background:none;border:0;color:var(--fg-3);font:inherit;cursor:pointer;padding:0}
+/* 同上：文字链样式命中区只有 18px，撑到 28px 便于点 */
+.stat-jump{padding-block:5px;margin-block:-5px}
 .h-stats .stat-jump:hover{color:var(--fg-2)}
 .h-stats .stat-jump:hover b{color:var(--warn, #e0a13f)}
 
@@ -266,6 +268,9 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 #oldBar{grid-column:1 / -1}
 #oldBar span:not(.aico){min-width:0;overflow-wrap:anywhere;opacity:.92}
 .alert-bar .jump + .jump{margin-left:18px}
+/* 点得到才叫按钮：下面这些是文字链样式，默认只有 18~19px 高，触控板容易点偏。
+   只加竖向 padding + 等量负 margin：命中区做到 28px，版面高度一点都不变。 */
+.jump{padding-block:5px;margin-block:-5px}
 /* 内容少时把提示条 / 主按钮整组沉到底：空白集中在一处，而不是散在各段之间 */
 .hero > .alert-bar:not([hidden]){margin-top:auto}
 .hero > .alert-bar[hidden] + .cta{margin-top:auto}
@@ -590,7 +595,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
     <div class="alert-bar" id="oldBar" hidden>
       <span class="aico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v5"/><line x1="12" x2="12.01" y1="15.5" y2="16"/></svg></span>
       <span id="oldTxt"></span>
-      <button class="jump" id="oldClear">清掉旧版</button>
+      <button class="jump" id="oldClear">移到废纸篓</button>
       <button class="jump" id="oldKeep">先留着</button>
     </div>
 
@@ -674,7 +679,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
       <div class="riskpane" id="riskPane" hidden>
         <div class="rbox" id="riskBox"></div>
       </div>
-      <div class="dfoot" id="dFoot" hidden><button class="ctaGhost" id="btnLog">查看完整日志</button></div>
+      <div class="dfoot" id="dFoot" hidden><button class="ctaGhost" id="btnLog">查看运行日志</button></div>
     </section>
 
   </div>
@@ -1178,12 +1183,16 @@ function renderScns(){
   });
 }
 
-/* 状态词统一出口：只信驱动实测的 play_state，不再拿 paused/倍速去猜 */
+/* 状态词统一出口：只信驱动实测的 play_state，不再拿 paused/倍速去猜
+   （小窗 pipTick 也走这里，两处口径必须一致 —— 以前小窗少了"休息中"这一档，
+   大卡写休息中、小窗写播放中，看着像两个程序）*/
 function playWord(S){
   const s = (S && S.s) || {}, v = s.video || {};
   const PS = s.play_state || '';
+  if (s.alert) return '被平台拦住了';
   if (s.needs_login) return '等你登录';
   if (!s.running) return '已停止';
+  if (s.rest_until && Date.now()/1000 < s.rest_until) return '休息中';
   if (s.paused) return '已暂停';
   if (PS === 'playing') return '播放中';
   if (PS === 'stalled') return '画面卡住';
@@ -2208,7 +2217,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.3.1';
+const VER = '1.3.2';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""看板前端静态检查（不开浏览器）：id 引用、版本号一致性、外链文件是否存在。
+
+这三个都是"改的时候不容易发现、跑起来才炸/才看着别扭"的问题：
+  · $('#id') 引用了 HTML 里不存在的 id → 那一行 JS 直接抛异常；
+  · index.html 里写死的 const VER 和 程序/version.py 不一致 → 面板永远标橙；
+  · <link>/<script src> 指向不存在的文件 → 样式/脚本静默缺失。
+
+用法：python3 tests/test_frontend_static.py
+"""
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+
+import version as V  # noqa: E402
+
+PASS, FAIL = [], []
+
+
+def check(name, cond, detail=""):
+    (PASS if cond else FAIL).append(name)
+    print("%s  %s%s" % ("PASS" if cond else "FAIL", name, ("  -> " + str(detail)) if detail else ""))
+
+
+# 小窗（Document PiP）里的元素是运行时新建的，不在主文档里，单独排除
+PIP_PREFIX = "p-"
+
+
+def main():
+    with open(os.path.join(ROOT, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+
+    defined = set(re.findall(r'\bid="([^"]+)"', html))
+    refs = set()
+    for pat in (r"\$\('#([A-Za-z][\w-]*)'\)",
+                r"getElementById\(\s*'([A-Za-z][\w-]*)'\s*\)",
+                r"querySelector\(\s*'#([A-Za-z][\w-]*)'\s*\)"):
+        refs |= set(re.findall(pat, html))
+
+    missing = sorted(r for r in refs - defined if not r.startswith(PIP_PREFIX))
+    check("JS 里用到的 id 都在 HTML 里", not missing, missing or "全部命中")
+
+    # 版本号一致
+    m = re.search(r"const VER = '([^']+)'", html)
+    check("界面写死的版本号存在", bool(m), m.group(1) if m else "没找到")
+    if m:
+        check("界面版本 == version.py", m.group(1) == V.VERSION,
+              "界面 %s / 后端 %s" % (m.group(1), V.VERSION))
+
+    # 外链本地文件
+    lv = V.VERSION.split(".")
+    links = re.findall(r'<(?:link|script)[^>]+(?:href|src)="([^"]+)"', html)
+    bad = []
+    for u in links:
+        if u.startswith(("http://", "https://", "//", "data:")):
+            continue
+        p = os.path.join(ROOT, u.lstrip("/"))
+        if not os.path.exists(p):
+            bad.append(u)
+    check("本地外链文件都在", not bad, bad or "无外链")
+
+    # 顺手看看有没有把调试残留塞进生产页面
+    check("没有 console.log 残留", "console.log(" not in html,
+          html.count("console.log("))
+
+    print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL
+                         else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))
+    return 0 if not FAIL else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -87,6 +87,12 @@ disown
 
 ok=0
 for i in $(seq 1 40); do
+  # 每轮重读一次记录：8787 被别的软件占了时看板会换端口，只认启动时那个地址
+  # 会白等 40 秒然后误报"没起来"（2026-10-25 修）
+  if [ -r "$PDIR/panel-url.txt" ]; then
+    _u2=$(grep -m1 -o "http://127.0.0.1:[0-9]*/" "$PDIR/panel-url.txt" 2>/dev/null)
+    [ -n "$_u2" ] && DASH="$_u2"
+  fi
   curl -s --max-time 1 "$DASH" >/dev/null 2>&1 && { ok=1; break; }
   sleep 1
 done

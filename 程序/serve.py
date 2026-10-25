@@ -64,7 +64,7 @@ def read(name, default=""):
     return default
 
 
-def tail(name, n=160):
+def tail(name, n=1000):
     """日志尾部 n 行。
 
     以前是 readlines()[-n:] —— 把整个 driver.log 读进内存再切片。日志只在

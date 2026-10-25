@@ -147,6 +147,12 @@ def ensure_browser(platform="uooc"):
         port = chosen
         os.environ["AUTOPLAY_CDP_PORT"] = str(port)
         print("[浏览器] 端口 %d 被其他程序占用，调试浏览器改用 %d" % (PORT, port), flush=True)
+    # 最终选中的端口必须写进环境变量 —— 看板(serve)和驱动的调试端口都是从这里读的。
+    # 以前只有"9222 被占用、当场换口"那个分支才写；如果端口是从 cdp-port.txt
+    # 读回来的（上次就换过口），这里不写，serve/驱动就会退回默认 9222，
+    # 于是"浏览器明明开着、看板却说连不上/驱动一直找不到标签页"
+    # （诊断为调试端口没传给子进程，2026-10-25 修复）。
+    os.environ["AUTOPLAY_CDP_PORT"] = str(port)
     _write_port_file(port)          # 复用别人的 9222 也要记录，诊断脚本才找得到
 
     if debug_up(port):
