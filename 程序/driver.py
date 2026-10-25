@@ -2315,6 +2315,19 @@ def main():
                 except Exception:
                     pass
             if _cands:
+                # 同一个 <video> 会被好几层同源 iframe 各报一遍（外层 frame 也能查到内层 DOM）。
+                # 按视频地址去重 —— 否则「3 个视频帧」其实是同一个视频的三份影子，
+                # 「全部播完才翻页」会被影子拖着，日志里也看着像出了大事。
+                _seen_src = set()
+                _uniq = []
+                for _c9 in _cands:
+                    _s9 = (_c9[1].get("src") or "").strip()
+                    if _s9 and _s9 in _seen_src:
+                        continue
+                    if _s9:
+                        _seen_src.add(_s9)
+                    _uniq.append(_c9)
+                _cands = _uniq
                 # 挑主视频：优先沿用上一轮那个（还在播），避免每轮换 frame 导致「两个视频跳来跳去」
                 _best = _pick_cand(_cands, _LOOP.get("vid_ctx"))
                 cid, st = _cands[_best]
@@ -2323,23 +2336,13 @@ def main():
                     ended = True
                 # 本节所有视频的快照，给「翻页前必须全部播完」用（一个知识点常挂 2 个任务点）
                 _LOOP["vid_list"] = [{"t": c[1].get("t"), "d": c[1].get("d"),
-                                      "ended": c[1].get("ended")} for c in _cands]
-                # 同时挂着的其他视频也要有人管：学习通多任务点是并行播放的，
-                # 哪个暂停了就推一把，否则那一条永远到不了 90%，整节卡在「还剩 1 个任务点」。
-                if len(_cands) > 1 and not _CTL["paused"]:
-                    _nudge = _LOOP.setdefault("_nudge", {})
-                    _now_n = time.time()
-                    for _c2 in _cands:
-                        _v2 = _c2[1]
-                        if (_v2.get("d") or 0) > 0 and _v2.get("paused") and not _v2.get("ended"):
-                            if _now_n - (_nudge.get(_c2[0]) or 0) > 10:
-                                _nudge[_c2[0]] = _now_n
-                                try:
-                                    cdp.call("Runtime.evaluate",
-                                             {"expression": _PLAY_ONE_JS,
-                                              "contextId": _c2[0], "returnByValue": True})
-                                except Exception:
-                                    pass
+                                      "ended": c[1].get("ended"),
+                                      "src": c[1].get("src") or ""} for c in _cands]
+                # 注意：这里**不要**去推没被选中的那些视频。
+                # 学习通同一页的多个 video 是互斥的（它的 pause 被重写成 _wp，只允许当前激活那个播）：
+                # 我们对另一个发 play()，平台立刻 pause 回去，下轮再 play —— 表现就是
+                # 「暂停→播放→暂停→播放」来回闪（2026-10-25 P0）。串行处理：
+                # 只驱动选中的那个，它播完了 _pick_cand 自然换到下一个。
                 if len(_cands) > 1:
                     # 多视频帧是异常现场，记一笔。判重只看「帧数 + 各自时长」——
                     # 带上 t 的话每秒都在变，日志会被刷屏。

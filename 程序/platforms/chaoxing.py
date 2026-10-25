@@ -89,6 +89,9 @@ STATUS_JS = r"""
     t: t, d: d,
     rate: v.playbackRate || 1,
     muted: !!v.muted,
+    // 同一个 <video> 会被好几层同源 iframe 各报一遍（外层 frame 也能查到内层 DOM），
+    // 带上视频地址尾部，driver 靠它去重，别把同一个视频当成两个任务点在等。
+    src: (v.currentSrc || v.src || '').slice(-70),
     sig: sig,
     hash: location.hash || '',
     href: location.href.slice(-40)
