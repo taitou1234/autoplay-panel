@@ -85,8 +85,12 @@ function boot() {
     document.title = "not-ready"; setTimeout(boot, 300); return;
   }
   try { runAll(top_, mid, vid); } catch (e) { check("脚本异常", false, String(e)); }
-  document.title = fails ? "FAIL:" + fails : "OK";
-  document.getElementById("out").textContent = out.join("\n") + "\nDONE";
+  // 倍速纪律要等注入脚本自己绑上（1.5 秒定时器），所以收尾放到异步里
+  setTimeout(function () {
+    try { rateChecks(vid); } catch (e) { check("倍速纪律用例执行", false, String(e)); }
+    document.title = fails ? "FAIL:" + fails : "OK";
+    document.getElementById("out").textContent = out.join("\n") + "\nDONE";
+  }, 2200);
 }
 
 function runAll(top_, mid, vid) {
@@ -125,6 +129,7 @@ function runAll(top_, mid, vid) {
   run(vid, JS.RATE_JS.replace("%s", "1.5"));
   var st2 = r(vid, JS.STATUS_JS);
   check("playbackRate=1.5", Math.abs(st2.rate - 1.5) < 0.01, st2.rate);
+
   run(vid, JS.MUTE_JS);
   check("muted=true", r(vid, JS.STATUS_JS).muted === true);
 
@@ -158,6 +163,23 @@ function runAll(top_, mid, vid) {
   } catch (e) {
     check("inject_chx.js 执行", false, String(e));
   }
+}
+
+// 5.1 注入脚本的倍速纪律（2026-10-25 修复点）：
+//   没交代目标倍速时不许自己改，交代了才按目标值纠正。
+//   以前写死 `window.__CX_RATE || 2`，看板里选 1.5 会被它按回 2 倍。
+//   注入脚本靠 1.5 秒定时器 bind() 才挂上 ratechange 监听，所以这段必须异步跑。
+function rateChecks(vid) {
+  var vel = vid.document.querySelector("#video_html5_api") || vid.document.querySelector("video");
+  if (!vel) { check("倍速纪律：找到 video", false); return; }
+  vel.playbackRate = 1.5;
+  vel.dispatchEvent(new Event("ratechange"));
+  check("未设目标倍速时不强改", Math.abs(vel.playbackRate - 1.5) < 0.01, vel.playbackRate);
+  vid.__CX_RATE = 1.0;
+  vel.dispatchEvent(new Event("ratechange"));
+  check("设了目标倍速就按目标纠正", Math.abs(vel.playbackRate - 1.0) < 0.01, vel.playbackRate);
+  vid.__CX_RATE = undefined;
+  try { vel.playbackRate = 1.5; } catch (e) {}
 }
 
 window.addEventListener("load", function () { setTimeout(boot, 1200); });

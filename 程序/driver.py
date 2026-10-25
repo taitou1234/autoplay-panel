@@ -61,6 +61,9 @@ RESUME_JS = "null"
 SPEED_JS = "null"
 QUIZ_JS = "null"
 ALERT_JS = "null"
+# 阅读任务滚到底的脚本：_bind_adapter 会按适配器覆盖，这里先给个安全默认值。
+# 以前只有 _bind_adapter 里赋值、模块级没有初始化，任何早于 bind 的调用都会 NameError。
+SCROLL_PDF_JS = "1"
 
 
 def _bind_adapter(adp):
@@ -356,8 +359,11 @@ def write_status(extra=None):
         "rest_until": _LOOP.get("rest_until", 0),
         "paused": _CTL["paused"],
         "pause_reason": _CTL["reason"],
-        "tasks": _LOOP.get("tasks", []),
-        "task_groups": _LOOP.get("task_groups", []),
+        # 任务清单不写进 status.json：看板本来另有一份 /tasks.json 在拉，
+        # 同一份 500+ 条的任务表在这里再打一遍，等于把 110KB 的状态文件
+        # 里 66KB 全是重复内容，而这个文件每 3 秒（休息时每 1 秒）重写一次
+        # （诊断为状态文件过大、写盘过量，2026-10-25 修复）。
+        # 前端 2600 行会把 tasks.json 的内容灌进 st.tasks / st.task_groups，展示不变。
         "failures": _LOOP.get("failures", {}),
         "course": _LOOP.get("course"),
         "course_name": _LOOP.get("course_name", ""),
@@ -411,6 +417,16 @@ def prime_control():
             d = json.load(f)
         _CTL["seen"] = float(d.get("ts", 0) or 0)
         _cmd = (d.get("cmd") or "").strip()
+        # 复活时继承"用户想要的暂停状态"：暂停是用户的意图，不能被一次驱动重启
+        # 抹掉（页面卡两分钟 → 看门狗杀掉重拉 → 自己开刷，诊断为复活丢暂停，
+        # 2026-10-25 修复）。只有看门狗复活（带 AUTOPLAY_RESUME_KEY）才继承；
+        # 面板上亲手点"开始刷课"拉起的进程一律按"要跑"处理，别被旧状态卡住。
+        _desired = (d.get("desired") or "").strip().lower()
+        if _desired in ("paused", "running") and os.environ.get("AUTOPLAY_RESUME_KEY"):
+            _CTL["paused"] = (_desired == "paused")
+            _CTL["reason"] = "手动暂停" if _CTL["paused"] else ""
+            if _CTL["paused"]:
+                log("[启动] 复活时继承上次的暂停状态（面板点「继续」才会开刷）")
         if _cmd.startswith(("select:", "switch:")):
             try:
                 _age = time.time() - float(d.get("ts", 0) or 0)
@@ -519,7 +535,7 @@ def _run_alert_js(cdp, ctx_id=None):
         return None
 
 
-def check_alert(cdp, contexts=None):
+def check_alert(cdp, contexts=None, frames=None):
     """平台有没有把我们拦下来（超星 9010 验证页 / 学习状态异常）。
 
     返回 dict 就代表"被拦住了"，主循环要整轮什么都不做。
@@ -529,12 +545,15 @@ def check_alert(cdp, contexts=None):
       1. frame 树里的 URL —— 子 frame 的 /antispiderShowVerify.ac 只有这里看得到；
       2. 主 frame 跑 ALERT_JS（平台自己维护的文字规则）；
       3. 各子 frame 跑 ALERT_JS，防平台换路径（降频，3 轮一次，别拖慢主循环）。
+
+    frames 可由调用方传入（主循环本轮已经取过一次 frame 树，两个检查共用一份，
+    省掉一次 Page.getFrameTree 往返）。不传就自己取。
     """
     if not ALERT_JS or ALERT_JS == "null":
         return None
 
     # 1) URL 认人：不用跨域执行 JS，子 frame 也跑不掉
-    for _fid, _u in _all_frames(cdp):
+    for _fid, _u in (frames if frames is not None else _all_frames(cdp)):
         if _u and FRAME_ALERT_RE.search(_u):
             return {"kind": "verify", "code": "9010",
                     "text": "操作异常，需要输入图片验证码", "url": _u[:140]}
@@ -555,13 +574,13 @@ def check_alert(cdp, contexts=None):
     return None
 
 
-def check_broken(cdp):
+def check_broken(cdp, frames=None):
     """内容区是不是被甩到 404 了。坏了返回那个地址，正常返回 None。
 
     只认 frame 树里的 URL：正常 studentstudy 页不会嵌 /visit/courses/list，
-    一旦出现就说明验证码回跳把内容区带跑了。
+    一旦出现就说明验证码回跳把内容区带跑了。frames 同 check_alert。
     """
-    for _fid, _u in _all_frames(cdp):
+    for _fid, _u in (frames if frames is not None else _all_frames(cdp)):
         if _u and FRAME_BROKEN_RE.search(_u):
             return _u
     return None
@@ -781,6 +800,45 @@ def target_rate():
         return 2.0
 
 
+# 把「目标倍速」告诉页面里的常驻脚本（inject_chx.js 读 window.__CX_RATE）。
+# 以前这个变量全项目没人赋值，注入脚本只能按写死的 2 倍跑 —— 看板里选 1.5 等于没选。
+RATE_ENV_JS = "try{window.__CX_RATE=%g;}catch(e){}"
+
+
+def push_rate_env(cdp, contexts, rate, mark=True):
+    """下发目标倍速：注册到"每个新文档"，并当场对各执行环境求值一次。
+
+    注册用 identifier 记账、下次先删旧的再注册，换倍速不会越积越多。
+    mark=False 时不动 _rate_pushed（attach 阶段 contexts 还没收集齐，
+    要让主循环在环境就绪后再补一遍）。
+    """
+    old = _LOOP.pop("_rate_script_id", "")
+    if old:
+        try:
+            cdp.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": old})
+        except Exception:
+            pass
+    src = RATE_ENV_JS % float(rate)
+    try:
+        r = cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": src})
+        sid = (r or {}).get("identifier")
+        if sid:
+            _LOOP["_rate_script_id"] = sid
+    except Exception:
+        pass
+    for cid in [None] + list((contexts or {}).keys()):
+        p = {"expression": src, "returnByValue": True}
+        if cid is not None:
+            p["contextId"] = cid
+        try:
+            cdp.call("Runtime.evaluate", p)
+        except Exception:
+            continue
+    if mark:
+        _LOOP["_rate_pushed"] = float(rate)
+    return True
+
+
 def pace_words():
     """给日志/看板一句话说清现在用的节奏。"""
     p = load_settings().get("pace") or "normal"
@@ -920,6 +978,47 @@ def _name_looks_real(s):
     return s
 
 
+def _upsert_course_scan(courseid, name):
+    """把认出来的课名补进 courses.json 的名册（scanned）。
+
+    这个文件以前只有读、没有写 —— 名册永远停在上一次手工扫描的快照，新加的课
+    在看板右侧课程表里根本不出现（诊断于 2026-10-25）。这里只增量补一条：
+    按 courseid 去重，已有条目的老师/班级一律保留，只补空名字。
+    """
+    cid = str(courseid or "").strip()
+    nm = (name or "").strip()
+    if not cid or not nm:
+        return
+    p = os.path.join(HERE, "courses.json")
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            d = json.load(f) or {}
+    except Exception:
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    scanned = d.get("scanned")
+    if not isinstance(scanned, list):
+        scanned = []
+    hit = None
+    for x in scanned:
+        if isinstance(x, dict) and str(x.get("courseid", "")) == cid:
+            hit = x
+            break
+    if hit is None:
+        scanned.append({"courseid": cid, "name": nm, "teacher": ""})
+    elif not str(hit.get("name") or "").strip():
+        hit["name"] = nm
+    else:
+        return                       # 已有名字：一个字都不动
+    d["scanned"] = scanned
+    d["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    tmp = p + ".%d.tmp" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=2)
+    sysplat.replace_retry(tmp, p)
+
+
 def learn_course_name(cdp, sig):
     """页面里认出的课名登记到 course_names.json。
     只填“还没有名字”的键：你手写登记过的名字永远不会被自动覆盖。"""
@@ -940,6 +1039,8 @@ def learn_course_name(cdp, sig):
         if not isinstance(reg, dict):
             reg = {}
         if reg.get(key) not in (None, ""):
+            # 名字早就登记过，但名册里可能缺这门课（老版本不写 courses.json），补一条
+            _upsert_course_scan(key, reg.get(key))
             return
         reg[key] = nm
         tmp = os.path.join(HERE, "course_names.json.%d.tmp" % os.getpid())
@@ -947,6 +1048,7 @@ def learn_course_name(cdp, sig):
             json.dump(reg, f, ensure_ascii=False, indent=2)
         os.replace(tmp, os.path.join(HERE, "course_names.json"))
         _LOOP["course_name"] = nm
+        _upsert_course_scan(key, nm)      # 名册同步补一条，看板课程表才看得见新加的课
         log("[课名] 已从页面识别并登记:", nm, "(" + key + ")")
         emit("已识别课程名:" + nm)
     except Exception:
@@ -991,6 +1093,18 @@ def write_tasks(mem, failures, sig=None, platform=None):
     """
     try:
         names = _course_names()
+        # 3 秒一调，绝大多数轮次内容一模一样 —— 先比签名，没变就不落盘。
+        # tasks.json 现在 80KB 上下，以前每轮读旧文件 + 全量重写一遍
+        # （诊断为任务表写盘过量，2026-10-25 优化）。文件被外部删掉时强制重写。
+        _secs = (mem or {}).get("sections") or []
+        _key = (str(sig or ""), (mem or {}).get("current", ""),
+                tuple((s.get("n", ""), bool(s.get("done"))) for s in _secs),
+                tuple(sorted((str(k), str(v)) for k, v in (failures or {}).items())),
+                str(_LOOP.get("course_name") or ""), str(platform or ""),
+                tuple(sorted(names.items())))
+        if _LOOP.get("_tasks_sig") == _key and os.path.isfile(TASKS_PATH):
+            return
+        _LOOP["_tasks_sig"] = _key
         ckey = str(sig or "") or "default"
         cgroup = {
             "key": ckey,
@@ -1117,6 +1231,17 @@ def write_tasks(mem, failures, sig=None, platform=None):
 def save_memory(sig, href, section, mem, failures):
     """Per-course memory: last position + completed sections, persisted across restarts."""
     try:
+        key = sig or "default"
+        # 同样先比签名：这份文件 3 秒一写，内容几乎每轮都一样
+        # （诊断为进度文件写盘过量，2026-10-25 优化）。
+        _secs = (mem or {}).get("sections") or []
+        _sig = (key, section or "", href or "",
+                tuple(s.get("n", "") for s in _secs if s.get("done")),
+                tuple(sorted((str(k), str(v)) for k, v in (failures or {}).items())),
+                tuple(s.get("n", "") for s in _secs))
+        if _LOOP.get("_mem_sig") == _sig and os.path.isfile(PERSIST_PATH):
+            return
+        _LOOP["_mem_sig"] = _sig
         data = {}
         try:
             with open(PERSIST_PATH, "r", encoding="utf-8") as f:
@@ -1504,6 +1629,12 @@ def main():
             cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": INJECT})
         except Exception as e:
             log("[注入] 前置注册失败:", e)
+        # 目标倍速也一起注册到"每个新文档"：新开的节/iframe 一出生就是对的，
+        # 不用等主循环 3 秒后才发现倍速不对（mark=False：等 contexts 齐了再补一遍）
+        try:
+            push_rate_env(cdp, contexts, target_rate(), mark=False)
+        except Exception:
+            pass
         log("connected tab:", _LOOP["tab_url"][:70])
         log("[平台] %s  倍速 %.2g  iframe=%s" % (adp.name, adp.rate, adp.needs_iframe))
         return adp
@@ -1566,7 +1697,8 @@ def main():
                   "alert", "_alert_clean_n", "rest_until", "_stall_first", "_stall_pushed", "_rest_cnt", "_rest_word",
                   "_stall", "_stall_warned", "_reading_stuck_alert", "_video_log_key",
                   "_novid_since", "_load_since", "_load_warned", "_reload_cnt",
-                  "_broken_giveup", "_alert_push_ts", "_alert_push_n", "_pause_enforce_ts"):
+                  "_broken_giveup", "_alert_push_ts", "_alert_push_n", "_pause_enforce_ts",
+                  "_rate_pushed", "_rate_script_id"):
             _LOOP.pop(k, None)
         _CTL["paused"] = False
         _CTL["reason"] = ""
@@ -1753,7 +1885,10 @@ def main():
             # —— 平台风控拦截（超星 9010 验证码等）：优先级最高，命中就整轮什么都不做 ——
             # 为什么必须放在所有动作之前：验证页里没有 video，旧逻辑会以为"视频丢了"，
             # 40 秒后跑去点"找视频"，白折腾几分钟还可能点到别的章节。
-            _al = check_alert(cdp, contexts)
+            # frame 树这轮只取一次：check_alert 和 check_broken 都要用，各取一次等于
+            # 每轮多一趟 Page.getFrameTree 往返（2026-10-25 合并）。
+            _frs = _all_frames(cdp)
+            _al = check_alert(cdp, contexts, _frs)
             if _al:
                 _LOOP.pop("_alert_clean_n", None)    # 真拦住了：连续干净计数清零
             if _al:
@@ -1812,7 +1947,7 @@ def main():
 
             # —— 内容区 404（验证码过完之后常见）：整页重载自愈 ——
             # 只在没被拦截时处理：拦截状态下重载会把用户正在输的验证码刷掉。
-            _bk = check_broken(cdp)
+            _bk = check_broken(cdp, _frs)
             if _bk and _LOOP.get("_broken_giveup"):
                 # 重载放弃后的稳定挂起：不再反复"建告警-撤告警"抽风，
                 # 每 10 分钟提醒一次，等这个坏地址消失（人工修好/页面自己好了）。
@@ -1877,7 +2012,11 @@ def main():
                     _LOOP["_rest_word"] = _left // 30
                     emit("休息一下（还剩 %d 分 %d 秒）" % (_left // 60, _left % 60))
                     log("[停顿] 还剩 %d 秒" % _left)
-                write_status()
+                # 倒计时靠 rest_until 在前端本地跑，状态文件不用每秒重写一遍
+                # （以前休息 4 分钟要写 240 次 110KB，诊断见 2026-10-25 写盘过量）
+                if time.time() - _LOOP.get("_rest_dw", 0) > 3:
+                    _LOOP["_rest_dw"] = time.time()
+                    write_status()
                 time.sleep(1)
                 continue
             elif _rest:
@@ -2378,6 +2517,13 @@ def main():
             #     目标值：看板设置里选了就用 TA 的；没选（rate=0）用平台建议（训练脚本原生最高档）。
             #     设的不是平台原生 2x 档时，优课的原生菜单点不准，改走直接赋值。
             target_rate_v = target_rate()
+            # 倍速变了（看板改了设置 / 换了平台）就下发一次给页面脚本，
+            # 让 inject_chx.js 的 __CX_RATE 跟着走，否则它没目标值只能干看着
+            if _LOOP.get("_rate_pushed") != target_rate_v:
+                try:
+                    push_rate_env(cdp, contexts, target_rate_v)
+                except Exception:
+                    pass
             _native_menu_ok = abs(target_rate_v - 2.0) < 0.01
             if st and (not _CTL["paused"]) and st.get("rate") is not None and st.get("rate") < target_rate_v - 0.01 and time.time() - last_speed_ts > 6:
                 last_speed_ts = time.time()

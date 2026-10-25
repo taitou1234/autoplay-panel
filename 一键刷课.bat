@@ -8,6 +8,15 @@ rem ============ 1) 优先用打包好的 exe，没有则用本机 Python ======
 if exist "%~dp0挂机助手.exe" (
   echo [1/2] 使用打包版 exe
   "%~dp0挂机助手.exe" %*
+  rem exe 挂了必须留个窗口说一声：以前直接 goto :eof，闪退回桌面，
+  rem 用户只会说「双击没反应」，连报错都看不到（2026-10-25 修）
+  if errorlevel 1 (
+    echo.
+    echo 打包版启动失败（错误码 !errorlevel!）。请点「出问题点这个.bat」看诊断，
+    echo 或者把这一屏截图反馈。下面这条命令能看到具体报错：
+    echo    "%~dp0挂机助手.exe"
+    pause
+  )
   goto :eof
 )
 

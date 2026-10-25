@@ -192,12 +192,17 @@ def alert_dialog(title, msg):
 
     def _win_show():
         try:
-            tm, mm = str(title)[:60].replace("`", "``"), str(msg)[:240].replace("`", "``")
+            # 文本一律走环境变量，不拼进 PowerShell 字符串：以前只把反引号转义了，
+            # 消息里带一个双引号就把整个命令串截断（课程名/平台文案都进得来），
+            # 轻则弹窗乱码，重则执行半截命令（2026-10-25 修）。
+            ps = ("(New-Object -ComObject WScript.Shell).Popup("
+                  "$env:AP_MSG,0,$env:AP_TITLE,48)")
+            env = dict(os.environ)
+            env["AP_TITLE"] = str(title)[:60]
+            env["AP_MSG"] = str(msg)[:240].replace("\r\n", " · ").replace("\n", " · ")
             subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                 '(New-Object -ComObject WScript.Shell).Popup("%s",0,"%s",48)'
-                 % (mm.replace("\n", " · "), tm)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, env=env)
         except Exception:
             pass
         finally:

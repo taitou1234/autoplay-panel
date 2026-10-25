@@ -834,6 +834,7 @@ const ADAPTER = {             // 真实 adapter 字段 → 平台卡键名
 };
 const liveData = {            // 实盘补充数据（课程名册 + 记忆进度 + 手工登记的课名）
   courses: null, coursesAt: 0,
+  tasks: null, tasksAt: 0,      // 任务表缓存（3 秒一拉，别每秒整份重拉）
   memory: null, memoryAt: 0
 };
 const scnsRow = $('#scns');
@@ -2167,22 +2168,22 @@ function renderOld(items){
   }
   OLD_SIG = sig;
   $('#oldTxt').textContent = '发现 ' + items.length + ' 个旧版：' +
-    items.map(humanOld).join('、') + ' —— 留着也不碍事，想腾地方就清掉。';
+    items.map(humanOld).join('、') + ' —— 留着也不碍事，想腾地方就移到废纸篓（能捞回来）。';
   bar.hidden = false;
 }
 $('#oldClear').onclick = async ()=>{
   const names = OLD_SIG.split('¦');
   if (!names.length) return;
   const b = $('#oldClear');
-  b.textContent = '清掉中…';
+  b.textContent = '移入中…';
   try{
     const j = await (await fetch('/cleanup/delete', {method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({names})})).json();
-    if (j && j.ok) toast((j && j.msg) || '已清');
+    if (j && j.ok) toast((j && j.msg) || '已移入废纸篓');
     else toast('没删成：' + ((j && j.msg) || '未知原因'));
   }catch(e){ toast('没删成 · 看板服务还没响应'); }
-  b.textContent = '清掉旧版';
+  b.textContent = '移到废纸篓';
   renderOld(await scanOld());
 };
 $('#oldKeep').onclick = ()=>{
@@ -2207,7 +2208,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.3.0';
+const VER = '1.3.1';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -2596,8 +2597,16 @@ async function liveLoop(){
   /* 平台 / 当前课 / 任务清单：断没断都要算。
      以前这些只在「驱动活着」时才更新，一停就把 hero 刷成空壳、课程表也空了。 */
   if (st){
-    let td = null;
-    try{ td = await (await fetch('/tasks.json?t=' + Date.now(), {cache:'no-store'})).json(); }catch(e){}
+    /* 任务表 80KB 上下，3 秒拉一次就够了（状态还是 1 秒一次，秒表不受影响）；
+       拉回来放本地缓存，中间那两轮直接复用，别让 hero 闪成空壳。
+       2026-10-25：以前每秒都整份重拉一遍，加上 status.json 里的重复字段，
+       每秒要过 190KB JSON。 */
+    if (Date.now() - (liveData.tasksAt || 0) > 3000){
+      liveData.tasksAt = Date.now();
+      try{ const td = await (await fetch('/tasks.json?t=' + Date.now(), {cache:'no-store'})).json();
+           if (td) liveData.tasks = td; }catch(e){}
+    }
+    const td = liveData.tasks;
     if (td && td.tasks && td.tasks.length) st.tasks = td.tasks;
     if (td && td.groups && td.groups.length) st.task_groups = td.groups;
     const hit = matchCourse(st);

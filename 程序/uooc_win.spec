@@ -9,14 +9,16 @@ a = Analysis(
         ('index.html', '.'),
         ('inject.js', '.'),
         ('inject_chx.js', '.'),
-        ('ui', 'ui'),
     ],
     hiddenimports=['driver', 'serve', 'sysplat', 'cdp', 'cleanup',
                    'platforms', 'platforms.uooc', 'platforms.chaoxing'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['tkinter', 'unittest', 'pydoc', 'email', 'http.client', 'xmlrpc'],
+    # 只排真的用不上的。注意：http.client / email 是 urllib.request 的顶层依赖，
+    # 排掉之后 exe 一启动就 ImportError（launcher.py 顶层 import urllib.request），
+    # 打包产物直接闪退 —— 2026-10-25 修。
+    excludes=['tkinter', 'unittest', 'pydoc', 'xmlrpc'],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

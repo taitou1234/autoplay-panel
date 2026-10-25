@@ -29,6 +29,20 @@ try:                  # 版本号以 程序/version.py 为准；升版跑项目�
 except Exception:
     VERSION = "1.0.0"
 PORT = 8787
+# /ui/ 只发这些静态资源（.json/.py 一律不发，见 read_ui）
+UI_EXTS = (".css", ".js", ".svg", ".png", ".woff", ".woff2", ".html")
+# 其中这些是纯文本，按文本读；其余按二进制读（以前一律当文本读，
+# 将来放 png/woff 会被 errors="replace" 改坏）
+UI_TEXT_EXTS = (".css", ".js", ".svg", ".html")
+UI_CTYPES = {".css": "text/css; charset=utf-8",
+             ".js": "application/javascript; charset=utf-8",
+             ".svg": "image/svg+xml",
+             ".html": "text/html; charset=utf-8",
+             ".png": "image/png",
+             ".woff": "font/woff",
+             ".woff2": "font/woff2"}
+# POST 请求体上限（本地看板用不着大包；超过就当坏请求拒掉，别裸 read 一个任意长度）
+BODY_MAX = 1 << 20
 STOPPED = {"v": False}
 FROZEN = bool(getattr(sys, "frozen", False))
 # 每次拉起驱动都把 Popen 记下来;看门狗定期 poll() 收尸。
@@ -51,9 +65,27 @@ def read(name, default=""):
 
 
 def tail(name, n=160):
+    """日志尾部 n 行。
+
+    以前是 readlines()[-n:] —— 把整个 driver.log 读进内存再切片。日志只在
+    拉起驱动时轮转，长期挂机能到几十 MB，每次打开日志页都整份读一遍。
+    现在从文件尾按块回读，凑够 n 行就停（2026-10-25 修复）。
+    """
+    p = os.path.join(APP_DIR, name)
     try:
-        with open(os.path.join(APP_DIR, name), "r", encoding="utf-8", errors="replace") as f:
-            return "".join(f.readlines()[-n:])
+        pos = os.path.getsize(p)
+    except Exception:
+        return ""
+    try:
+        with open(p, "rb") as f:
+            data = b""
+            while pos > 0 and data.count(b"\n") <= n:
+                step = min(65536, pos)
+                pos -= step
+                f.seek(pos)
+                data = f.read(step) + data
+        lines = data.splitlines(keepends=True)[-n:]
+        return b"".join(lines).decode("utf-8", "replace")
     except Exception:
         return ""
 
@@ -127,29 +159,38 @@ def rotate_log():
 
 
 def read_ui(rel):
-    """读看板静态文件（/ui/ 后面那截路径）。
+    """读看板静态文件（/ui/ 后面那截路径，相对「ui」子目录）。
 
-    只允许留在两个资源目录里面 —— normpath 之后跑出 ".." 的一律拒绝，
-    防止 /ui/../../../etc/passwd 这种把机器上的文件翻出来（诊断为目录
-    穿越漏洞，2026-10-24 修复）。返回 (内容类型, 文本)，不在目录内回 None。
+    两道门，缺一不可：
+      1. 只允许留在「程序目录/ui」里面 —— normpath 之后跑出 ".." 的一律拒绝，
+         防止 /ui/../../../etc/passwd 这种把机器上的文件翻出来（2026-10-24 修复）；
+      2. 只允许静态资源扩展名 —— 以前只要文件在程序目录里就发，
+         /ui/notify.json 能直接读走推送密钥、/ui/cdp.py 能读源码
+         （诊断为看板静态目录任意文件读取，2026-10-25 修复）。
+    返回 (内容类型, 文本)，不在范围内回 None。
     """
-    rel = os.path.normpath(rel)
-    if rel in ("", ".") or rel.startswith(("..", "/", "\\")) or os.path.isabs(rel) \
+    rel = os.path.normpath(rel).replace("\\", "/")
+    if rel in ("", ".") or rel.startswith(("..", "/")) or os.path.isabs(rel) \
             or (len(rel) > 1 and rel[0].isalpha() and rel[1] == ":"):
+        return None
+    if os.path.splitext(rel)[1].lower() not in UI_EXTS:
         return None
     sep = os.sep
     for base in (APP_DIR, RES_DIR):
-        full = os.path.join(base, rel)
+        ui_root = os.path.join(base, "ui")
+        full = os.path.join(ui_root, rel)
         try:
-            inside = os.path.realpath(full).startswith(os.path.realpath(base) + sep)
+            inside = os.path.realpath(full).startswith(os.path.realpath(ui_root) + sep)
         except Exception:
             continue
         if not inside or not os.path.isfile(full):
             continue
-        ctype = ("text/css; charset=utf-8" if full.endswith(".css")
-                 else "application/javascript; charset=utf-8" if full.endswith(".js")
-                 else "application/octet-stream")
-        with open(full, "r", encoding="utf-8", errors="replace") as f:
+        ext = os.path.splitext(rel)[1].lower()
+        ctype = UI_CTYPES.get(ext, "application/octet-stream")
+        if ext in UI_TEXT_EXTS:
+            with open(full, "r", encoding="utf-8", errors="replace") as f:
+                return ctype, f.read()
+        with open(full, "rb") as f:
             return ctype, f.read()
     return None
 
@@ -167,11 +208,21 @@ def reap_drivers():
         DRIVER_POPEN[:] = alive
 
 
+def _desired_of(cmd):
+    """这条指令之后，用户希望驱动处于什么状态（paused / running）。
+
+    只写 cmd 不够：驱动被看门狗杀掉重拉后，内存里的 paused 就没了，
+    页面卡两分钟 = 你点的暂停被静默取消。把"想要的状态"也落进纸条里，
+    复活时接着执行（诊断为暂停在复活后失效，2026-10-25 修复）。
+    """
+    return "paused" if (cmd or "").split(":", 1)[0] == "pause" else "running"
+
+
 def write_control(cmd):
     try:
         tmp = CONTROL_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"cmd": cmd, "ts": time.time()}, f)
+            json.dump({"cmd": cmd, "ts": time.time(), "desired": _desired_of(cmd)}, f)
         sysplat.replace_retry(tmp, CONTROL_PATH)
         return True
     except Exception:
@@ -285,22 +336,84 @@ def _last_status_key():
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    # HTTP/1.0 每条请求都新建 TCP 连接（看板 1 秒一轮、每轮 2~3 个请求），
+    # 日志里全是 accept/close。开 keep-alive 让浏览器复用连接（2026-10-25）。
+    # 前提是每个响应都有 Content-Length —— _send 里一直有，见下。
+    protocol_version = "HTTP/1.1"
+
+    def _host_ok(self):
+        """只认 127.0.0.1/localhost + 本进程实际绑定的端口。
+
+        没有这道门时，任何能把域名解析到 127.0.0.1 的网页（DNS rebinding）
+        都能当同源站点读走本机接口 —— 包括 /notify 里的推送密钥
+        （诊断为看板未校验 Host，2026-10-25 修复）。
+        """
+        try:
+            port = self.server.server_address[1]
+        except Exception:
+            port = PORT
+        host = (self.headers.get("Host") or "").strip().lower()
+        return host in ("127.0.0.1:%d" % port, "localhost:%d" % port)
+
+    def _origin_ok(self):
+        """带 Origin 的请求必须是本机看板自己发的（跨站请求一律不认）。
+
+        Host 已经过 _host_ok，所以这里拿 Origin 比 Host 才有意义 ——
+        以前在 DoS 门里直接比，两边都是请求方给的，等于没比。
+        """
+        o = self.headers.get("Origin")
+        if o is None:
+            return True
+        host = (self.headers.get("Host") or "").strip()
+        return o.rstrip("/") == "http://" + host
+
+    def _read_body(self, limit=BODY_MAX):
+        """读 POST 体并解析 JSON。超长/非 JSON 抛 ValueError（调用方转 400）。"""
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > limit:
+            raise ValueError("请求太大")
+        raw = self.rfile.read(n) if n else b"{}"
+        body = json.loads(raw.decode("utf-8") or "{}")
+        if not isinstance(body, dict):
+            raise ValueError("body 必须是对象")
+        return body
+
+    def _drain(self):
+        """把没读的请求体吞掉，否则 keep-alive 下一条请求会从残留的 body 开始读。"""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except Exception:
+            n = 0
+        if 0 < n <= BODY_MAX:
+            try:
+                self.rfile.read(n)
+            except Exception:
+                pass
+
     def _send(self, body, ctype, code=200):
         b = body.encode("utf-8") if isinstance(body, str) else body
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-        # 不发 Access-Control-Allow-Origin —— 看板页面和接口是同一个地址，
-        # 它本来就不需要；之前写的"*"等于允许你浏览的任何网页偷读本机接口
-        # （包括推送密钥）。去掉后，别的站点的请求会被浏览器自己拦下。
-        self.send_header("Content-Length", str(len(b)))
-        self.end_headers()
-        self.wfile.write(b)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            # 不发 Access-Control-Allow-Origin —— 看板页面和接口是同一个地址，
+            # 它本来就不需要；之前写的"*"等于允许你浏览的任何网页偷读本机接口
+            # （包括推送密钥）。去掉后，别的站点的请求会被浏览器自己拦下。
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+        except (BrokenPipeError, ConnectionResetError):
+            # 前端刷新/关标签页会中途掐断连接，这不是错误，别往 stderr 刷栈
+            pass
 
     def _json(self, obj, code=200):
         self._send(json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8", code)
 
     def do_GET(self):
+        if not self._host_ok():
+            self._drain()
+            return self._json({"ok": False, "msg": "forbidden host"}, 403)
         parsed = urllib.parse.urlparse(self.path)
         p = parsed.path
         if p in ("/", "/index.html"):
@@ -383,6 +496,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)})
         if p == "/control":
+            # 有副作用的接口：带 Origin 的跨站请求（=别的网页发的）一律不认。
+            # 以前只给 do_POST 加了这道门，GET 完全没管 —— 任何网页一行
+            # <img src="http://127.0.0.1:8787/control?cmd=stop"> 就能停掉刷课
+            # （诊断为控制接口跨站可触发，2026-10-25 修复）。
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
             qs = urllib.parse.parse_qs(parsed.query)
             cmd = (qs.get("cmd", [""])[0] or "").strip()
             if cmd == "start":
@@ -423,14 +542,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         """面板保存：/notify 手机通知、/settings/save 刷课偏好、/cleanup/delete 旧版清理。其余一律 404。"""
+        if not self._host_ok():
+            self._drain()
+            return self._json({"ok": False, "msg": "forbidden host"}, 403)
         parsed = urllib.parse.urlparse(self.path)
         # 帖删操作先过一道门：带 Origin 头的（=别的站点发的跨站请求）一律不认。
         # 本机看板自己发的请求不带 Origin，所以正常按钮不受影响。
-        if "Origin" in self.headers:
-            o = self.headers.get("Origin") or ""
-            host = (self.headers.get("Host") or "").strip()
-            if o.rstrip("/") != "http://" + host:
-                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+        if not self._origin_ok():
+            self._drain()
+            return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
         if parsed.path == "/cleanup/delete":
             # 旧版清理（提醒制）：面板把人勾选的名字发来，
             # 只允许删最近一次 /cleanup/scan 记账里的同名条目，路径不外传不接收。
@@ -447,12 +567,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     raise ValueError("names 必须是名字列表")
                 names = [str(x) for x in names]
             except Exception as e:
+                self._drain()
                 return self._json({"ok": False, "msg": str(e)}, 400)
             try:
                 import cleanup
                 cnt, freed, errs = cleanup.delete(names)
-                msg = "已清 %d 项，腾出 %.1f MB" % (cnt, freed / (1024 * 1024.0)) if cnt \
-                    else "一个都没删成"
+                # 现在走废纸篓（可捞回来），所以别说"腾出"——清空废纸篓之前一字节都没省
+                msg = ("已把 %d 项移到废纸篓（约 %.1f MB，清空废纸篓后才真正腾出空间）"
+                       % (cnt, freed / (1024 * 1024.0))) if cnt else "一项都没动成"
                 if errs:
                     msg += "；" + "；".join(errs[:3])
                 return self._json({"ok": True, "cleared": cnt, "msg": msg})
@@ -460,12 +582,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": str(e)}, 500)
         if parsed.path == "/settings/save":
             try:
-                n = int(self.headers.get("Content-Length") or 0)
-                raw = self.rfile.read(n) if n else b"{}"
-                body = json.loads(raw.decode("utf-8") or "{}")
-                if not isinstance(body, dict):
-                    raise ValueError("body 必须是对象")
+                body = self._read_body()
             except Exception as e:
+                self._drain()
                 return self._json({"ok": False, "msg": "请求体不是合法 JSON: %s" % e}, 400)
             try:
                 conf = read_settings()
@@ -500,14 +619,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)}, 500)
         if parsed.path != "/notify":
+            self._drain()
             return self._send("not found", "text/plain; charset=utf-8", 404)
         try:
-            n = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(n) if n else b"{}"
-            body = json.loads(raw.decode("utf-8") or "{}")
-            if not isinstance(body, dict):
-                raise ValueError("body 必须是对象")
+            body = self._read_body()
         except Exception as e:
+            self._drain()
             return self._json({"ok": False, "msg": "请求体不是合法 JSON: %s" % e}, 400)
         try:
             import netnotify

@@ -24,6 +24,7 @@
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 
@@ -120,8 +121,59 @@ def scan():
     return {"cur": cur, "items": items}
 
 
+def _trash_root():
+    """废纸篓目录（可用 AUTOPLAY_TRASH_DIR 覆盖，测试用）。Windows 走回收站 API，返回空。"""
+    d = os.environ.get("AUTOPLAY_TRASH_DIR")
+    if d:
+        return d
+    if os.name == "nt":
+        return ""
+    t = os.path.join(os.path.expanduser("~"), ".Trash")
+    if os.path.isdir(t):
+        return t
+    return os.path.join(os.path.expanduser("~"), ".local", "share", "Trash", "files")
+
+
+def _trash(p):
+    """把文件/目录移到系统废纸篓（不硬删）。成功返回 True，失败抛异常。
+
+    以前是 shutil.rmtree / os.remove —— 删错就没了。旧版包这种东西用户点了
+    "清掉"之后还想反悔的情况完全存在，统一走废纸篓，能捞回来
+    （诊断于 2026-10-25）。Windows 用 .NET 的回收站接口，不装任何包。
+    """
+    if os.name == "nt":
+        ps = ("$p=$env:AP_TRASH; Add-Type -AssemblyName Microsoft.VisualBasic; "
+              "if ($env:AP_ISDIR -eq '1') { "
+              "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p,'OnlyErrorDialogs','SendToRecycleBin') "
+              "} else { "
+              "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p,'OnlyErrorDialogs','SendToRecycleBin') }")
+        env = dict(os.environ)
+        env["AP_TRASH"] = p
+        env["AP_ISDIR"] = "1" if os.path.isdir(p) else "0"
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                           capture_output=True, text=True, timeout=180, env=env,
+                           encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout or "回收站删除失败").strip()[:160])
+        return True
+
+    root = _trash_root()
+    os.makedirs(root, exist_ok=True)
+    base = os.path.basename(p.rstrip("/\\")) or "未命名"
+    dst = os.path.join(root, base)
+    if os.path.exists(dst):
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        dst = os.path.join(root, "%s-%s" % (base, stamp))
+        n = 2
+        while os.path.exists(dst):
+            dst = os.path.join(root, "%s-%s-%d" % (base, stamp, n))
+            n += 1
+    shutil.move(p, dst)
+    return True
+
+
 def delete(names):
-    """按名字删最近一次 scan() 记账里的条目。返回 (个数, 字节, 失败列表)。"""
+    """按名字把最近一次 scan() 记账里的条目移进废纸篓。返回 (个数, 字节, 失败列表)。"""
     ledger = {i["name"]: i for i in _LAST_SCAN.get("items", [])}
     n, freed, errs = 0, 0, []
     for name in names or []:
@@ -132,11 +184,13 @@ def delete(names):
         p = it["path"]
         try:
             if it["kind"] == "folder" and os.path.isdir(p):
-                freed += _dir_size(p)
-                shutil.rmtree(p)
+                size = _dir_size(p)
+                _trash(p)
+                freed += size
             elif os.path.isfile(p):
-                freed += os.path.getsize(p)
-                os.remove(p)
+                size = os.path.getsize(p)
+                _trash(p)
+                freed += size
             else:
                 continue             # 用户手快先删了：不算失败，也不算成功
             n += 1

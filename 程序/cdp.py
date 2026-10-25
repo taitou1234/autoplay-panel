@@ -148,19 +148,29 @@ class CDP:
         while True:
             try:
                 msg = self.ws.recv_text()
+            except socket.timeout:
+                # 空闲 20 秒不是断线：视频播放中 CDP 可能长时间一句话都不说
+                # （暂停/休息/等人工时更是如此）。以前这里把所有异常都当断线，
+                # 只要有一轮超过 20 秒没有流量，整条连接就作废、上下文全重建
+                # （诊断为 CDP 空闲误判断线，2026-10-25 修复）。_buf 里的半帧
+                # 会保留，下一轮 _fill 接着读，不会错位。
+                continue
             except Exception as e:
                 self._dead = True
-                for p in self._pending.values():
+                with self._lock:
+                    pend = list(self._pending.values())
+                    self._pending.clear()
+                for p in pend:
                     p["err"] = str(e)
                     p["set"].set()
-                self._pending.clear()
                 return
             try:
                 obj = json.loads(msg)
             except Exception:
                 continue
             if "id" in obj:
-                p = self._pending.pop(obj["id"], None)
+                with self._lock:
+                    p = self._pending.pop(obj["id"], None)
                 if p:
                     if "error" in obj:
                         p["err"] = obj["error"]
@@ -178,17 +188,23 @@ class CDP:
     def call(self, method, params=None, timeout=25):
         if self._dead:
             raise ConnectionError("CDP connection closed: %s" % method)
+        ev = {"set": threading.Event()}
+        # 登记和读取线程的派发都要拿锁：以前只在自增 id 时加锁，call() 往
+        # _pending 里写、读线程边遍历边删，极端情况抛 RuntimeError 把读线程打死
+        # （诊断为 CDP 挂起表并发写，2026-10-25 修复）。
         with self._lock:
             self._id += 1
             cid = self._id
-        ev = {"set": threading.Event()}
-        self._pending[cid] = ev
-        if self._dead:                      # 刚登记完就死了：别等满超时
-            self._pending.pop(cid, None)
+            self._pending[cid] = ev
+            dead = self._dead
+        if dead:                            # 刚登记完就死了：别等满超时
+            with self._lock:
+                self._pending.pop(cid, None)
             raise ConnectionError("CDP connection closed: %s" % method)
         self.ws.send(json.dumps({"id": cid, "method": method, "params": params or {}}))
         if not ev["set"].wait(timeout):
-            self._pending.pop(cid, None)
+            with self._lock:
+                self._pending.pop(cid, None)
             raise TimeoutError("CDP timeout: %s" % method)
         if "err" in ev:
             raise RuntimeError("CDP error %s: %s" % (method, ev["err"]))

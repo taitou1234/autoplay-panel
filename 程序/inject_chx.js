@@ -123,14 +123,22 @@
             !(v.getAttribute && v.getAttribute("data-cx-hold") === "1")) safePlay(v);
       }, 800);
     });
+    // 倍速只服从驱动下发的 window.__CX_RATE（谁也没交代就别自己定）。
+    // 以前这里写的是 `window.__CX_RATE || 2`，而全项目没人给这个变量赋值 ——
+    // 于是看板里选 1.5 / 1.0 全被这里按回 2 倍，设置等于不存在
+    // （诊断为注入脚本覆盖用户倍速，2026-10-25 修复）。
     v.addEventListener("ratechange", function () {
-      var want = window.__CX_RATE || 2;
+      var want = window.__CX_RATE;
+      if (typeof want !== "number" || !(want > 0)) return;
       if (Math.abs((v.playbackRate || 1) - want) > 0.01) {
         try { v.playbackRate = want; } catch (e) {}
       }
     });
     v.muted = true;
-    try { v.playbackRate = window.__CX_RATE || 2; } catch (e) {}
+    var _r0 = window.__CX_RATE;
+    if (typeof _r0 === "number" && _r0 > 0) {
+      try { v.playbackRate = _r0; } catch (e) {}
+    }
     safePlay(v);
     L("video bound");
   }
