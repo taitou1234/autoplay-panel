@@ -42,6 +42,11 @@ RATE = 2.0
 NEEDS_IFRAME = True
 INJECT_FILE = "inject_chx.js"
 QUIZ_RE_PATTERN = r"测验|作业|考试|测试|章节练习|问卷|调查|实训|实验|报告|讨论"
+# 目录翻页时"这一节别自动进"的词表。故意比 QUIZ_RE_PATTERN 窄：
+# 名字里带「实验 / 报告 / 讨论 / 实训」的绝大多数是**实验课视频**，按测验跳过等于整章弃刷
+# （2026-10-25 实测：13.3~13.7 全是"(实验)"，被跳过 → 直接窜到 14.6，13 章永远刷不完）。
+# 真进去发现是作业/测验，driver 会分诊出来走"跳过/等待人工"，不会卡死。
+NEXT_SKIP_PATTERN = r"测验|作业|考试|测试|章节练习|问卷|调查"
 # 阅读类任务（拓展阅读/文档）：无视频，靠“把页面养着”走去挂阅读时长，driver 会等待直到平台确认完成
 READING_RE_PATTERN = r"阅读|文档"
 
@@ -244,10 +249,17 @@ MEMORY_JS = r"""
 (function(){
 __HELPER__
   var nodes = cNodes(), secs = [], cur = '', curDone = false;
+  // 当前节优先用节点 id 定位：学习通目录节点 id 就是 "cur" + URL 里的 chapterId。
+  // active class 在换节瞬间常常还是空的（目录没重渲染完），current 读空会让
+  // 「完成后翻页」的判定失灵，表现成卡住不动或乱跳；再用 active 兜底。
+  var _hm = (location.href || '').match(/chapterId=(\d+)/i);
+  var _cid = _hm ? _hm[1] : '', _idx = -1;
+  if (_cid) for (var q = 0; q < nodes.length; q++) { if ((nodes[q].id || '') === 'cur' + _cid) { _idx = q; break; } }
+  if (_idx < 0) for (var q2 = 0; q2 < nodes.length; q2++) { if (cActive(nodes[q2])) { _idx = q2; break; } }
   for (var i = 0; i < nodes.length; i++) {
     var nm = cName(nodes[i]), dn = cDone(nodes[i]);
     secs.push({n: nm, done: dn});
-    if (cActive(nodes[i])) { cur = nm; curDone = dn; }
+    if (i === _idx) { cur = nm; curDone = dn; }
   }
   if (!cur) { var a = document.querySelector('.posCatalog_active .posCatalog_name'); if (a) cur = (a.textContent || '').trim(); }
   return JSON.stringify({current: cur, current_done: curDone, sections: secs, ts: Date.now()});
@@ -270,10 +282,27 @@ __HELPER__
   }
   // 1) 目录里下一个未完成任务点（GitHub 上的成熟脚本都是点这个，底部按钮只在跳测验时用）
   // 认"测验/作业"用模块顶部 QUIZ_RE_PATTERN 单一来源（避免和 driver 侧的 Quiz 判定两套标准跑偏）
+  //
+  // 当前节点怎么定位：先认节点 id —— 学习通目录节点的 id 就是 "cur" + URL 里的 chapterId
+  // （实测 id="cur1212250751" ↔ studentstudy?chapterId=1212250751 一一对应），再用 active class 兜底。
+  // 以前只认 active，而换节瞬间目录还没重渲染、active 往往是空的；idx=-1 就从目录**第一个**
+  // 未完成节点开始找，于是往回跳到最前面漏刷的小节，表现为"两个视频之间来回跳"
+  // （2026-10-25 现场复现：12.5 未完成，来回跳 12.5 ↔ 14.x）。
   var nodes = cNodes(), idx = -1;
-  for (var j = 0; j < nodes.length; j++) { if (cActive(nodes[j])) { idx = j; break; } }
-  var QUIZ = new RegExp(__QUIZ_WORDS__);
-  for (var k = (idx < 0 ? 0 : idx + 1); k < nodes.length; k++) {
+  var _hm = (location.href || '').match(/chapterId=(\d+)/i);
+  var _cid = _hm ? _hm[1] : '';
+  if (_cid) {
+    for (var q = 0; q < nodes.length; q++) {
+      if ((nodes[q].id || '') === 'cur' + _cid) { idx = q; break; }
+    }
+  }
+  if (idx < 0) for (var j = 0; j < nodes.length; j++) { if (cActive(nodes[j])) { idx = j; break; } }
+  var QUIZ = new RegExp(__SKIP_WORDS__);
+  // 起点：正常是当前节点之后。定位不到当前节点时**绝不从目录头往后找**——
+  // 只有真在课程首页（URL 里没有 chapterId）才允许从头开始；
+  // 在 studentstudy 页却对不上节点，说明目录状态异常，直接落到官方按钮兜底。
+  var _start = idx >= 0 ? idx + 1 : (_cid ? -1 : 0);
+  for (var k = _start; k >= 0 && k < nodes.length; k++) {
     if (cDone(nodes[k])) continue;
     if (QUIZ.test(cName(nodes[k]))) continue;      // 测验/作业不自动进，交给按钮跳过
     var tgt = nodes[k].querySelector('.posCatalog_name, .catalog_name') || nodes[k];
@@ -296,7 +325,7 @@ __HELPER__
   }
   return null;
 })()
-""".replace("__HELPER__", CATALOG_HELPER).replace("__QUIZ_WORDS__", json.dumps(QUIZ_RE_PATTERN, ensure_ascii=False))
+""".replace("__HELPER__", CATALOG_HELPER).replace("__SKIP_WORDS__", json.dumps(NEXT_SKIP_PATTERN, ensure_ascii=False))
 
 # 任务点页面顶部有“视频/文档/章节测验”标签，没有视频时先点“视频”
 CLICK_VIDEO_JS = r"""

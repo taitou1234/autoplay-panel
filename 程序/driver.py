@@ -118,6 +118,22 @@ def _eval_video(cdp, expr, byref=True):
     return cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": byref})
 
 
+def _video_score(v):
+    """给一个视频状态打分：分数高的那个才是「当前正在刷的视频」。
+
+    换节瞬间页面上可能同时挂着旧视频帧（已 ended、t=d）和新视频帧（还在加载 / 刚开播），
+    挑错那个就会误判「这节播完了」，于是反复翻节原地打转、看起来像两个视频来回跳。
+    优先级：未结束且有总时长 > 真有播放进度 > 有时长 > 时长更长（广告/预览片通常很短）。
+    """
+    d = v.get("d") or 0
+    t = v.get("t") or 0
+    ended = bool(v.get("ended"))
+    return (1 if (d > 0 and not ended) else 0,
+            1 if t > 1 else 0,
+            1 if d > 0 else 0,
+            d)
+
+
 # 隔离执行环境登记表：frameId -> (contextId, 是否放开跨域访问)。
 # 不复用的话，分诊/阅读滚屏每次都会新建一个"影子世界"，挂一整天会积累
 # 上万个执行环境，页面越来越慢。这里新建一次记住编号，之后一直用同一个；
@@ -355,7 +371,7 @@ def resume_once(cdp, st):
         coord = r and r.get("result", {}).get("value")
         if coord and coord.get("x"):
             click(cdp, coord["x"], coord["y"])
-            _LOOP["advance_ts"] = time.time()
+            _mark_advance()
             emit("上一节已完成，跳到下一个没做完的")
             log("[续接] 当前节已完成，往前跳:", coord.get("info"))
         else:
@@ -939,6 +955,18 @@ def pace_words():
 
 def settings_sound():
     return bool(load_settings().get("allow_sound"))
+
+
+def _mark_advance():
+    """记一次“刚翻过节”。
+
+    advance_ts 是翻节节流（10 秒内不准再翻）；advance_need_play 是“必须真播过”的闸门：
+    换节瞬间旧视频帧常常还挂在页面里（ended=True、t=d），驱动会立刻又判“这节播完了”，
+    再翻一次 —— 表现就是原地打转 / 两个视频来回跳（2026-10-25 现场）。
+    挂上这个标记后，只有真看到新视频推进过（t>2 且没结束）才允许下一次判完成。
+    """
+    _LOOP["advance_ts"] = time.time()
+    _LOOP["advance_need_play"] = True
 
 
 def schedule_rest(kind="section"):
@@ -2180,19 +2208,37 @@ def main():
 
             st = None
             ended = False
+            # 换节瞬间旧的视频 frame 往往还没销毁，而 contexts 是「先创建先遍历」，
+            # 第一个命中的常常是那个已经播完的旧视频 —— 于是判「这节播完了」→ 再翻一节
+            # → 原地打转 / 两个视频来回跳（2026-10-25 现场）。
+            # 这里把所有能报出视频的 frame 都收上来，按「在播 > 未结束 > 有进度 > 时长更长」挑一个。
+            _cands = []
             for cid in list(contexts.keys()):
                 try:
                     r = cdp.call("Runtime.evaluate", {"expression": STATUS_JS, "contextId": cid,
                              "returnByValue": True})
                     val = r and r.get("result", {}).get("value")
                     if val:
-                        st = val
-                        _LOOP["vid_ctx"] = cid if (ADP and ADP.needs_iframe) else None
-                        if val.get("ended"):
-                            ended = True
-                        break
+                        _cands.append((cid, val))
                 except Exception:
                     pass
+            if _cands:
+                _best = max(range(len(_cands)), key=lambda i: (_video_score(_cands[i][1]), -i))
+                cid, st = _cands[_best]
+                _LOOP["vid_ctx"] = cid if (ADP and ADP.needs_iframe) else None
+                if st.get("ended"):
+                    ended = True
+                if len(_cands) > 1:
+                    # 多视频帧是异常现场，记一笔（只在这个数量变化时记，别每轮刷屏）
+                    _mk = tuple((c[1].get("t"), c[1].get("d")) for c in _cands)
+                    if _LOOP.get("_multi_vid") != _mk:
+                        _LOOP["_multi_vid"] = _mk
+                        log("[视频] 页面上有 %d 个视频帧，选中 t=%s/d=%s（其余：%s）"
+                            % (len(_cands), st.get("t"), st.get("d"),
+                               "; ".join("t=%s/d=%s" % (c[1].get("t"), c[1].get("d"))
+                                         for c in _cands if c[1] is not st)))
+            else:
+                _LOOP.pop("_multi_vid", None)
             if st is None:
                 try:
                     r = cdp.call("Runtime.evaluate", {"expression": STATUS_JS, "returnByValue": True})
@@ -2230,6 +2276,9 @@ def main():
                     schedule_rest("course")
                 if sig:
                     _LOOP["course_sig"] = sig
+                # 新视频真播起来了（推进过 2 秒、没结束）→ 解除“翻节后不许判完成”的闸门
+                if _LOOP.get("advance_need_play") and not st.get("ended") and (st.get("t") or 0) > 2:
+                    _LOOP.pop("advance_need_play", None)
                 if _LOOP.get("finished_all") and not st.get("ended"):
                     _LOOP["finished_all"] = False
                     emit("检测到新播放,恢复推进")
@@ -2301,7 +2350,7 @@ def main():
                             coord = r and r.get("result", {}).get("value")
                             if coord and coord.get("x"):
                                 click(cdp, coord["x"], coord["y"])
-                                _LOOP["advance_ts"] = time.time()
+                                _mark_advance()
                                 _moved = True
                         except Exception:
                             pass
@@ -2324,7 +2373,7 @@ def main():
                             coord = r and r.get("result", {}).get("value")
                             if coord and coord.get("x"):
                                 click(cdp, coord["x"], coord["y"])
-                                _LOOP["advance_ts"] = time.time()
+                                _mark_advance()
                         except Exception:
                             pass
                         last_video_click_ts = time.time()
@@ -2362,7 +2411,7 @@ def main():
                             nc = nr and nr.get("result", {}).get("value")
                             if nc and nc.get("x"):
                                 click(cdp, nc["x"], nc["y"]); emit("跳过非视频任务")
-                                _LOOP["advance_ts"] = time.time()
+                                _mark_advance()
                         except Exception:
                             pass
                     last_video_click_ts = time.time()
@@ -2465,7 +2514,7 @@ def main():
                         coord = r and r.get("result", {}).get("value")
                         if coord and coord.get("x"):
                             click(cdp, coord["x"], coord["y"]); emit("跳过异常任务")
-                            _LOOP["advance_ts"] = time.time()
+                            _mark_advance()
                             advanced = True
                     except Exception:
                         pass
@@ -2676,6 +2725,12 @@ def main():
                 _ratio_now = 0.0
             _move_on = bool(ended) or (_fin_mode == "skip" and
                                        (_confirm_now or _ratio_now >= 0.9))
+            # 翻节后的“必须真播过”闸门：换节瞬间旧视频帧常常还挂在页面里
+            # （ended=True, t=d），驱动会立刻又判“这节播完了”→ 再翻一次 → 原地打转/来回跳。
+            # 所以翻了节就先挂上 advance_need_play，只有真看到新视频推进过（t>2 且没结束）
+            # 才允许下一次判完成。别用时间冷却硬等——页面加载快慢差很多，等短了没用、等长了白等。
+            if _move_on and _LOOP.get("advance_need_play"):
+                _move_on = False
             if _move_on and _mem_now.get("current") and (not _CTL["paused"]) and (not _LOOP.get("finished_all")) and (time.time() - _LOOP.get("advance_ts", 0) > 10):
                 ver = _LOOP.get("verify")
                 cur_name = _mem_now.get("current", "")
@@ -2719,7 +2774,7 @@ def main():
                         if coord and coord.get("x"):
                             log("[核验] 进入下一节")
                             click(cdp, coord["x"], coord["y"]); emit("进入下一节")
-                            _LOOP["advance_ts"] = time.time()
+                            _mark_advance()
                             _LOOP["videos_done"] = _LOOP.get("videos_done", 0) + 1
                             _LOOP["switched"] = _LOOP.get("switched", 0) + 1
                             schedule_rest("section")
@@ -2748,7 +2803,7 @@ def main():
                             coord = r and r.get("result", {}).get("value")
                             if coord and coord.get("x"):
                                 click(cdp, coord["x"], coord["y"]); emit("跳过失败任务")
-                                _LOOP["advance_ts"] = time.time()
+                                _mark_advance()
                             else:
                                 _LOOP["finished_all"] = True
                         except Exception:
@@ -2874,7 +2929,7 @@ def main():
                         if rc and rc.get("x"):
                             log("resume: current section finished -> skip to next unfinished")
                             click(cdp, rc["x"], rc["y"]); emit("跳过已刷完的小节")
-                            _LOOP["advance_ts"] = time.time()
+                            _mark_advance()
                     except Exception:
                         pass
             write_status()
