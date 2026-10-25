@@ -147,14 +147,21 @@ CATALOG_HELPER = r"""
     var out = [], seen = {};
     var list = [].slice.call(document.querySelectorAll('.posCatalog_select'));
     if (!list.length) list = [].slice.call(document.querySelectorAll('.chapter_item[id^="cur"]'));
+    // 新版课程首页（mooc-ans）：.timeline > .units > .leveltwo > h3.clearfix > a[href*=studentstudy]。
+    // 每个 h3 就是一节，a 上带完整参数（含有效 enc），点它等于手动点目录。
+    // 不加这段的话，从课程首页恢复过来的会话"点不动任何节"，只能空转
+    // （2026-10-25 实测：414 个 h3，旧选择器一个都匹配不到）。
+    if (!list.length) list = [].slice.call(document.querySelectorAll('.timeline h3.clearfix'));
     list.forEach(function(e){
-      var nm = e.querySelector('.posCatalog_name, .catalog_name');
-      var bar = e.querySelector('.posCatalog_sbar, .catalog_sbar');
-      var t = ((nm ? nm.textContent : e.textContent) || '').replace(/\s+/g, ' ').trim();
+      var nm = e.querySelector('.posCatalog_name, .catalog_name, .articlename');
+      var bar = e.querySelector('.posCatalog_sbar, .catalog_sbar, .chapterNumber');
+      var a0 = e.querySelector('a[aria-label]');
+      var t = ((nm ? nm.textContent : (a0 ? a0.getAttribute('aria-label') : e.textContent)) || '')
+                .replace(/\s+/g, ' ').trim();
       if (!t || t.length < 2) return;
       // 章标题：class 带 firstLayer，且名字用 .posCatalog_title（不是 .posCatalog_name）
       if (/firstlayer/i.test(e.className || '')) return;
-      if (!e.querySelector('.posCatalog_name, .catalog_name')) return;
+      if (!e.querySelector('.posCatalog_name, .catalog_name, .articlename, a[aria-label]')) return;
       var k = (bar ? bar.textContent.trim() : '') + '|' + t.slice(0, 16);
       if (seen[k]) return;
       seen[k] = 1;
@@ -164,6 +171,20 @@ CATALOG_HELPER = r"""
   }
   function cDone(e){
     if (/complete|finish|done/i.test(e.className || '')) return true;
+    // 新版（mooc-ans）：span.icon 里的 em 就是完成状态 —— orange 是"还剩几个任务点"，
+    // blank 才是真的刷完；input.knowledgeJobCount 是同一个数字的隐藏字段。
+    // openlock（未开放）按"没刷完"算：点进去看到底有没有内容，比在外面猜准。
+    var em = e.querySelector('span.icon em');
+    if (em) {
+      var ec = em.className || '';
+      if (/blank|complete|finish|done/i.test(ec)) return true;
+      if (/orange|red/i.test(ec)) return false;
+    }
+    var k = e.querySelector('input.knowledgeJobCount');
+    if (k) {
+      var kv = parseInt(k.value || '0', 10);
+      if (!isNaN(kv)) return kv === 0;
+    }
     var h = e.querySelector('.jobUnfinishCount');
     if (h) {
       var v = parseInt(h.value || '0', 10);
@@ -173,8 +194,11 @@ CATALOG_HELPER = r"""
     return true;
   }
   function cName(e){
-    var nm = e.querySelector('.posCatalog_name, .catalog_name');
-    return ((nm ? nm.textContent : e.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 26);
+    var nm = e.querySelector('.posCatalog_name, .catalog_name, .articlename');
+    if (nm) return ((nm.textContent || '') || '').replace(/\s+/g, ' ').trim().slice(0, 26);
+    var a0 = e.querySelector('a[aria-label]');
+    if (a0) return ((a0.getAttribute('aria-label') || '') || '').replace(/\s+/g, ' ').trim().slice(0, 26);
+    return ((e.textContent || '') || '').replace(/\s+/g, ' ').trim().slice(0, 26);
   }
   function cActive(e){
     return /active|current/i.test(e.className || '');

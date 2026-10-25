@@ -164,6 +164,41 @@ function runAll(top_, mid, vid) {
     check("inject_chx.js 执行", false, String(e));
   }
 
+  // 10 新版课程首页目录（mooc-ans 的 .timeline > h3.clearfix）
+  //    2026-10-25 之前完全认不出：从课程首页恢复过来的会话一个节都点不动，
+  //    空转三轮后被误判成"这门全刷完了"并自动暂停。
+  try {
+    [].slice.call(top_.document.querySelectorAll('.posCatalog_select, .chapter_item'))
+      .forEach(function (e) { e.parentNode.removeChild(e); });
+    var tl = top_.document.createElement('div');
+    tl.className = 'timeline';
+    tl.innerHTML =
+      '<div class="units"><div class="leveltwo">' +
+      '<h3 class="clearfix"><a href="#a1" aria-label="1.1 已刷完的节"><span class="fl fontCon">' +
+        '<span class="chapterNumber">1.1</span>' +
+        '<span class="articlename" title="已刷完的节">已刷完的节</span>' +
+        '</span><span class="icon"><em class="blank"></em></span></a></h3>' +
+      '<h3 class="clearfix"><a href="#a2" aria-label="1.2 还没刷的节"><span class="fl fontCon">' +
+        '<span class="chapterNumber">1.2</span>' +
+        '<span class="articlename" title="还没刷的节">还没刷的节</span>' +
+        '</span><span class="icon"><input type="hidden" class="knowledgeJobCount" value="2">' +
+        '<em class="orange">2</em></span></a></h3>' +
+      '</div></div>';
+    top_.document.body.insertBefore(tl, top_.document.body.firstChild);
+
+    var n1 = r(top_, JS.CLICK_FIRST_SECTION_JS);
+    check("新版目录能认出小节并跳过已刷完的",
+          n1 && n1.info === "还没刷的节", n1 && n1.info);
+
+    // 把剩下那节也标成 blank（=全刷完），必须返回 null，不能死循环点它
+    tl.querySelector('em.orange').className = 'blank';
+    tl.querySelector('em.blank').textContent = '';
+    var n2 = r(top_, JS.CLICK_FIRST_SECTION_JS);
+    check("新版目录全刷完时返回 null（不许反复点）", n2 === null, n2);
+  } catch (e) {
+    check("新版目录用例执行", false, String(e));
+  }
+
   // 9 登录失效识别（2026-10-25 实测）：缺 clazzid / enc 过期 / 会话被踢，
   //   学习通都只回一个「温馨提示 / 用户未登录」的空壳，而地址栏还是 studentstudy，
   //   所以 URL 规则认不出来。以前漏了这四个字，驱动就在空壳上一直点一直等，
