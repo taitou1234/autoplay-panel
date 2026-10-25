@@ -19,7 +19,9 @@ try:                  # 版本号以 程序/version.py 为准
 except Exception:
     APP_VERSION = "1.0.0"
 
-PORT = 9222
+PORT = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
+# 调试浏览器端口：跟着启动器走（2026-10-24 通用化）。启动器发现 9222 被
+# 电脑上其他软件占用时会自动挑空闲端口，并通过环境变量把选中的端口传过来。
 HOME_URL = {"uooc": "https://www.uooc.net.cn/",
             "chaoxing": "https://mooc1.chaoxing.com/"}
 HERE = sysplat.app_dir()      # 数据/日志目录（打包后=exe 同级目录）
@@ -399,6 +401,10 @@ def prime_control():
     时间戳永远比它旧，直接被当垃圾扔了——表现为驱动刚拉起来的那次，看的不是你
     点的那个标签页（诊断为启动吞命令，2026-10-24 修复）。旧时间戳依然只当"读过了"
     处理，避免历史命令在启动时重放。
+    2026-10-24 补充：select/switch 只有 60 秒以内的新鲜指令才补发。以前不过期，
+    上次看板点过的“切到某平台”会永远留在文件里，每次开机都被重放一遍——
+    智能识别开机选好的平台会被这条陈年指令拽走（相当于白识别）。
+    面板真实点击距离拉起驱动最多一两秒，60 秒窗口不可能误伤真实意图。
     """
     try:
         with open(CONTROL_PATH, "r", encoding="utf-8") as f:
@@ -406,7 +412,15 @@ def prime_control():
         _CTL["seen"] = float(d.get("ts", 0) or 0)
         _cmd = (d.get("cmd") or "").strip()
         if _cmd.startswith(("select:", "switch:")):
-            _CTL["_startup_cmd"] = _cmd
+            try:
+                _age = time.time() - float(d.get("ts", 0) or 0)
+            except Exception:
+                _age = 1e9
+            if _age <= 60:
+                _CTL["_startup_cmd"] = _cmd
+            else:
+                log("[启动] 纸条里的旧指令 %s 已过 %s 分钟，当过期丢弃（开机自己挑平台）"
+                    % (_cmd[:24], max(1, int(_age // 60))))
     except Exception:
         _CTL["seen"] = 0
 
@@ -419,10 +433,16 @@ def notify(title, msg):
 def push(title, msg, level="info"):
     """桌面 + 手机一起发。level: info / warn / alert（alert 会穿透专注模式）。
 
+    通知弹窗在 macOS 上可能被系统静默吞掉（后台脚本没拿到"允许通知"授权
+    时连报错都没有），所以 alert 级同时补两道保底：响一声 + 弹一个
+    需要点"知道了"的系统对话框（对话框不走通知中心，弹得出这点已实测）。
     手机这头完全取决于 notify.json 里填了哪个通道；没填就只弹桌面。
     任何失败都吞掉 —— 通知不能反过来搞挂刷课。
     """
     try:
+        if str(level or "").lower() == "alert":
+            sysplat.play_alert_sound()
+            sysplat.alert_dialog(_title(), (title + "：" if title else "") + "\n" + msg)
         notify(_title(), msg)
     except Exception:
         pass
@@ -1323,15 +1343,84 @@ def pick_tab(platform):
 
 
 def first_target():
-    """启动时挑第一个要接管的标签页：优先用户眼前那个，其次刷课页。"""
+    """开机挑第一个接管的标签页：打分制，谁像“正在刷”接谁。
+
+    以前是“挑第一个 visible 的”，但调试实例多开窗口时 CDP 的 visibilityState
+    不可靠（代码里 tab_probe 注释就写了两个标签都报 visible），实际效果等于
+    “按 /json/list 顺序拿第一个”——launcher 明确点了“学习通”，驱动照样接优课。
+    现在打分（分数高者优先）：
+      页面类型：is_brush（真在课页）= 3 分，该平台其他页面 = 1 分；
+      同分再看：+4 用户双击启动明确点过的平台（环境变量 AUTOPLAY_LAUNCH_KEY）；
+                +3 上次开机刷的平台（status.json 里的 platform_key）；
+                +1/0 眼前可见探针 —— 只作最后决胜，不当主裁判。
+    选谁必须写日志，让用户能看懂“为什么接了它”。
+
+    注意：此函数只在“用户亲手启动”时调用。看门狗复活走 pick_first_target
+    的续接分支，不进打分——复活的驱动不许换刷课目标。
+    """
     tabs = [t for t in _page_tabs() if detect(t.get("url"))]
     if not tabs:
         return None
-    if len(tabs) > 1:
-        for t in tabs:
-            if tab_visible(t):
-                return t
-    return find_tab()
+    launch_key = (os.environ.get("AUTOPLAY_LAUNCH_KEY") or "").strip().lower()
+    launch_name = get_by_key(launch_key) if launch_key else None
+    last_key = ""
+    try:
+        with open(STATUS_PATH, "r", encoding="utf-8") as f:
+            _st = json.load(f)
+        last_key = (_st.get("platform_key") or "").strip().lower()
+    except Exception:
+        last_key = ""
+
+    scored = []
+    for t in tabs:
+        k = detect(t.get("url"))
+        adp = get_by_key(k)
+        brush = bool(adp and adp.is_brush(t.get("url")))
+        s = 3 if brush else 1
+        why = "课页" if brush else "平台页"
+        if launch_key and k == launch_key:
+            s += 4
+            why += "·你点过它"
+        if last_key and k == last_key:
+            s += 3
+            why += "·上次刷它"
+        scored.append((s, tab_visible(t), why, k, t))
+    # 分数降序、可见性降序；同分保持列表原顺序（stable sort）
+    scored.sort(key=lambda x: (-x[0], -x[1]))
+    parts = []
+    for s, _vis, why, k, t in scored:
+        nm = getattr(get_by_key(k), "name", k)
+        parts.append("%s·%s(%d分)" % (nm, why, s))
+    s0, _v0, why0, k0, t0 = scored[0]
+    nm0 = getattr(get_by_key(k0), "name", k0)
+    if launch_key:
+        log("[智能启动] 你这台点的是「%s」: 候选 %s" %
+            (getattr(launch_name, "name", launch_key), " | ".join(parts)))
+    else:
+        log("[智能启动] 候选 %s" % " | ".join(parts))
+    log("[智能启动] 对齐选择: 接 %s (%d 分)" % (nm0, s0))
+    return t0
+
+
+def pick_first_target():
+    """开机首标签页总入口：复活优先续接上次平台，用户亲手启动才打分。
+
+    serve 每 8 秒把挂掉的驱动拉活（watchdog）。那是“复活”，不是“开机”——
+    复活必须回到用户上次刷的那家，不许重新猜（否则刷完优课后自己退出 →
+    复活 → 看到学习通课页开着就默默换目标，看着像程序随机跳）。
+    复活的判据是 spawn_driver 打进环境的 AUTOPLAY_RESUME_KEY；
+    面板点“开始刷课”的 spawn 不带这个变量，会走打分。
+    """
+    resume_key = (os.environ.get("AUTOPLAY_RESUME_KEY") or "").strip().lower()
+    if resume_key and get_by_key(resume_key):
+        t = find_tab(platform=resume_key)
+        if t:
+            log("[复活] 看门狗重启，直接续「%s」（不重新挑页）" %
+                getattr(get_by_key(resume_key), "name", resume_key))
+            return t
+        log("[复活] %s 的标签页没开了，退回打分挑页" %
+            getattr(get_by_key(resume_key), "name", resume_key))
+    return first_target()
 
 
 def open_tab(url):
@@ -1365,7 +1454,7 @@ def main():
     target = None
     for _ in range(40):
         try:
-            target = first_target()
+            target = pick_first_target()
         except Exception:
             pass
         if target:
@@ -2211,6 +2300,7 @@ def main():
 
             # ---- 卡住 5 分钟就喊人（自救逻辑在后面，这里只负责通知）----
             if st and _ps == "stalled" and not _CTL["paused"]:
+                _LOOP["_last_stall_ts"] = time.time()
                 if not _LOOP.get("_stall_first"):
                     _LOOP["_stall_first"] = time.time()
                 elif (time.time() - _LOOP["_stall_first"] > 300) and not _LOOP.get("_stall_pushed"):
@@ -2219,11 +2309,16 @@ def main():
                     push("视频卡住了", "已经 5 分钟没有推进，正在自动重试。一直不动多半是网络或平台限流。",
                          level="warn")
             elif _ps != "stalled":
-                _LOOP["_stall_first"] = 0
-                _LOOP["_stall_pushed"] = False
+                # 不能一不是 stalled 就清零：下面自救的 pause→play 会让视频闪
+                # 一下暂停态（一两秒），一闪清零 → 5 分钟提醒永远到不了。
+                # 距上一次 stalled 满 15 秒，才算真的缓过来（2026-10-24 修复）。
+                if time.time() - _LOOP.get("_last_stall_ts", 0) > 15:
+                    _LOOP["_stall_first"] = 0
+                    _LOOP["_stall_pushed"] = False
 
             # ---- 卡住自救：实测确认没推进 25 秒，才动手 ----
             if st and _ps == "stalled" and not _CTL["paused"]:
+                _LOOP["_last_stall_ts"] = time.time()
                 _lk = _LOOP.get("_stall") or {}
                 if not _lk.get("since"):
                     _LOOP["_stall"] = {"since": time.time(), "tries": 0}
@@ -2250,11 +2345,19 @@ def main():
                         # 不再瞎折腾：这基本是浏览器自己的媒体管线坏了，只有重开窗口能救
                         _LOOP["_stall_warned"] = True
                         emit("⚠️ 视频一直不动：关掉刷课浏览器窗口重开")
-                        notify(_title(), "视频一直不动，多半是刷课那个浏览器窗口卡了。"
-                                         "关掉它，重新双击一键刷课就好。")
-                        log("[卡死] 两招都无效，判定浏览器媒体管线异常，已提醒用户重开窗口")
+                        push("视频一直不动",
+                             "多半是刷课那个浏览器窗口卡了。关掉它（整个 Edge 窗口），"
+                             "重新双击「一键刷课」即可，进度不会丢。",
+                             level="alert")
+                        log("[卡死] 两招都无效，判定浏览器媒体管线异常，已弹窗提醒重开窗口")
             else:
-                _LOOP.pop("_stall", None)
+                # 自救动作自己会让视频闪一下暂停态；一闪就把 _stall 清零的话，
+                # 计数永远停在第一招（暂停/播放），seek 微调和弹窗提醒全轮不上
+                # —— 今晚实测卡在 717 秒 3 分钟、同一招重复 6 次（2026-10-24 修复）。
+                # 距上次 stalled 满 15 秒才算真缓过来；顺便重新武装弹窗提醒。
+                if time.time() - _LOOP.get("_last_stall_ts", 0) > 15:
+                    _LOOP.pop("_stall", None)
+                    _LOOP.pop("_stall_warned", None)
 
             # ---- 加载不出来也要说话：一直 loading 说明这个浏览器拿不到视频流 ----
             if st and _ps == "loading":

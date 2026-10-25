@@ -79,37 +79,108 @@ def open_tab(url, port=PORT):
     return False
 
 
+def _port_busy(port):
+    """端口上有没有进程在听（不管是谁）。真被占用时 connect 会成功。"""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.8):
+            return True
+    except Exception:
+        return False
+
+
+def _write_port_file(port):
+    """把最终选中的调试端口记到「程序」目录，诊断脚本/启动脚本跟着读同一个。"""
+    try:
+        with open(os.path.join(sysplat.app_dir(), "cdp-port.txt"), "w", encoding="utf-8") as f:
+            f.write(str(int(port)))
+    except Exception:
+        pass
+
+
 def ensure_browser(platform="uooc"):
-    """把调试实例拉起来，并保证两家平台的标签页都在（缺哪个补哪个）。"""
+    """把调试实例拉起来，保证你点的那家平台首页开着。
+
+    2026-10-24 起不再自动补开另一家的首页：以前"缺哪个补哪个"，
+    每次开机都会多一个用不上的标签页，还干扰驱动开机挑页。
+    另一家要用时在面板点一下切换 —— 驱动找不到标签页会自己开首页
+    （driver.do_switch 里已有这个兜底），行为不缺。
+
+    2026-10-24 通用化：调试口默认 9222，被电脑上其他软件占用时自动往后
+    挑空闲端口（9223、9224…），并在选中后：
+      1) 写进环境变量 AUTOPLAY_CDP_PORT —— 看板、驱动、看门狗全部跟着用；
+      2) 写进「程序」目录的 cdp-port.txt —— 一键刷课脚本和诊断脚本读它。
+    """
     first = HOME_URL.get(platform, HOME_URL["uooc"])
-    if debug_up():
-        print("[浏览器] 调试端口 %d 已就绪，复用当前窗口" % PORT, flush=True)
+
+    # 优先级：环境变量 > 上次记录的 cdp-port.txt > 默认 9222。
+    # “补开浏览器”这类二次调用（.command 的已运行分支/诊断脚本）多半不带
+    # 环境变量，读上次记录才不会开第二个调试实例。
+    port = PORT
+    if os.environ.get("AUTOPLAY_CDP_PORT"):
+        try:
+            port = int(os.environ["AUTOPLAY_CDP_PORT"])
+        except Exception:
+            port = PORT
+    else:
+        try:
+            with open(os.path.join(sysplat.app_dir(), "cdp-port.txt"),
+                      "r", encoding="utf-8") as f:
+                _p2 = int(f.read().strip())
+            if 1024 <= _p2 <= 65535:
+                port = _p2
+        except Exception:
+            pass
+
+    if not debug_up(port) and _port_busy(port):
+        # 9222 被别的程序占着（一连接就通、但不是我们的调试浏览器）：
+        # 硬要在 9222 拉浏览器只会失败，自动往后挑空闲口。
+        chosen = None
+        for cand in range(port + 1, port + 16):
+            if not _port_busy(cand):
+                chosen = cand
+                break
+        if not chosen:
+            print("[浏览器] 端口 %d~%d 全被电脑上的其他软件占用，关掉相关软件再启动"
+                  % (port, port + 15), flush=True)
+            return False
+        port = chosen
+        os.environ["AUTOPLAY_CDP_PORT"] = str(port)
+        print("[浏览器] 端口 %d 被其他程序占用，调试浏览器改用 %d" % (PORT, port), flush=True)
+    _write_port_file(port)          # 复用别人的 9222 也要记录，诊断脚本才找得到
+
+    if debug_up(port):
+        print("[浏览器] 调试端口 %d 已就绪，复用当前窗口" % port, flush=True)
     else:
         exe = sysplat.find_edge() or sysplat.find_chrome()
         if not exe:
             print("[浏览器] 没找到 Edge/Chrome，请先安装 Microsoft Edge", flush=True)
             return False
         print("[浏览器] 启动调试实例: %s" % exe, flush=True)
-        sysplat.launch_browser(first, port=PORT)
+        sysplat.launch_browser(first, port=port)
         for _ in range(40):
             time.sleep(0.5)
-            if debug_up():
+            if debug_up(port):
                 print("[浏览器] 调试端口已就绪", flush=True)
                 break
         else:
             print("[浏览器] 调试端口没起来（可能被安全软件拦了）", flush=True)
             return False
-    # 端口就绪后补齐标签页：优课、学习通各一个，看板上点哪家就刷哪家
-    for key in ("uooc", "chaoxing"):
-        if key == platform:
-            continue  # 前台那个刚开过
-        if not has_platform(key):
-            open_tab(HOME_URL[key])
+    # 端口就绪后保证“用户点的那家”有标签页；另一家不补开，切换时驱动自己开
+    if not has_platform(platform, port):
+        open_tab(HOME_URL[platform], port)
     return True
 
 
 def main():
     sysplat.fix_console()
+    # 老版本 Python 直接说清楚，别让用户看英文报错（换新电脑常见坑）
+    if sys.version_info < (3, 9):
+        print("这台电脑的 Python 是 %s，本程序需要 3.9 以上。" %
+              ".".join(map(str, sys.version_info[:3])), flush=True)
+        print("去 python.org 装个最新版再双击一次就行（Windows 安装第一屏记得勾 "
+              "\"Add python.exe to PATH\"）。", flush=True)
+        return 1
     print("挂机助手 v%s" % APP_VERSION, flush=True)
     args = sys.argv[1:]
     if "--driver" in args:
@@ -117,6 +188,7 @@ def main():
         return driver.main()
 
     platform = os.environ.get("AUTOPLAY_PLATFORM", "uooc")
+    explicit = "--platform" in args
     if "--platform" in args:
         i = args.index("--platform")
         if i + 1 < len(args):
@@ -124,6 +196,12 @@ def main():
     if platform not in HOME_URL:
         platform = "uooc"
     os.environ["AUTOPLAY_PLATFORM"] = platform
+    # 明确点过的平台才写 AUTOPLAY_LAUNCH_KEY 传给驱动，只在驱动开机挑页时加分。
+    # 默认值（双击不输参数按优课开首页）不能冒充用户的选择，别让它影响挑页。
+    if explicit:
+        os.environ["AUTOPLAY_LAUNCH_KEY"] = platform
+    else:
+        os.environ.pop("AUTOPLAY_LAUNCH_KEY", None)
 
     if "--no-browser" not in args:
         ensure_browser(platform)

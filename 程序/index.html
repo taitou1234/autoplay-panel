@@ -211,7 +211,9 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* 课程行（灰）→ 大标题（全场最大） */
-.h-course{display:flex;align-items:center;gap:8px;margin-top:clamp(10px,2cqi,16px);min-width:0}
+/* 状态块提到卡最顶上：平时贴着卡内边距排，红警报亮着时才留一档空隙 */
+.h-course{display:flex;align-items:center;gap:8px;margin-top:0;min-width:0}
+.alert-top:not([hidden]) + .h-course{margin-top:clamp(10px,2cqi,16px)}
 .h-course .dot{width:8px;height:8px;border-radius:50%;background:var(--info);flex:none;
   transition:background .2s}
 .h-course span{font-size:12px;line-height:17px;color:var(--fg-2);
@@ -260,6 +262,10 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .alert-bar .jump{margin-left:auto;flex:none;font-size:12px;font-weight:600;color:inherit;
   text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
 .alert-bar[hidden]{display:none}
+/* 旧版提醒条：文字能折行，两个动作按钮都靠右下缘 */
+#oldBar{grid-column:1 / -1}
+#oldBar span:not(.aico){min-width:0;overflow-wrap:anywhere;opacity:.92}
+.alert-bar .jump + .jump{margin-left:18px}
 /* 内容少时把提示条 / 主按钮整组沉到底：空白集中在一处，而不是散在各段之间 */
 .hero > .alert-bar:not([hidden]){margin-top:auto}
 .hero > .alert-bar[hidden] + .cta{margin-top:auto}
@@ -268,6 +274,8 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .scnrow{margin-top:3px}
 .scnrow .pill.scn{padding:0 11px}
 .scnrow .pill.scn b{font-size:12px}
+/* 状态块提到卡顶后，平台行跟统计行之间得一档呼吸 */
+#pills{margin-top:clamp(12px,2.2cqi,18px)}
 
 /* 唯一强动作 */
 .cta{
@@ -326,7 +334,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .dtabs{display:flex;gap:4px;background:var(--row);border:1px solid var(--line);
   border-radius:12px;padding:3px;flex:none}
 .dtabs button{flex:1;height:max(28px,3.4cqi);border-radius:9px;font-size:13px;color:var(--fg-2);
-  transition:background .15s,color .15s}
+  transition:background .15s,color .15s;white-space:nowrap}
 .dtabs button.on{background:var(--line-strong);color:var(--fg);font-weight:500}
 .dtabs button:hover:not(.on){color:var(--fg)}
 .dtabs .bdg{margin-left:5px;display:inline-flex;align-items:center;justify-content:center;
@@ -352,6 +360,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
   flex:1;min-height:0;overflow-y:auto;padding-right:4px;
   padding-bottom:8px;   /* 没有这个，滚到底时最后一张卡会被容器下沿切一半 */
   max-height:clamp(300px,48dvh,640px)}
+.drows[hidden]{display:none}
 .drows::-webkit-scrollbar{width:6px;height:6px}
 .drows::-webkit-scrollbar-track{background:transparent}
 .drows::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
@@ -472,7 +481,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 /* 矮窗口：压缩垂直节奏，别把按钮顶出屏 */
 @media (max-height:700px){
   .h-kick{margin-top:clamp(8px,1.6cqi,14px)}
-  .h-course{margin-top:8px}
+  #pills{margin-top:10px}
   .bigtrack{margin-top:12px}
   .h-stats{margin-top:10px;padding-top:9px}
   .cta{height:44px;margin-top:12px}
@@ -509,11 +518,9 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 /* —— 一级面板的风控一行（ Analog “最近动作”那路的收尾小字，不抢戏）—— */
 .rb-foot{display:flex;align-items:center;gap:8px;margin-top:4px}
 .rb-foot span{font-size:11.5px;line-height:17px;color:var(--fg-3);margin-right:auto;flex:1}
-.riskLine{display:flex;align-items:center;gap:8px;margin-top:12px;padding:9px 12px;
-  border-radius:10px;border:1px solid var(--line);background:transparent;
-  font-size:12px;line-height:17px;color:var(--fg-2);cursor:pointer}
-.riskLine:hover{border-color:var(--line-strong);color:var(--fg)}
-.riskLine .rs-x{margin-left:auto;flex:none;color:var(--fg-3)}
+/* 风险页签的内容区：跟列表一样吃掉剩余高度，自己滚动 */
+.riskpane{margin-top:10px;flex:1;min-height:0;overflow-y:auto;padding-bottom:8px}
+.riskpane[hidden]{display:none}
 
 /* —— 二级弹层：风控自适应的时间线排版 —— */
 .rbox{display:flex;flex-direction:column;gap:10px;padding:12px 13px;
@@ -579,6 +586,14 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 
   <div class="grid">
 
+    <!-- 旧版提醒条：扫到才出现，删不删由人点（检测逻辑在 cleanup.py） -->
+    <div class="alert-bar" id="oldBar" hidden>
+      <span class="aico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v5"/><line x1="12" x2="12.01" y1="15.5" y2="16"/></svg></span>
+      <span id="oldTxt"></span>
+      <button class="jump" id="oldClear">清掉旧版</button>
+      <button class="jump" id="oldKeep">先留着</button>
+    </div>
+
     <!-- 直观层：现状大卡 -->
     <section class="panel hero" id="pane-hero">
       <div class="alert-top" id="alertTop" hidden>
@@ -590,21 +605,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
           <span class="asub" id="alertTopSub"></span>
         </span>
       </div>
-      <div class="prow" id="pills"><span class="cap">平台</span></div>
-      <div class="prow" id="tabrow" hidden><span class="cap">标签</span></div>
-      <div class="prow scnrow" id="scns"><span class="cap">不顺利时</span></div>
-      <div class="prow" id="notifyRow"><span class="cap">设置</span>
-        <button class="pill" id="btnNotify" title="设置手机通知">
-          <i></i><b id="notifyName">手机通知</b><small id="notifySub">点此设置</small>
-        </button>
-        <button class="pill" id="btnSet" title="倍速 / 声音 / 节奏 / 完成后的行为">
-          <i></i><b>刷课偏好</b><small id="setSub">默认</small>
-        </button>
-      </div>
-
-      <!-- 风控一行：只记账不干预；有记录才出现 -->
-      <div class="riskLine" id="riskCard" hidden></div>
-
+      <!-- 课程状态块：一眼先看"刷到哪了"，压在最顶上 -->
       <div class="h-course"><span class="dot"></span><span id="hCourse">—</span></div>
       <div class="h-title" id="hTask">—</div>
 
@@ -621,6 +622,18 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
         <span id="stSessWrap" hidden>本次 <b id="stElapsed">—</b> · 完成 <b id="stSessDone">0</b> 节</span>
         <button class="stat-jump" id="stManual" hidden title="点开看哪些要人工">待人工 <b id="stManualN">0</b></button>
         <span id="stEtaWrap" hidden title="按平均一节约 15 分钟、除以当前倍速估算，仅供参考">还需 <b id="stEta">—</b></span>
+      </div>
+
+      <div class="prow" id="pills"><span class="cap">平台</span></div>
+      <div class="prow" id="tabrow" hidden><span class="cap">标签</span></div>
+      <div class="prow scnrow" id="scns"><span class="cap">不顺利时</span></div>
+      <div class="prow" id="notifyRow"><span class="cap">设置</span>
+        <button class="pill" id="btnNotify" title="设置手机通知">
+          <i></i><b id="notifyName">手机通知</b><small id="notifySub">点此设置</small>
+        </button>
+        <button class="pill" id="btnSet" title="倍速 / 声音 / 节奏 / 完成后的行为">
+          <i></i><b>刷课偏好</b><small id="setSub">默认</small>
+        </button>
       </div>
 
       <div class="h-events" id="hEvents" hidden>
@@ -651,10 +664,16 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
         <button class="on" data-dt="courses">课程</button>
         <button data-dt="tasks">任务<span class="bdg" id="tBdg" hidden>0</span></button>
         <button data-dt="logs">日志</button>
+        <!-- 风险检测：跟课程/任务/日志同一级的页签，被拦过角标才亮 -->
+        <button data-dt="risk">风险<span class="bdg" id="rBdg" hidden>0</span></button>
       </nav>
       <p class="dlead" id="dLead">—</p>
       <nav class="tfbar" id="tFilters" hidden></nav>
       <ul class="drows" id="dList"><li class="row ghost">等待数据…</li></ul>
+      <!-- 风险页签的内容：一张被拦记录卡（同弹层一张卡的口径） -->
+      <div class="riskpane" id="riskPane" hidden>
+        <div class="rbox" id="riskBox"></div>
+      </div>
       <div class="dfoot" id="dFoot" hidden><button class="ctaGhost" id="btnLog">查看完整日志</button></div>
     </section>
 
@@ -1516,6 +1535,11 @@ function realSections(c){
 function renderDetail(){
   const ul = $('#dList');
   const S = V || DEMOS[cur];
+  /* 风险页签：列表区让位给一张被拦记录卡 */
+  const inRisk = dTab === 'risk';
+  $('#riskPane').hidden = !inRisk;
+  $('#dList').hidden = inRisk;
+  $('#dLead').hidden = inRisk;
   /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
   let sig = 'd|' + dTab + (dTab === 'tasks' ? '/' + tFilter + '/' + tGCourse : '');
   if (dTab === 'courses'){
@@ -1528,9 +1552,11 @@ function renderDetail(){
     const tg = (S.s.task_groups||[]).length ? S.s.task_groups
       : (S.s.tasks||[]).length ? [{tasks: S.s.tasks}] : [];
     sig += '|' + JSON.stringify(tg);
-  } else {
+  } else if (dTab === 'logs'){
     sig += '|' + (S.s.events||[]).map(e=>(e.t||'')+(e.a||'')).join('¦') +
       '|' + JSON.stringify(S.s.risk || {});
+  } else if (dTab === 'risk'){
+    sig += '|' + JSON.stringify(S.s.risk || {});
   }
   if (ul.dataset.sig === sig) return;
   ul.dataset.sig = sig;
@@ -1687,9 +1713,7 @@ function renderDetail(){
       ul.appendChild(li);
     }
     $('#dFoot').hidden = true;
-  }
-
-  else { /* logs */
+  } else if (dTab === 'logs'){
     $('#dLead').textContent = '驱动最近动作+平台拦截 · 完整长日志点「查看完整日志」';
     /* 拦截记录和驱动动作同级同卡片：统一换成时间戳排序，新在上 */
     const evs = (S.s.events||[]).map(e=>{
@@ -1718,6 +1742,10 @@ function renderDetail(){
       ul.appendChild(li);
     });
     $('#dFoot').hidden = false;
+  } else if (dTab === 'risk'){
+    /* 风险页签：不列日志行，卡在 #riskPane 里（renderRiskPane 装内容） */
+    $('#dLead').textContent = '被平台拦的记录 · 只记账不动刷课，完整明细在「日志」页';
+    $('#dFoot').hidden = true;
   }
   renderTF(S);
   requestAnimationFrame(()=>markScroll(ul));
@@ -1771,7 +1799,7 @@ function renderTF(S){
   bar.innerHTML = '';
   if (groups.length > 1){
     const sel = document.createElement('select');
-    sel.title = '选一门课，只看它的任务';
+    sel.title = '';
     // 课程名来自平台页面采集（可能带 < > " 等字符），不能拼 innerHTML，
     // 一律 createElement + textContent
     const first = document.createElement('option');
@@ -2037,9 +2065,9 @@ async function loadSett(){
 function openSett(){ $('#sDlg').hidden = false; }
 
 /* —— 风控记录，一套内容两处显示 ——
-   一级面板最底下一张卡（#riskCard，只记账不干预，有记录才出现），
-   弹层里同样一张（#riskBox）。都由 buildRiskHtml() 出货，数据源是
-   status.json 里的 risk 概括：条数 / 间隔统计 / 驱动端算的趋势判断。 */
+   明细面板的「风险」页签（跟课程/任务/日志同一级；角标亮被拦次数，
+   内容区放 buildRiskHtml() 出的记录卡，点别的页签再回列表）。
+   数据源是 status.json 里的 risk 概括：条数 / 间隔统计 / 驱动端算的趋势判断。 */
 function riskMini(records){
   /* 时间线一条的通用说法：几点 + 平台/倍速 + 间隔 + 处理时长 */
   const PNAME = {chaoxing: '学习通', uooc: '优课'};
@@ -2091,28 +2119,21 @@ function buildRiskHtml(r){
 }
 /* 一级风控一行：一条记录一行字，圆圆静静收尾，不跟黄条、大按钮抢脸。
    信息排布：上次几点（含你花了多久）→ 一共几次 → 平时多久拦一次 → 智能判断。 */
-function renderRiskCard(){
-  const el = $('#riskCard');
-  if (!el) return;
+/* 「风险」页签：角标亮"被拦几次"；内容区放一张被拦记录卡
+   （没拦过也放一张"一切都稳"的空态卡）。数据不变就不重画，
+   免得页签每次刷新都把卡片滚动位置顶回去。 */
+function renderRiskPane(){
+  const box = $('#riskBox');
+  if (!box) return;
   const st = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) || null;
   const r = (st && st.risk) || {};
-  if (r.total && r.last){
-    el.hidden = false;
-    el.title = '点开看拦截记录';
-    const bits = [];
-    bits.push('上次被拦 ' + (r.last.t || '') +
-      (r.last.handling_min != null ? ('（你 ' + r.last.handling_min + ' 分搞定）') : ''));
-    if (r.total > 1) bits.push('共 ' + r.total + ' 次' +
-      (r.avg_gap_min != null ? (' · 平时隔 ' + Math.round(r.avg_gap_min) + ' 分') : ''));
-    if (r.trend) bits.push(r.trend);
-    else if (r.total === 1) bits.push('只有 1 次，还看不出规律');
-    el.innerHTML = '<span>' + bits.join(' · ') + '</span><span class="rs-x">记录 ›</span>';
-  } else {
-    el.hidden = true;
-    el.innerHTML = '';
-  }
+  const sig = JSON.stringify(r);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  const bdg = $('#rBdg');
+  if (bdg){ bdg.textContent = String(r.total || 0); bdg.hidden = !(r.total > 0); }
+  box.innerHTML = buildRiskHtml(r);
 }
-$('#riskCard').onclick = ()=>setDT('logs');
 $('#btnSet').onclick = ()=>{ loadSett(); openSett(); };
 $('#sClose').onclick = ()=>{ $('#sDlg').hidden = true; };
 $('#sDlg').addEventListener('click', e=>{ if (e.target && e.target.id === 'sDlg') $('#sDlg').hidden = true; });
@@ -2120,6 +2141,55 @@ document.querySelectorAll('#sDlg [data-rate]').forEach(b=>b.onclick = ()=>{ SETT
 document.querySelectorAll('#sDlg [data-sound]').forEach(b=>b.onclick = ()=>{ SETT.allow_sound = b.dataset.sound === '1'; renderSett(); });
 document.querySelectorAll('#sDlg [data-pace]').forEach(b=>b.onclick = ()=>{ SETT.pace = b.dataset.pace; renderSett(); });
 document.querySelectorAll('#sDlg [data-finish]').forEach(b=>b.onclick = ()=>{ SETT.finish = b.dataset.finish; renderSett(); });
+/* —— 旧版提醒：扫到才出条，删不删人点（对应 serve.py /cleanup/*）—— */
+let OLD_TICK = 0, OLD_SIG = '';
+function fmtMB(n){
+  n = Math.max(0, n || 0);
+  return n >= 1048576 ? ((n / 1048576).toFixed(1) + ' MB')
+                      : (n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' 字节');
+}
+async function scanOld(){
+  try{
+    const j = await (await fetch('/cleanup/scan?t=' + Date.now(), {cache:'no-store'})).json();
+    return (j && j.ok) ? (j.items || []) : null;
+  }catch(e){ return null; }         /* 后端还是旧版本时没有这个接口：不弹东西 */
+}
+function humanOld(it){
+  return ((it.kind === 'folder') ? '目录 ' : '压缩包 ') + (it.name || '') + ' ' + fmtMB(it.size);
+}
+function renderOld(items){
+  const bar = $('#oldBar');
+  if (!bar) return;
+  const sig = (items && items.length) ? items.map(i => i.name).join('¦') : '';
+  if (!sig || (sessionStorage.getItem('oldKeep') === sig)){
+    bar.hidden = true;
+    return;
+  }
+  OLD_SIG = sig;
+  $('#oldTxt').textContent = '发现 ' + items.length + ' 个旧版：' +
+    items.map(humanOld).join('、') + ' —— 留着也不碍事，想腾地方就清掉。';
+  bar.hidden = false;
+}
+$('#oldClear').onclick = async ()=>{
+  const names = OLD_SIG.split('¦');
+  if (!names.length) return;
+  const b = $('#oldClear');
+  b.textContent = '清掉中…';
+  try{
+    const j = await (await fetch('/cleanup/delete', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({names})})).json();
+    if (j && j.ok) toast((j && j.msg) || '已清');
+    else toast('没删成：' + ((j && j.msg) || '未知原因'));
+  }catch(e){ toast('没删成 · 看板服务还没响应'); }
+  b.textContent = '清掉旧版';
+  renderOld(await scanOld());
+};
+$('#oldKeep').onclick = ()=>{
+  sessionStorage.setItem('oldKeep', OLD_SIG);
+  $('#oldBar').hidden = true;
+};
+
 $('#sSave').onclick = async ()=>{
   const st = $('#sStat');
   st.textContent = '保存中…';
@@ -2137,7 +2207,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.2.10';
+const VER = '1.3.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -2547,12 +2617,13 @@ async function liveLoop(){
 
   keepSave();
   try{
-    renderPills(cur); renderHero(V); renderDetail(); pipTick(); renderRiskCard();
+    renderPills(cur); renderHero(V); renderDetail(); pipTick(); renderRiskPane();
     keepRestore();
     if (!LIVE_STALE){
       fitSoon();
       setTimeout(keepRestore, 120); /* 高度对齐跑完后补一次，防抖动收走位置 */
     }
+    if (OLD_TICK++ % 20 === 3) renderOld(await scanOld());   /* 20 秒查一回旧版 */
   } finally {
     /* 渲染出任何异常都不许杀掉循环：以前一秒的小虫就把整页冻死，
        数字按钮全停在最后一秒（诊断为轮询循环脆断，2026-10-24 修复） */

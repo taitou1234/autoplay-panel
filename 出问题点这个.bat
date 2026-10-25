@@ -4,6 +4,12 @@ cd /d "%~dp0程序"
 setlocal
 set "OUT=诊断_%DATE:~0,4%%DATE:~5,2%%DATE:~8,2%_%TIME:~0,2%%TIME:~3,2%.txt"
 set "OUT=%OUT: =0%"
+rem 优先用包里自带的免安装 Python（python 文件夹），没有才找系统装的
+set "PYEXE="
+set "PY="
+if exist "%~dp0python\python.exe" set "PYEXE=%~dp0python\python.exe"
+if not defined PYEXE (where py >nul 2>nul && set "PY=py -3")
+if not defined PYEXE if not defined PY (where python >nul 2>nul && set "PY=python")
 
 echo 收集诊断信息 -> %OUT%
 (
@@ -14,12 +20,10 @@ echo 收集诊断信息 -> %OUT%
   ver
   echo.
   echo ===== Python =====
-  py -3 -V 2>&1
-  python -V 2>&1
+  if defined PYEXE ("%PYEXE%" -V 2>&1) else (%PY% -V 2>&1)
   echo.
   echo ===== 自检 =====
-  py -3 doctor.py 2>&1
-  python doctor.py 2>&1
+  if defined PYEXE ("%PYEXE%" doctor.py 2>&1) else (%PY% doctor.py 2>&1)
   echo.
   echo ===== status.json =====
   type status.json 2>nul

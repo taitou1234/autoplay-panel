@@ -14,8 +14,22 @@ cd "$ROOT/程序" || { echo "找不到「程序」文件夹: $ROOT/程序"; read
 EPORT=9222
 WPORT=8787
 DASH="http://127.0.0.1:$WPORT/"
-PLAT="uooc"
-case "$1" in chaoxing|学习通) PLAT="chaoxing";; esac
+PDIR="$ROOT/程序"
+# 看板/调试浏览器如果上次换过端口（别的软件占用时这几个程序会自动换口），
+# 以记录文件为准：本次“看板已在跑”检测、最后弹出的网页，全按记录走。
+if [ -r "$PDIR/panel-url.txt" ]; then
+  _u=$(grep -m1 -o "http://127.0.0.1:[0-9]*/" "$PDIR/panel-url.txt")
+  [ -n "$_u" ] && DASH="$_u"
+fi
+if [ -r "$PDIR/cdp-port.txt" ]; then
+  _p=$(head -1 "$PDIR/cdp-port.txt" | tr -cd "0-9")
+  [ -n "$_p" ] && EPORT="$_p"
+fi
+root_dir="$(dirname "$0")"
+# PLAT_GIVEN: 只有用户真的输了平台才算“点过”。双击不输参数只代表默认先开优课
+# 首页，不冒充用户的选择（驱动开机挑页时按谁像正在刷来接，不看这个默认值）。
+PLAT=""
+case "$1" in chaoxing|学习通) PLAT="chaoxing"; PLAT_GIVEN=1;; esac
 EDGEBIN="/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
 LOG="$ROOT/程序/launcher.log"
 
@@ -61,8 +75,14 @@ fi
 
 # ---------- 2) 冷启动:后台起统一入口 ----------
 echo "[1/2] 启动(会自己开一个独立的调试浏览器窗口)..."
-AUTOPLAY_OPEN_PANEL=0 AUTOPLAY_PLATFORM="$PLAT" \
-  nohup python3 launcher.py --platform "$PLAT" > "$LOG" 2>&1 &
+if [ "$PLAT_GIVEN" = "1" ]; then
+  AUTOPLAY_OPEN_PANEL=0 AUTOPLAY_PLATFORM="$PLAT" \
+    nohup python3 launcher.py --platform "$PLAT" > "$LOG" 2>&1 &
+else
+  # 双击不输参数：只代表“默认先把优课首页开出来”，不把默认值当用户的选择
+  AUTOPLAY_OPEN_PANEL=0 AUTOPLAY_PLATFORM=uooc \
+    nohup python3 launcher.py > "$LOG" 2>&1 &
+fi
 disown
 
 ok=0
@@ -76,10 +96,10 @@ if [ "$ok" = "1" ]; then
   open_dash
   echo ""
   echo "✅ 全部就绪。接下来:"
-  echo "   1. 在新弹出的那个专用浏览器窗口里登录(优课 / 学习通,两家都开好了)"
+  echo "   1. 在新弹出的那个专用浏览器窗口里登录你要刷的那个平台"
   echo "   2. 进到某一节课的播放页(不是课程目录页)"
   echo "   3. 看板上点「开始刷课」: $DASH"
-  echo "      要换平台就点看板顶部的「优课 / 学习通」按钮,会自动切过去"
+  echo "      要换平台就点看板顶部的「优课 / 学习通」按钮,会自动切过去开着那家的页"
   echo "   关掉本终端不影响后台。日志: $LOG"
   echo ""
   echo "(本窗口 3 秒后自动关闭)"

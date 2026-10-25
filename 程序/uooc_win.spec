@@ -11,7 +11,7 @@ a = Analysis(
         ('inject_chx.js', '.'),
         ('ui', 'ui'),
     ],
-    hiddenimports=['driver', 'serve', 'sysplat', 'cdp',
+    hiddenimports=['driver', 'serve', 'sysplat', 'cdp', 'cleanup',
                    'platforms', 'platforms.uooc', 'platforms.chaoxing'],
     hookspath=[],
     hooksconfig={},

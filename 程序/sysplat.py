@@ -8,6 +8,7 @@ import sys
 import time
 import shutil
 import subprocess
+import threading
 
 IS_WIN = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
@@ -17,11 +18,64 @@ APP_LABEL = os.environ.get("AUTOPLAY_APP_NAME", "挂机助手")
 # --------------------------------------------------------------------------
 # 目录（区分可写数据目录与只读资源目录，兼容 PyInstaller 单文件模式）
 # --------------------------------------------------------------------------
+def _dir_writable(d):
+    """往目录里偷偷建个小文件试试能不能写（建完就删，不留垃圾）。"""
+    try:
+        p = os.path.join(d, ".write-probe-%d" % os.getpid())
+        with open(p, "wb"):
+            pass
+        os.remove(p)
+        return True
+    except Exception:
+        return False
+
+
+_user_data_root_cache = None
+
+
+def _user_data_root():
+    """各系统放“我这个程序的数据”的正规位置。"""
+    global _user_data_root_cache
+    if _user_data_root_cache:
+        return _user_data_root_cache
+    if IS_WIN:
+        root = (os.environ.get("LOCALAPPDATA")
+                or os.path.join(os.path.expanduser("~"), "AppData", "Local"))
+    elif IS_MAC:
+        root = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+    else:
+        root = os.environ.get("XDG_DATA_HOME") or os.path.join(
+            os.path.expanduser("~"), ".local", "share")
+    _user_data_root_cache = root
+    return root
+
+
+_appdir_cache = {}
+
+
 def app_dir():
-    """可写目录：源码运行时=脚本目录；打包后=exe 所在目录。"""
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.dirname(os.path.abspath(__file__))
+    """可写目录：源码运行时=脚本目录；打包后=exe 所在目录。
+
+    2026-10-24 通用化：如果这个目录在别的电脑上不可写（放进受保护目录、
+    网络盘、受限账户…），数据（进度/日志/配置）自动改放系统的用户目录，
+    程序本体照样从原位置读，保证“解压完直接能用”在任何机器上都成立：
+      Windows → %LOCALAPPDATA%\挂机助手
+      macOS   → ~/Library/Application Support/挂机助手
+      Linux   → ~/.local/share/挂机助手
+    """
+    key = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False)
+                                          else __file__))
+    if key in _appdir_cache:
+        return _appdir_cache[key]
+    d = key
+    if not _dir_writable(d):
+        d = os.path.join(_user_data_root(), APP_LABEL)
+        try:
+            os.makedirs(d, exist_ok=True)
+        except Exception:
+            d = key                # 兜底也建不出来就回原目录，别让程序崩
+    _appdir_cache[key] = d
+    return d
 
 
 def res_dir():
@@ -106,6 +160,89 @@ def sleep_state():
 # 桌面通知
 # --------------------------------------------------------------------------
 _notify_state = {"last": 0.0, "last_msg": ""}
+_dialog_lock = threading.Lock()
+
+
+def alert_dialog(title, msg):
+    """报警对话窗：不走通知中心，macOS 没有任何开关能拦住它（Windows 同理）。
+
+    实测 2026-10-24：osascript 的 display notification 会被系统静默丢
+    （"发送成功"但屏幕什么都没有——后台脚本没被授予"允许通知"的锅）。
+    display dialog 是真窗口，不依赖任何通知授权，是弹窗路子里唯一守得住的。
+    只弹一个：上一个还没关就不叠第二个（最多等 120 秒自动消失）。
+    异常静默 —— 对话框不能反过来搞挂刷课。
+    """
+    if not _dialog_lock.acquire(blocking=False):
+        return
+
+    def _mac_show():
+        try:
+            def esc(s):
+                s = str(s).replace("\\", "\\\\").replace('"', '\\"')
+                return "；".join(p.strip() for p in s.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
+            subprocess.run(["osascript", "-e",
+                            'display dialog "%s" with title "%s" buttons {"知道了"} '
+                            'default button "知道了" giving up after 120'
+                            % (esc(msg), esc(title))],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=130)
+        except Exception:
+            pass
+        finally:
+            _dialog_lock.release()
+
+    def _win_show():
+        try:
+            tm, mm = str(title)[:60].replace("`", "``"), str(msg)[:240].replace("`", "``")
+            subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                 '(New-Object -ComObject WScript.Shell).Popup("%s",0,"%s",48)'
+                 % (mm.replace("\n", " · "), tm)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        except Exception:
+            pass
+        finally:
+            _dialog_lock.release()
+
+    t = threading.Thread(target=_mac_show if IS_MAC else _win_show, daemon=True)
+    t.start()
+
+
+def play_alert_sound():
+    """报警音：通知弹窗可能被 macOS/Windows 静默丢掉（尤其后台脚本的 osascript，
+    系统端"允许通知"没开时一条都到不了，还显示"发送成功"），声音是守底线的
+    提醒通道——听不听得到由系统音量说了算，不受通知中心权限管。
+    异步播放（不出声也不拖垮主循环），失败一律静默。"""
+    try:
+        if IS_MAC:
+            def _mac_play():
+                for cand in ("/System/Library/Sounds/Glass.aiff",
+                             "/System/Library/Sounds/Ping.aiff"):
+                    if os.path.exists(cand):
+                        try:
+                            subprocess.run(["afplay", cand],
+                                           stdout=subprocess.DEVNULL,
+                                           stderr=subprocess.DEVNULL, timeout=6)
+                            return
+                        except Exception:
+                            continue
+            t = threading.Thread(target=_mac_play, daemon=True)
+            t.start()
+            return
+        if IS_WIN:
+            def _win_beep():
+                try:
+                    subprocess.run(
+                        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                         "(New-Object Media.SoundPlayer "
+                         "'C:\\Windows\\Media\\Windows Notify System Generic.wav').PlaySync()"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                except Exception:
+                    pass
+            t = threading.Thread(target=_win_beep, daemon=True)
+            t.start()
+            return
+    except Exception:
+        pass
 
 
 def notify(title, msg, min_gap=15):
@@ -167,7 +304,8 @@ def find_edge():
             if base:
                 cands.append(os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"))
         cands += [r"C:\Program Files (x86)\Microsoft Edge\Application\msedge.exe",
-                  r"C:\Program Files\Microsoft Edge\Application\msedge.exe"]
+                  r"C:\Program Files\Microsoft Edge\Application\msedge.exe",
+                  _reg_app_path("msedge.exe")]   # 装在 D 盘等非标准位置也能问到
     else:
         cands += ["/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable"]
     for c in cands:
@@ -180,17 +318,48 @@ def find_edge():
     return None
 
 
+def _reg_app_path(exe_name):
+    """Windows 注册表“App Paths”查程序安装位置（装在非标准盘时唯一可靠的线索）。
+
+    读不到/没登记返回空串——调用方把它当普通候选路径处理即可。仅 Windows 有。
+    2026-10-25：改用 Python 自带 winreg 直接读注册表，不再 spawn reg.exe 子进程
+    —— 部分机器（含本机）安全策略会把 reg.exe 拉黑，子进程一起被杀；且原生读
+    注册表没有进程创建开销，更快。64/32 位视图都查，行为与原版一致。
+    """
+    if not IS_WIN:
+        return ""
+    try:
+        import winreg
+        subkey = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\%s" % exe_name
+        for base in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            for flag in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+                try:
+                    with winreg.OpenKey(base, subkey, 0,
+                                        winreg.KEY_READ | flag) as k:
+                        p, _ = winreg.QueryValueEx(k, None)
+                except OSError:
+                    continue
+                p = str(p).strip().strip('"')
+                if p.lower().endswith(".exe") and os.path.isfile(p):
+                    return p
+    except Exception:
+        pass
+    return ""
+
+
 def find_chrome():
     cands = []
     if IS_MAC:
-        cands += ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+        cands += ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                  os.path.expanduser("~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
     elif IS_WIN:
         for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"),
                      os.environ.get("LocalAppData")):
             if base:
                 cands.append(os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"))
+        cands.append(_reg_app_path("chrome.exe"))   # 装在非标准盘时兜底
     for c in cands:
-        if os.path.isfile(c):
+        if c and os.path.isfile(c):
             return c
     return shutil.which("google-chrome")
 
@@ -263,7 +432,8 @@ def pid_alive(pid):
             pass
         try:
             out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"],
-                                 capture_output=True, text=True, timeout=8).stdout
+                                 capture_output=True, text=True, timeout=8,
+                                 encoding="utf-8", errors="replace").stdout
             return str(pid) in (out or "")
         except Exception:
             return False
@@ -280,12 +450,30 @@ def pid_cmdline(pid):
     """试试读一个 pid 的命令行（读不到返回空串）。只用来核对“这个 pid 是不是驱动”。"""
     try:
         if IS_WIN:
-            out = subprocess.run(
-                ["wmic", "process", "where", "ProcessId=%d" % int(pid), "get", "CommandLine"],
-                capture_output=True, text=True, timeout=10).stdout or ""
-        else:
-            out = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
-                                 capture_output=True, text=True, timeout=8).stdout or ""
+            out = ""
+            try:
+                out = subprocess.run(
+                    ["wmic", "process", "where", "ProcessId=%d" % int(pid), "get", "CommandLine"],
+                    capture_output=True, text=True, timeout=10,
+                    encoding="utf-8", errors="replace").stdout or ""
+            except Exception:
+                out = ""
+            if not out.strip():
+                # 2026-10-24 通用化：Windows 11 24H2 起系统里已经没有 wmic，
+                # 没有它看门狗就认不出自己拉驱动的 pid。用新系统自带的 CIM
+                # 接口（PowerShell）再试一次，读取成本只在每次核对时发生。
+                try:
+                    out = subprocess.run(
+                        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                         "(Get-CimInstance Win32_Process -Filter "
+                         "'ProcessId=%d').CommandLine" % int(pid)],
+                        capture_output=True, text=True, timeout=12,
+                        encoding="utf-8", errors="replace").stdout or ""
+                except Exception:
+                    out = ""
+            return out.strip()
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+                             capture_output=True, text=True, timeout=8).stdout or ""
         return out.strip()
     except Exception:
         return ""
@@ -337,11 +525,20 @@ def replace_retry(tmp, dst, tries=12, wait=0.06):
     return False
 
 
-def popen_detached(args, cwd=None, log_path=None):
-    """后台启动子进程（不随控制台/父进程退出）。"""
+def popen_detached(args, cwd=None, log_path=None, env_extra=None):
+    """后台启动子进程（不随控制台/父进程退出）。
+
+    env_extra：需要额外写进子进程环境的变量（如看门狗复活时传上次的
+    平台名 AUTOPLAY_RESUME_KEY）。不传/为空就完整继承父进程环境，行为不变。
+    """
+    if env_extra:
+        env = os.environ.copy()
+        env.update({k: str(v) for k, v in env_extra.items()})
+    else:
+        env = None
     logf = open(log_path, "ab") if log_path else subprocess.DEVNULL
     kw = {"cwd": cwd, "stdout": logf, "stderr": logf,
-          "stdin": subprocess.DEVNULL}
+          "stdin": subprocess.DEVNULL, "env": env}
     if IS_WIN:
         kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | NEW_PROCESS_GROUP
     else:

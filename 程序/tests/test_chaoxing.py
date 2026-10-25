@@ -22,8 +22,12 @@ FIXTURE = os.path.join(HERE, "fixture")
 sys.path.insert(0, ROOT)
 
 from platforms.chaoxing import ChaoxingAdapter as CX  # noqa: E402
+import sysplat  # noqa: E402
 
-EDGE = "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+# 2026-10-25：Edge 路径改为跨平台定位（Windows 上原来写死 Mac 路径跑不了），
+# 找不到时退回原 Mac 默认路径。
+EDGE = (sysplat.find_edge()
+        or "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")
 
 ATTRS = ["STATUS_JS", "QUIZ_STATUS_JS", "LOGIN_JS", "PROGRESS_JS", "MEMORY_JS", "NEXT_JS",
          "CLICK_VIDEO_JS", "CLICK_FIRST_SECTION_JS", "PROMPT_JS", "RESUME_JS", "QUIZ_JS"]

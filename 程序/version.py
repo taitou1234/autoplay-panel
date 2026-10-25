@@ -11,8 +11,8 @@
     patch  修 bug、调样式、改文案
 """
 
-VERSION = "1.2.10"
-BUILD = "20261024"       # 构建日期 YYYYMMDD，bump.py 自动更新
+VERSION = "1.3.0"
+BUILD = "20261025"       # 构建日期 YYYYMMDD，bump.py 自动更新
 CODENAME = ""            # 可选：给版本起个好记的名字
 
 # 各文件里写死版本的地方，bump.py 会照着这张表改

@@ -14,6 +14,8 @@
     3. 程序/index.html 里写死的 const VER 同步
     4. CHANGELOG.md 顶部加一条
     5. git commit + git tag vX.Y.Z（--no-commit 时跳过）
+
+旧版检测不放在这里——那是"提醒制"：面板上列出来，人点按钮才删（见 程序/cleanup.py）。
 """
 
 import os

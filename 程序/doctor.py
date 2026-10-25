@@ -17,6 +17,8 @@ import sysplat  # noqa: E402
 
 sysplat.fix_console()
 
+HOME = sysplat.app_dir()   # 数据目录：诊断要读的脚本/记录都在这（换机器时含兜底目录）
+
 OK, WARN, FAIL = "PASS", "WARN", "FAIL"
 rows = []
 
@@ -89,17 +91,29 @@ def check_port(port, name):
 
 
 def check_cdp():
+    # 端口来源与启动器一致：环境变量 > 「程序」目录的 cdp-port.txt > 9222
+    cport = 9222
+    try:
+        if os.environ.get("AUTOPLAY_CDP_PORT"):
+            cport = int(os.environ["AUTOPLAY_CDP_PORT"])
+        else:
+            _pf = os.path.join(HOME, "cdp-port.txt")
+            if os.path.isfile(_pf):
+                with open(_pf, "r", encoding="utf-8") as f:
+                    cport = int(f.read().strip())
+    except Exception:
+        pass
     up = False
     try:
-        with urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=1.5) as r:
+        with urllib.request.urlopen("http://127.0.0.1:%d/json/version" % cport, timeout=1.5) as r:
             info = json.loads(r.read().decode("utf-8", "replace"))
         up = True
     except Exception:
         info = {}
     if up:
-        add(OK, "调试端口 9222", info.get("Browser", "")[:60])
+        add(OK, "调试端口 %d" % cport, info.get("Browser", "")[:60])
         try:
-            with urllib.request.urlopen("http://127.0.0.1:9222/json/list", timeout=1.5) as r:
+            with urllib.request.urlopen("http://127.0.0.1:%d/json/list" % cport, timeout=1.5) as r:
                 tabs = json.loads(r.read().decode("utf-8", "replace"))
             pages = [t for t in tabs if t.get("type") == "page"]
             add(OK if pages else WARN, "可控制的标签页", "%d 个" % len(pages))
@@ -108,11 +122,19 @@ def check_cdp():
         except Exception as e:
             add(WARN, "标签页列表", str(e))
     else:
-        add(WARN, "调试端口 9222", "未启动（还没开调试浏览器，属于正常）")
+        add(WARN, "调试端口 %d" % cport, "未启动（还没开调试浏览器，属于正常）")
 
 
 def check_panel():
     port = int(os.environ.get("AUTOPLAY_PORT", "8787"))
+    # 看板换过端口时以 panel-url.txt 记录的为准
+    try:
+        _pf = os.path.join(HOME, "panel-url.txt")
+        if os.path.isfile(_pf):
+            with open(_pf, "r", encoding="utf-8") as f:
+                port = int(f.read().strip().rsplit(":", 1)[1].rstrip("/"))
+    except Exception:
+        pass
     if check_port(port, "看板"):
         try:
             with urllib.request.urlopen("http://127.0.0.1:%d/status.json" % port, timeout=2) as r:

@@ -6,6 +6,7 @@
 import http.server
 import json
 import os
+import socket
 import socketserver
 import sys
 import threading
@@ -21,6 +22,7 @@ APP_DIR = sysplat.app_dir()      # 可写目录（json / log / pid）
 RES_DIR = sysplat.res_dir()      # 只读资源（index.html / ui/）
 CONTROL_PATH = os.path.join(APP_DIR, "control.json")
 PID_PATH = os.path.join(APP_DIR, "driver.pid")
+STATUS_PATH = os.path.join(APP_DIR, "status.json")   # 复活续接要从这读上次平台
 try:                  # 版本号以 程序/version.py 为准；升版跑项目根目录的 bump.py
     import version as _v
     VERSION = _v.VERSION
@@ -83,14 +85,21 @@ def pid_is_driver(pid):
     return "driver.py" in cmd.replace(".\\", "") or "--driver" in cmd
 
 
-def spawn_driver():
+def spawn_driver(resume_key=""):
+    """拉起驱动子进程。
+
+    resume_key 留空 = 用户亲手启动（面板“开始刷课”），驱动开机自己挑平台；
+    传平台名 = 看门狗复活，驱动直接续那家不重新挑。
+    """
     rotate_log()
     if FROZEN:
         args = [sys.executable, "--driver"]
     else:
         args = [sys.executable, os.path.join(APP_DIR, "driver.py")]
     try:
-        p = sysplat.popen_detached(args, cwd=APP_DIR, log_path=os.path.join(APP_DIR, "driver.log"))
+        env_extra = {"AUTOPLAY_RESUME_KEY": resume_key} if resume_key else None
+        p = sysplat.popen_detached(args, cwd=APP_DIR, log_path=os.path.join(APP_DIR, "driver.log"),
+                                   env_extra=env_extra)
         with _DRIVER_LOCK:
             DRIVER_POPEN.append(p)
             with open(PID_PATH, "w") as f:
@@ -212,12 +221,29 @@ def _save_notify(conf, mod):
         sysplat.replace_retry(tmp, mod.CONF_PATH)
 
 
+def _browser_port_up():
+    """调试浏览器是否开着（调试端口有没有人听，默认 9222）。"""
+    try:
+        _cdp = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
+        with socket.create_connection(("127.0.0.1", _cdp), timeout=1):
+            return True
+    except Exception:
+        return False
+
+
 def watchdog():
-    """驱动挂了就拉起来；状态 120 秒没更新说明卡死，杀掉重开。"""
+    """驱动挂了就拉起来；状态 120 秒没更新说明卡死，杀掉重开。
+
+    2026-10-24 补充：浏览器(调试端口)没开时不再硬拉 —— 以前 Edge 被关掉后
+    还是每 8 秒拉一次驱动，驱动每次要折腾约一分钟才报 ERROR 退出，日志里
+    一排"no Edge debug tab reachable"。现在先看浏览器在不在，不在就先歇着。
+    """
     while True:
         time.sleep(8)
         try:
             if STOPPED["v"]:
+                continue
+            if not _browser_port_up():
                 continue
             reap_drivers()
             pid = driver_pid()
@@ -227,18 +253,35 @@ def watchdog():
                 # 处理，直接拉一个新的驱动，pid 文件会跟着换成新的。
                 alive = False
             if not alive:
-                spawn_driver()
+                spawn_driver(_last_status_key())      # 看门狗复活：续上次的平台
                 continue
             try:
                 st = json.loads(read("status.json") or "{}")
                 if st and (time.time() - float(st.get("ts", 0)) > 120):
                     sysplat.kill_pid(pid)
                     time.sleep(2)
-                    spawn_driver()
+                    spawn_driver(_last_status_key())  # 心跳超时也算复活：续上次平台
             except Exception:
                 pass
         except Exception:
             pass
+
+
+def _last_status_key():
+    """上次驱动挂在哪家平台（读 status.json 的 platform_key）。
+
+    只在 6 小时内有心跳时才算数——放太久就不算“上次的延续”了，
+    让复活退回打分挑页，别把好几天前的旧平台硬续回来。
+    """
+    try:
+        st = json.loads(read(STATUS_PATH) or "{}")
+        k = (st.get("platform_key") or "").strip()
+        ts = float(st.get("ts", 0) or 0)
+        if k and (time.time() - ts) < 6 * 3600:
+            return k
+    except Exception:
+        pass
+    return ""
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -292,6 +335,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                    "tabs": st.get("tabs", {})})
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)})
+        if p == "/cleanup/scan":
+            """旧版检测（提醒制）：只盘点不删，删不删由看板按钮说了算。"""
+            try:
+                import cleanup
+                r = cleanup.scan()
+                return self._json({"ok": True, "cur": r["cur"], "items": r["items"]})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e), "items": []})
         if p == "/version":
             return self._json({"ok": True, "version": VERSION})
         if p == "/settings":
@@ -371,8 +422,42 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self._send("not found", "text/plain; charset=utf-8", 404)
 
     def do_POST(self):
-        """面板保存：/notify 手机通知、/settings/save 刷课偏好。其余一律 404。"""
+        """面板保存：/notify 手机通知、/settings/save 刷课偏好、/cleanup/delete 旧版清理。其余一律 404。"""
         parsed = urllib.parse.urlparse(self.path)
+        # 帖删操作先过一道门：带 Origin 头的（=别的站点发的跨站请求）一律不认。
+        # 本机看板自己发的请求不带 Origin，所以正常按钮不受影响。
+        if "Origin" in self.headers:
+            o = self.headers.get("Origin") or ""
+            host = (self.headers.get("Host") or "").strip()
+            if o.rstrip("/") != "http://" + host:
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+        if parsed.path == "/cleanup/delete":
+            # 旧版清理（提醒制）：面板把人勾选的名字发来，
+            # 只允许删最近一次 /cleanup/scan 记账里的同名条目，路径不外传不接收。
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 4096:
+                    raise ValueError("请求太大")
+                raw = self.rfile.read(n) if n else b"{}"
+                if "application/json" not in (self.headers.get("Content-Type") or ""):
+                    raise ValueError("要用 JSON 发")
+                body = json.loads(raw.decode("utf-8") or "{}")
+                names = body.get("names")
+                if not isinstance(names, list) or not names or len(names) > 50:
+                    raise ValueError("names 必须是名字列表")
+                names = [str(x) for x in names]
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)}, 400)
+            try:
+                import cleanup
+                cnt, freed, errs = cleanup.delete(names)
+                msg = "已清 %d 项，腾出 %.1f MB" % (cnt, freed / (1024 * 1024.0)) if cnt \
+                    else "一个都没删成"
+                if errs:
+                    msg += "；" + "；".join(errs[:3])
+                return self._json({"ok": True, "cleared": cnt, "msg": msg})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)}, 500)
         if parsed.path == "/settings/save":
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -447,6 +532,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def _panel_url_candidates():
+    """看板可能所在的地址：panel-url.txt 里记录的 + 默认/环境给的端口。"""
+    cands = []
+    try:
+        with open(os.path.join(APP_DIR, "panel-url.txt"), "r", encoding="utf-8") as f:
+            _u = f.read().strip()
+        if _u.startswith("http://127.0.0.1:"):
+            cands.append(_u)
+    except Exception:
+        pass
+    try:
+        _p = int(os.environ.get("AUTOPLAY_PORT", "8787"))
+    except Exception:
+        _p = 8787
+    _u2 = "http://127.0.0.1:%d/" % _p
+    if _u2 not in cands:
+        cands.append(_u2)
+    return cands
+
+
+def _living_panel():
+    """已经活着的看板地址（都不活着返回空串）。判据：/status.json 能 200。"""
+    try:
+        import urllib.request as _ur
+        _op = _ur.build_opener(_ur.ProxyHandler({}))
+        for u in _panel_url_candidates():
+            try:
+                with _op.open(u + "status.json", timeout=1.5) as r:
+                    if r.status == 200:
+                        return u
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return ""
+
+
 def main():
     port = PORT
     for a in sys.argv[1:]:
@@ -454,6 +576,14 @@ def main():
             port = int(a)
     if os.environ.get("AUTOPLAY_PORT"):
         port = int(os.environ["AUTOPLAY_PORT"])
+
+    # 防止第二个看板：重复双击/再开窗口会再跑一次 launcher，以前会在别的
+    # 端口再绑一个看板，两个看板各自拉驱动互相打架（10-24 实测出过这种
+    # “影子看板”，日志里多进程抢刷一节课）。已经有活着的看板就直接退。
+    _up = _living_panel()
+    if _up:
+        print("看板已在运行：%s（不重复起）" % _up, flush=True)
+        return 0
 
     if not driver_alive():
         spawn_driver()
@@ -464,8 +594,27 @@ def main():
     socketserver.TCPServer.allow_reuse_address = True
     srv_cls = socketserver.ThreadingTCPServer
     srv_cls.daemon_threads = True
-    with srv_cls(("127.0.0.1", port), Handler) as srv:
+    # 8787 被别的软件占用时自动往后换空端口（最多试 12 个），换完把最终
+    # 地址写进 panel-url.txt——一键启动脚本靠它开对网页。
+    srv = None
+    for _p in range(port, port + 13):
+        try:
+            srv = srv_cls(("127.0.0.1", _p), Handler)
+            port = _p
+            break
+        except OSError:
+            continue
+    if srv is None:
+        print("看板起不来：%d~%d 端口全被占用，请关掉占用端口的软件再启动"
+              % (port, port + 12), flush=True)
+        return 1
+    with srv:
         url = "http://127.0.0.1:%d/" % port
+        try:
+            with open(os.path.join(APP_DIR, "panel-url.txt"), "w", encoding="utf-8") as f:
+                f.write(url)
+        except Exception:
+            pass
         print("看板: %s" % url, flush=True)
         if os.environ.get("AUTOPLAY_OPEN_PANEL", "1") != "0":
             _cdp = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
