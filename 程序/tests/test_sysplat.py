@@ -65,6 +65,35 @@ def main():
         except Exception:
             pass
 
+    # ---- 浏览器启动参数：必须带"别把被遮挡的窗口当后台"的那几个开关 ----
+    # 少了 WebContentsOcclusion，macOS 上视频被别的窗口挡住就会冻住不动
+    # （2026-10-25 按 [卡死] 现场 + Chromium 源码定位）。
+    calls2 = []
+
+    def fake_popen(args, **kw):
+        calls2.append(list(args))
+
+        class R(object):
+            returncode = 0
+
+        return R()
+
+    real_popen = sysplat.subprocess.Popen
+    try:
+        sysplat.subprocess.Popen = fake_popen
+        sysplat.launch_browser("https://example.com/", port=9222, exe="/bin/echo")
+    finally:
+        sysplat.subprocess.Popen = real_popen
+    joined = " ".join(calls2[0]) if calls2 else ""
+    check("启动参数含 WebContentsOcclusion(macOS 遮挡判定)",
+          "WebContentsOcclusion" in joined, joined[-160:])
+    check("启动参数含 CalculateNativeWinOcclusion(Windows 同款)",
+          "CalculateNativeWinOcclusion" in joined)
+    check("启动参数含 --disable-backgrounding-occluded-windows",
+          "--disable-backgrounding-occluded-windows" in joined)
+    check("启动参数含 --disable-renderer-backgrounding",
+          "--disable-renderer-backgrounding" in joined)
+
     print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL
                          else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))
     return 0 if not FAIL else 1

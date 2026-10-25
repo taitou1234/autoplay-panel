@@ -395,9 +395,12 @@ def launch_browser(url, port=9222, profile=None, exe=None, size=None):
     # 13 寸 MacBook 逻辑分辨率约 1440×900，给 1360×860 才不会顶到屏幕边缘
     size = size or os.environ.get("AUTOPLAY_WINDOW", "1360,860")
     # 这几个开关是"卡死"的根治手段：窗口被别的窗口挡住（你在干别的事）时，
-    # Chromium 会把被遮挡的渲染进程降频、甚至挂起媒体解码，表现就是视频时间轴
-    # 停在某一秒不动，页面里暂停/播放/seek 全都没反应，只能重开窗口
-    # （2026-10-25 按 driver.log 的 [卡死] 现场定位）。
+    # Chromium 会把被遮挡的网页当成"后台"——停渲染、降定时器频率、把
+    # visibilityState 翻成 hidden，学习通一看到就暂停并停止上报，时间轴直接冻在某一秒
+    # （2026-10-25 按 driver.log 的 [卡死] 现场 + Chromium 源码定位）。
+    #   · WebContentsOcclusion：macOS 上默认开启的遮挡判定（关掉=被挡住也当可见）
+    #   · CalculateNativeWinOcclusion：Windows 上对应的开关，名字不同，两个都带上
+    #   · 另外三个是"被遮挡/后台别降频"的老牌开关，配合使用
     args = [exe, "--remote-debugging-port=%d" % port,
             "--user-data-dir=%s" % profile,
             "--window-size=%s" % size,
@@ -406,7 +409,7 @@ def launch_browser(url, port=9222, profile=None, exe=None, size=None):
             "--disable-background-timer-throttling",
             "--disable-backgrounding-occluded-windows",
             "--disable-renderer-backgrounding",
-            "--disable-features=Translate,CalculateNativeWinOcclusion", url]
+            "--disable-features=Translate,WebContentsOcclusion,CalculateNativeWinOcclusion", url]
     kw = {}
     if IS_WIN:
         kw["creationflags"] = 0x00000008  # DETACHED_PROCESS
