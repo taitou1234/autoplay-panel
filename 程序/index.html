@@ -639,6 +639,198 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
 
 /* 5) 触控目标：底部两个辅按钮在手机宽下只有 38px，按不到 */
 @media (max-width:520px){.chip{height:44px}}
+
+/* ============================================================
+   按功能分区重排版（2026-10-26 重写，不是打补丁）
+   之前的错：只换圆角/字号/色值，骨架还是"两张大卡"，所以越改越不像。
+   Codex / ChatGPT 的观感来自结构：
+     · 侧栏是纯色块（无边框、无圆角分隔），只靠 hover/选中亮度区分
+     · 主区内容直接铺在窗口底色上，层级靠背景色差，不靠框
+     · 操作单独成条（composer 式），不混在状态里
+   分区：① 顶栏全局 ② 横幅提醒 ③ 左：导航/设置 ④ 右：当前任务 + 工作区 ⑤ 底：操作
+   ============================================================ */
+
+:root{
+  color-scheme:dark;
+  --bg:#0d0e11;
+  --side:#0f0f0f;
+  --card:#16181c;
+  --row:#1e2126;
+  --row-hover:#24282e;
+  --line:rgba(255,255,255,.07);
+  --line-strong:rgba(255,255,255,.13);
+  --fg:#f2f3f5;
+  --fg-2:#a8adb5;
+  --fg-3:#7a808a;
+  --ok:#3fb950; --warn:#d29922; --err:#f85149; --info:#339cff;
+  --cta-bg:#f2f3f5; --cta-fg:#0d0e11;
+  --r-xl:12px; --r-lg:8px; --r-md:6px; --r-full:999px;
+  --mo:.15s cubic-bezier(.4,0,.2,1);
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --bg:#f9f9f9; --side:#f3f3f3; --card:#ffffff; --row:#f6f6f6; --row-hover:#ececec;
+  --line:rgba(13,13,13,.10); --line-strong:rgba(13,13,13,.16);
+  --fg:#0d0d0d; --fg-2:#5d5d5d; --fg-3:#8f8f8f;
+  --ok:#00a240; --warn:#b9480d; --err:#e02e2a; --info:#0169cc;
+  --cta-bg:#0d0d0d; --cta-fg:#ffffff;
+}
+
+/* ---------- ① 顶栏 ---------- */
+.masthead{
+  display:flex;align-items:center;gap:10px;
+  height:48px;padding:0 4px;flex:none;
+  border-bottom:1px solid var(--line);
+}
+.masthead .mtitle{font-size:14px;font-weight:600;color:var(--fg)}
+.masthead .link{font-size:12.5px;color:var(--fg-3)}
+.masthead .ver{font-size:12px;color:var(--fg-3)}
+.masthead .icon-btn{width:30px;height:30px;border-radius:8px;background:transparent;border-color:transparent}
+
+/* ---------- ③ 侧栏：纯色块，无边框无圆角分隔 ---------- */
+.sidebar{
+  display:flex;flex-direction:column;min-height:0;
+  background:var(--side);border-radius:12px;padding:12px 10px;gap:14px;
+}
+.sg{display:flex;flex-direction:column;min-height:0}
+.sgcap{font-size:11px;color:var(--fg-3);padding:0 8px;margin-bottom:8px;flex:none}
+.sgmain{flex:1;min-height:0}
+.cnav{list-style:none;margin:0;padding:0;overflow-y:auto;min-height:0;flex:1;
+  display:flex;flex-direction:column;gap:2px;scrollbar-width:thin}
+.cnav::-webkit-scrollbar{width:6px}
+.cnav::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
+.cnav-i{
+  display:flex;align-items:center;gap:8px;
+  padding:7px 8px;border-radius:8px;cursor:pointer;min-width:0;
+  font-size:12.5px;color:var(--fg-2);
+  transition:background var(--mo),color var(--mo);
+}
+.cnav-i:hover{background:rgba(255,255,255,.05);color:var(--fg)}
+.cnav-i.on{background:var(--row);color:var(--fg);font-weight:500}
+.cnav-i .cdot{width:6px;height:6px;border-radius:50%;background:var(--fg-3);flex:none}
+.cnav-i.on .cdot{background:var(--ok)}
+.cnav-i .cn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cnav-i .cnum{font-size:11px;color:var(--fg-3);font-variant-numeric:tabular-nums;flex:none}
+.sgend{flex:none;gap:2px}
+.sbtn{
+  display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;
+  padding:8px;border:0;background:transparent;border-radius:8px;cursor:pointer;
+  font-family:inherit;font-size:12.5px;color:var(--fg-2);text-align:left;
+  transition:background var(--mo),color var(--mo);
+}
+.sbtn:hover{background:rgba(255,255,255,.05);color:var(--fg)}
+.sbtn small{font-size:11px;color:var(--fg-3);flex:none}
+.sbtn.on small{color:var(--ok)}
+.sbtn.warn small{color:var(--warn)}
+html[data-theme="light"] .sbtn:hover,html[data-theme="light"] .cnav-i:hover{background:rgba(13,13,13,.05)}
+
+/* ---------- ④ 主区：面板去框，靠色差分层 ---------- */
+.panel{background:var(--card);border:0;box-shadow:none;border-radius:12px;padding:16px}
+.hero{display:flex;flex-direction:column;overflow-y:auto;min-height:0}
+.hero::-webkit-scrollbar{width:6px}
+.hero::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
+.detail{min-height:0}
+
+.h-course span{font-size:12.5px;color:var(--fg-3)}
+.h-title{font-size:19px;line-height:1.35;margin-top:4px;text-wrap:balance}
+.bigtrack{height:5px;margin-top:14px;background:var(--line);border-radius:3px}
+.h-num b{font-size:28px;letter-spacing:-.01em}
+.h-stats{font-size:12.5px;border-top-color:var(--line)}
+.pill{height:28px;background:var(--row);border-color:transparent;border-radius:999px;font-size:12.5px}
+.h-events{border-top-color:var(--line)}
+.he-item{font-size:12.5px}
+
+.dtabs{background:var(--row);border-color:transparent;border-radius:8px;padding:2px;gap:2px;height:34px}
+.dtabs button{border-radius:6px;height:30px;font-size:13px}
+.dtabs button.on{background:var(--card);font-weight:500}
+.row{background:transparent;border-color:transparent;border-radius:8px;padding:9px 12px}
+.row:hover{background:var(--row)}
+.row .ico{background:var(--card);border-color:var(--line);border-radius:8px}
+.drows{gap:2px}
+
+/* ---------- 提醒：横幅通栏 ---------- */
+#oldBar{background:transparent;box-shadow:0 0 0 1px var(--line-strong) inset;
+  color:var(--fg-2);border-radius:8px;padding:10px 14px;font-size:13px}
+.alert-top{border:0;border-radius:10px;padding:12px 14px;font-size:13px;
+  background:rgba(248,81,73,.10);box-shadow:0 0 0 1px rgba(248,81,73,.32) inset;color:#ff7b72}
+.alert-bar{border:0;border-radius:10px;padding:11px 14px;font-size:13px}
+.alert-bar.warn{background:rgba(210,153,34,.10);box-shadow:0 0 0 1px rgba(210,153,34,.32) inset;color:#e3b341}
+.alert-bar.err{background:rgba(248,81,73,.10);box-shadow:0 0 0 1px rgba(248,81,73,.32) inset;color:#ff7b72}
+.alert-bar.info{background:var(--row);box-shadow:0 0 0 1px var(--line-strong) inset;color:var(--fg-2)}
+.jump{border-radius:6px;padding:4px 8px;font-size:12.5px;text-decoration:none}
+.jump:hover{background:rgba(255,255,255,.07)}
+
+/* ---------- ⑤ 操作条：composer 式 ---------- */
+.ctrlbar{
+  display:flex;align-items:center;gap:10px;flex:none;
+  background:var(--card);border-radius:16px;padding:10px 12px;
+}
+.ctrlbar .cta{margin-top:0;width:auto;flex:1;height:40px;border-radius:8px;font-size:14px}
+.ctrlbar .chips{margin-top:0;gap:8px;flex:none}
+.ctrlbar .chip{height:40px;padding:0 14px;border-radius:8px}
+
+/* ---------- 栅格：按功能分区 ---------- */
+@media (min-width:900px){
+  .app{
+    display:grid;
+    grid-template-columns:256px minmax(0,1fr);
+    grid-template-rows:auto minmax(0,1fr) auto;
+    grid-template-areas:"top top" "side work" "ctrl ctrl";
+    column-gap:14px;row-gap:0;
+    height:calc(100dvh - 4px);
+    padding:0 clamp(12px,2vw,24px) 0;
+    max-width:1440px;
+  }
+  .masthead{grid-area:top}
+  .sidebar{grid-area:side;margin:10px 0;min-height:0}
+  /* 主区左右并排：左＝当前任务与控制，右＝课程/任务/日志/风险工作区 */
+  .grid{grid-area:work;display:grid;
+    grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);
+    gap:14px;min-height:0;height:auto !important;margin:10px 0}
+  .ctrlbar{grid-area:ctrl;margin:10px 0 12px}
+}
+@media (max-width:899px){
+  .sidebar{display:none}
+  .ctrlbar{margin-bottom:12px}
+  .app{max-width:1440px}
+}
+@media (max-width:520px){
+  .ctrlbar{flex-wrap:wrap}
+  .ctrlbar .cta{flex:1 1 100%}
+  .ctrlbar .chips{flex:1 1 100%}
+  .ctrlbar .chip{flex:1}
+}
+
+/* ---------- 弹窗（Apps SDK Modal：遮罩 + 居中面板 + 标题/描述/清单/操作） ---------- */
+.dlg{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:24px}
+.dlg[hidden]{display:none}
+.dlg-scrim{position:absolute;inset:0;background:rgba(0,0,0,.55)}
+.dlg-box{
+  position:relative;width:min(420px,100%);max-height:82dvh;overflow-y:auto;
+  background:var(--card);border:0;border-radius:16px;padding:20px;
+  box-shadow:0 24px 48px -20px rgba(0,0,0,.7);
+}
+.dlg-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.dlg-head b{font-size:16px;font-weight:600;color:var(--fg);flex:1}
+.dlg-head .icon-btn{width:28px;height:28px;border-radius:8px;background:transparent;border-color:transparent}
+.dlg-desc{margin:0;font-size:13px;line-height:1.6;color:var(--fg-2);text-wrap:pretty}
+.dlg-list{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.dlg-list li{
+  display:flex;align-items:center;gap:10px;
+  background:var(--row);border-radius:8px;padding:9px 12px;font-size:13px;color:var(--fg);min-width:0;
+}
+.dlg-list .on{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dlg-list .sz{font-size:12px;color:var(--fg-3);font-variant-numeric:tabular-nums;flex:none}
+.dlg-foot{display:flex;gap:8px;margin-top:18px}
+.dlg-foot .btn-ghost,.dlg-foot .btn-main{
+  height:38px;padding:0 16px;border-radius:8px;font-family:inherit;font-size:13.5px;
+  font-weight:500;cursor:pointer;transition:opacity var(--mo),background var(--mo);
+}
+.dlg-foot .btn-ghost{flex:1;background:var(--row);border:0;color:var(--fg-2)}
+.dlg-foot .btn-ghost:hover{color:var(--fg)}
+.dlg-foot .btn-main{flex:1;background:var(--cta-bg);color:var(--cta-fg);border:0}
+.dlg-foot .btn-main:hover{opacity:.88}
+.dlg-foot .btn-main:disabled{background:var(--row);color:var(--fg-3);cursor:default}
 </style>
 </head>
 <body data-boot>
@@ -653,15 +845,24 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
     </button>
   </div>
 
-  <div class="grid">
 
-    <!-- 旧版提醒条：扫到才出现，删不删由人点（检测逻辑在 cleanup.py） -->
-    <div class="alert-bar" id="oldBar" hidden>
-      <span class="aico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v5"/><line x1="12" x2="12.01" y1="15.5" y2="16"/></svg></span>
-      <span id="oldTxt"></span>
-      <button class="jump" id="oldClear">移到废纸篓</button>
-      <button class="jump" id="oldKeep">先留着</button>
+  <aside class="sidebar">
+    <div class="sg sgmain">
+      <div class="sgcap">课程</div>
+      <ul class="cnav" id="courseNav"></ul>
     </div>
+    <div class="sg sgend">
+      <div class="sgcap">设置</div>
+      <button class="sbtn" id="btnNotify" title="设置手机通知">
+        <span class="sbt" id="notifyName">手机通知</span><small id="notifySub">未设置</small>
+      </button>
+      <button class="sbtn" id="btnSet" title="倍速 / 声音 / 节奏 / 完成后的行为">
+        <span class="sbt">刷课偏好</span><small id="setSub">默认</small>
+      </button>
+    </div>
+  </aside>
+
+  <div class="grid">
 
     <!-- 直观层：现状大卡 -->
     <section class="panel hero" id="pane-hero">
@@ -696,15 +897,6 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
       <div class="prow" id="pills"><span class="cap">平台</span></div>
       <div class="prow" id="tabrow" hidden><span class="cap">标签</span></div>
       <div class="prow scnrow" id="scns"><span class="cap">不顺利时</span></div>
-      <div class="prow" id="notifyRow"><span class="cap">设置</span>
-        <button class="pill" id="btnNotify" title="设置手机通知">
-          <i></i><b id="notifyName">手机通知</b><small id="notifySub">点此设置</small>
-        </button>
-        <button class="pill" id="btnSet" title="倍速 / 声音 / 节奏 / 完成后的行为">
-          <i></i><b>刷课偏好</b><small id="setSub">默认</small>
-        </button>
-      </div>
-
       <div class="h-events" id="hEvents" hidden>
         <div class="he-head">最近动作</div>
         <ul class="he-list" id="heList"></ul>
@@ -722,10 +914,8 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
         <button class="jump" id="alertJump" hidden>去看</button>
       </div>
 
-      <!-- 风控一行：只记账不干预；有记录才出现 -->
-      <button class="cta" id="btnPrimary">开始刷课</button>
-      <div class="chips" id="chips"></div>
     </section>
+
 
     <!-- 详细层：分页下钻 -->
     <section class="panel detail" id="pane-detail">
@@ -748,6 +938,30 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
 
   </div>
 
+  <!-- 操作层：按钮单独成条，不再混在状态卡里 -->
+  <div class="ctrlbar">
+    <button class="cta" id="btnPrimary">开始刷课</button>
+    <div class="chips" id="chips"></div>
+  </div>
+
+</div>
+
+<div id="oldDlg" class="dlg" hidden>
+  <div class="dlg-scrim" id="oldScrim"></div>
+  <div class="dlg-box" role="dialog" aria-modal="true" aria-labelledby="oldDlgTitle">
+    <div class="dlg-head">
+      <b id="oldDlgTitle">发现旧版安装文件</b>
+      <button class="icon-btn" id="oldX" title="关掉">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <p class="dlg-desc" id="oldTxt"></p>
+    <ul class="dlg-list" id="oldList"></ul>
+    <div class="dlg-foot">
+      <button class="btn-ghost" id="oldKeep">先留着</button>
+      <button class="btn-main" id="oldClear">移到废纸篓</button>
+    </div>
+  </div>
 </div>
 
 <div id="nDlg" class="ndlg" hidden>
@@ -1531,6 +1745,30 @@ function renderHero(S){
   if ($('#mastLink').innerHTML !== mastHtml) $('#mastLink').innerHTML = mastHtml;
   document.title = P.name + '挂机 · 挂机台';
   renderTabs(S);
+  renderCourseNav();
+}
+
+/* 侧栏课程导航：和课程页签共用 COURSES 这一份数据，
+   点一下直接下钻到那门课的小节。选中态就是"正在刷的那门"。 */
+function renderCourseNav(){
+  const ul = $('#courseNav');
+  if (!ul) return;
+  const sig = 'nav|' + COURSES.map(x => String(x.id||'') + ':' + (x.done||0) + ':' + (x.total||0)
+    + ':' + (x.plat === cur && x.name === RUNNING_COURSE[cur] ? 'r' : '')).join('.');
+  if (ul.dataset.sig === sig) return;
+  ul.dataset.sig = sig;
+  ul.innerHTML = '';
+  COURSES.forEach(x=>{
+    const isRun = x.plat === cur && x.name === RUNNING_COURSE[cur];
+    const li = document.createElement('li');
+    li.className = 'cnav-i' + (isRun ? ' on' : '');
+    li.innerHTML = '<i class="cdot"></i><span class="cn"></span><span class="cnum"></span>';
+    li.querySelector('.cn').textContent = x.name || '课程';
+    li.querySelector('.cnum').textContent = x.total ? (Math.round((x.done||0)/x.total*100) + '%') : '';
+    li.title = (x.name||'') + (x.total ? ' · 已刷 ' + (x.done||0) + '/' + x.total + ' 节' : '');
+    li.onclick = ()=>{ selCourse = x; dTab = 'course'; renderDetail(); };
+    ul.appendChild(li);
+  });
 }
 
 /* ------------------------------------------------------------
@@ -2236,23 +2474,31 @@ function humanOld(it){
   return ((it.kind === 'folder') ? '目录 ' : '压缩包 ') + (it.name || '') + ' ' + fmtMB(it.size);
 }
 function renderOld(items){
-  const bar = $('#oldBar');
-  if (!bar) return;
+  const dlg = $('#oldDlg');
+  if (!dlg) return;
   const sig = (items && items.length) ? items.map(i => i.name).join('¦') : '';
-  if (!sig || (sessionStorage.getItem('oldKeep') === sig)){
-    bar.hidden = true;
-    return;
-  }
+  if (!sig || (sessionStorage.getItem('oldKeep') === sig)){ dlg.hidden = true; return; }
   OLD_SIG = sig;
-  $('#oldTxt').textContent = '发现 ' + items.length + ' 个旧版：' +
-    items.map(humanOld).join('、') + ' —— 留着也不碍事，想腾地方就移到废纸篓（能捞回来）。';
-  bar.hidden = false;
+  $('#oldTxt').textContent = '这些是以前留下的旧安装包，留着不影响刷课。'
+    + '要腾空间就移到废纸篓，随时能捞回来。';
+  const ul = $('#oldList');
+  if (ul){
+    ul.innerHTML = '';
+    items.forEach(it=>{
+      const li = document.createElement('li');
+      li.innerHTML = '<span class="on"></span><span class="sz"></span>';
+      li.querySelector('.on').textContent = it.name;
+      li.querySelector('.sz').textContent = fmtMB(it.size);
+      ul.appendChild(li);
+    });
+  }
+  dlg.hidden = false;
 }
 $('#oldClear').onclick = async ()=>{
   const names = OLD_SIG.split('¦');
   if (!names.length) return;
   const b = $('#oldClear');
-  b.textContent = '移入中…';
+  b.textContent = '移入中…'; b.disabled = true;
   try{
     const j = await (await fetch('/cleanup/delete', {method:'POST',
       headers:{'Content-Type':'application/json'},
@@ -2261,12 +2507,24 @@ $('#oldClear').onclick = async ()=>{
     else toast('没删成：' + ((j && j.msg) || '未知原因'));
   }catch(e){ toast('没删成 · 看板服务还没响应'); }
   b.textContent = '移到废纸篓';
+  b.disabled = false;
+  closeOld();
   renderOld(await scanOld());
 };
-$('#oldKeep').onclick = ()=>{
-  sessionStorage.setItem('oldKeep', OLD_SIG);
-  $('#oldBar').hidden = true;
-};
+function closeOld(){
+  const d = $('#oldDlg');
+  if (d) d.hidden = true;
+}
+/* 「先留着」和右上角 × 都算"这次不处理"，记到 sessionStorage ——
+   否则每 3 秒轮询一次就会反复弹出来，比横幅还烦 */
+$('#oldKeep').onclick = ()=>{ sessionStorage.setItem('oldKeep', OLD_SIG); closeOld(); };
+$('#oldX').onclick = ()=>{ sessionStorage.setItem('oldKeep', OLD_SIG); closeOld(); };
+$('#oldScrim').onclick = ()=>{ sessionStorage.setItem('oldKeep', OLD_SIG); closeOld(); };
+addEventListener('keydown', e=>{
+  if (e.key === 'Escape' && $('#oldDlg') && !$('#oldDlg').hidden){
+    sessionStorage.setItem('oldKeep', OLD_SIG); closeOld();
+  }
+});
 
 $('#sSave').onclick = async ()=>{
   const st = $('#sStat');
@@ -2285,7 +2543,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.6.1';
+const VER = '1.7.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
