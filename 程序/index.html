@@ -353,6 +353,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 
 /* 任务页过滤小条：全部 / 要人工 / 失败 */
 .tfbar{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 8px}
+.tfbar[hidden]{display:none}
 .tfbar button{height:27px;padding:0 13px;border-radius:99px;border:1px solid var(--line);
   background:transparent;color:var(--fg-2);font-size:12px;font-weight:500;
   transition:color .15s,border-color .15s,background .15s}
@@ -434,6 +435,12 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
   font-variant-numeric:tabular-nums;flex:none}
 .chap-hd .chx{font-size:10px;line-height:16px;color:var(--warn);flex:none;
   border:1px solid rgba(210,153,34,.4);border-radius:999px;padding:0 7px}
+/* 章节级标记：已完成 / 要人工 / 失败 */
+.chap-hd .chb{font-size:10px;line-height:16px;border-radius:999px;padding:0 7px;flex:none}
+.chap-hd .chb.ok{color:var(--ok);background:rgba(63,185,80,.12)}
+.chap-hd .chb.manual{color:var(--warn);background:rgba(210,153,34,.14)}
+.chap-hd .chb.fail{color:var(--err);background:rgba(248,81,73,.12)}
+.chap-hd.all-done .chc{color:var(--ok)}
 @media (prefers-reduced-motion:reduce){.chap-hd .chchev{transition:none}}
 /* 任务栏的课程分组标题:平台色点 + 课名 + 该课计数 */
 .grphd{justify-content:space-between;background:transparent;border:0;padding:14px 8px 2px;
@@ -813,13 +820,51 @@ html[data-theme="light"] .sbtn:hover,html[data-theme="light"] .cnav-i:hover{back
 .h-events{border-top-color:var(--line)}
 .he-item{font-size:12px}
 
-.dtabs{background:var(--row);border-color:transparent;border-radius:8px;padding:2px;gap:2px;height:34px}
-.dtabs button{border-radius:6px;height:30px;font-size:13px}
-.dtabs button.on{background:var(--card);font-weight:500}
+/* 页签：滑块式分段控件（选中底由 .dtab-ind 滑动，不靠每个按钮自己填色） */
+.dtabs{position:relative;background:var(--row);border:0;border-radius:9px;padding:3px;gap:2px;
+  height:36px}
+.dtabs button{position:relative;z-index:1;background:transparent;border-radius:7px;height:30px;
+  font-size:13px;transition:color var(--mo)}
+.dtabs button.on{background:transparent;color:var(--fg);font-weight:600}
+.dtabs button:active{transform:scale(.98)}
+.dtab-ind{position:absolute;left:0;top:3px;height:30px;width:0;border-radius:7px;z-index:0;
+  background:var(--row-hover);box-shadow:0 1px 2px rgba(0,0,0,.35);
+  transition:transform .2s var(--ease),width .2s var(--ease),opacity var(--mo);
+  opacity:0;pointer-events:none}
+html[data-theme="light"] .dtab-ind{background:#fff;
+  box-shadow:0 1px 3px rgba(16,19,23,.14),0 0 0 1px var(--line)}
+
+/* 任务过滤条：跟页签同一档控件圆角，不再是半高胶囊 */
+.tfbar{margin:8px 0 6px;gap:5px}
+.tfbar button{height:28px;border-radius:7px;font-size:12px}
+.tfbar button.on{background:var(--card);border-color:var(--line);color:var(--fg);font-weight:500}
+.tfbar select{height:28px;border-radius:7px}
+.dlead{margin-top:9px}
+
+/* 右栏卡片的内部分区：列表行更轻，章节头吸在顶部 */
 .row{background:transparent;border-color:transparent;border-radius:8px;padding:9px 12px}
 .row:hover{background:var(--row)}
 .row .ico{background:var(--card);border-color:var(--line);border-radius:8px}
 .drows{gap:2px}
+.dfoot .ctaGhost{height:38px;border-radius:8px}
+
+/* 日志：时间轴一行一条，发丝线分隔 + 左侧状态点，不再一排小卡片 */
+.log .row{padding:9px 8px;gap:9px;align-items:flex-start;border-radius:0;box-shadow:none;
+  border-bottom:1px solid var(--line)}
+.log .row:last-child{border-bottom:0}
+.log .row:hover{background:var(--row);border-radius:8px}
+.log .row::before{content:"";flex:none;width:5px;height:5px;border-radius:50%;
+  background:var(--fg-3);margin-top:7px}
+.log .row.lv-ok::before{background:var(--ok)}
+.log .row.lv-warn::before{background:var(--warn)}
+.log .row.lv-err::before{background:var(--err)}
+.log .th{width:58px;font-variant-numeric:tabular-nums;font-size:12px;line-height:19px}
+.log .tt{font-size:13px;line-height:19px;white-space:normal;overflow:visible;
+  text-overflow:clip;color:var(--fg-2)}
+
+/* 章节头吸顶：长列表往下滚也知道自己在第几章 */
+.chap-hd{position:sticky;top:0;z-index:3;background:var(--card)}
+.chap-hd.closed{margin-top:2px}
 
 /* ---------- 提醒：横幅通栏 ---------- */
 #oldBar{background:transparent;box-shadow:0 0 0 1px var(--line-strong) inset;
@@ -924,17 +969,26 @@ html[data-theme="light"] .dlg-box{box-shadow:0 24px 48px -24px rgba(16,19,23,.35
 @keyframes panelIn{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
 @keyframes alertIn{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 @keyframes listIn{from{opacity:.55;transform:translateY(2px)}to{opacity:1;transform:none}}
+/* 切页签：内容从右边/左边轻轻滑进来（方向跟着页签的左右顺序走） */
+@keyframes tabInNext{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+@keyframes tabInPrev{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:none}}
+/* 展开章节：这一章的条目按顺序落下来 */
+@keyframes chapRowIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 .dlg:not([hidden]) .dlg-scrim{animation:scrimIn .15s var(--ease) both}
 .dlg:not([hidden]) .dlg-box{animation:panelIn .16s var(--ease) both}
 .ndlg:not([hidden]){animation:scrimIn .15s var(--ease) both}
 .ndlg:not([hidden]) .nbox{animation:panelIn .16s var(--ease) both}
 .alert-top:not([hidden]),.alert-bar:not([hidden]){animation:alertIn .18s var(--ease) both}
-/* 切换页签时列表轻轻落下；轮询重画不播（只在 setDT 里加一次 .swap） */
-.drows.swap{animation:listIn .16s var(--ease) both}
+/* 切换页签时列表滑入；轮询重画不播（只在 setDT/点课程时加一次 .swap） */
+.drows.swap{animation:tabInNext .18s var(--ease) both}
+.drows.swap.back{animation-name:tabInPrev}
+.dlead.swap{animation:tabInNext .18s var(--ease) both}
+#dList .row.chap-in{animation:chapRowIn .2s var(--ease) both}
 @media (prefers-reduced-motion:reduce){
   .dlg:not([hidden]) .dlg-scrim,.dlg:not([hidden]) .dlg-box,
   .ndlg:not([hidden]),.ndlg:not([hidden]) .nbox,
-  .alert-top:not([hidden]),.alert-bar:not([hidden]),.drows.swap{animation:none}
+  .alert-top:not([hidden]),.alert-bar:not([hidden]),
+  .drows.swap,.dlead.swap,#dList .row.chap-in,.dtab-ind{animation:none;transition:none}
 }
 
 /* ---------- 轻提示：浮在操作条上方，别压住按钮 ---------- */
@@ -1038,6 +1092,7 @@ html[data-theme="light"] .dlg-box{box-shadow:0 24px 48px -24px rgba(16,19,23,.35
     <!-- 详细层：分页下钻 -->
     <section class="panel detail" id="pane-detail">
       <nav class="dtabs" id="dtabs">
+        <span class="dtab-ind" id="dtInd" aria-hidden="true"></span>
         <button class="on" data-dt="courses">课程</button>
         <button data-dt="tasks">任务<span class="bdg" id="tBdg" hidden>0</span></button>
         <button data-dt="logs">日志</button>
@@ -1941,6 +1996,10 @@ function openCourse(x){
   autoPickedCourse = false;
   syncTabOn();
   renderDetail();
+  const dl = $('#dList');
+  if (dl) dl.scrollTop = 0;
+  animTabList('');
+  syncTabIndicator();
 }
 function navNeedsBrush(x){
   if (x.ptCounted === true) return (x.ptPct || 0) < 100;   // 刷满了就不用刷
@@ -2141,19 +2200,39 @@ function chapOpen(ownerKey, ch, defOpen){
 }
 function chapToggle(ownerKey, ch, defOpen){
   const k = ownerKey + '|' + ch;
-  chapTouched.set(k, !chapOpen(ownerKey, ch, defOpen));
+  const wasOpen = chapOpen(ownerKey, ch, defOpen);
+  chapTouched.set(k, !wasOpen);
   const ul = $('#dList');
   if (ul) ul.dataset.sig = '';
   renderDetail();
+  /* 展开时这一章的条目按顺序落下来；收起是即时收起，不做假动画 */
+  if (!wasOpen){
+    const rows = [...document.querySelectorAll('#dList li[data-chap="' + ch + '"]')];
+    rows.slice(0, 16).forEach((li, i)=>{
+      if (!li.classList.contains('chap-in')){
+        li.classList.add('chap-in');
+        li.style.animationDelay = (i * 16) + 'ms';
+      }
+    });
+  }
 }
-function chapHeadEl(ownerKey, ch, doneN, totalN, defOpen, extra, unit){
+function chapHeadEl(ownerKey, ch, doneN, totalN, defOpen, extra, unit, flags){
   const open = chapOpen(ownerKey, ch, defOpen);
+  const allDone = !!(flags && flags.allDone);
+  const manualN = (flags && flags.manual) || 0;
+  const failN = (flags && flags.failed) || 0;
   const li = document.createElement('li');
-  li.className = 'row ghost chap-hd' + (open ? '' : ' closed');
+  li.className = 'row ghost chap-hd' + (open ? '' : ' closed') + (allDone ? ' all-done' : '');
   li.innerHTML = '<span class="chchev">' + svgOf('next', 12) + '</span>'
-    + '<span class="cht"></span><span class="chc"></span>'
+    + '<span class="cht"></span>'
+    + '<span class="chc"></span>'
+    + (manualN ? '<span class="chb manual"></span>' : '')
+    + (failN ? '<span class="chb fail"></span>' : '')
+    + (allDone && !manualN && !failN ? '<span class="chb ok">已完成</span>' : '')
     + (extra ? '<span class="chx"></span>' : '');
   li.querySelector('.cht').textContent = ch ? ('第 ' + ch + ' 章') : '其他';
+  if (manualN) li.querySelector('.chb.manual').textContent = '要人工 ' + manualN;
+  if (failN) li.querySelector('.chb.fail').textContent = '失败 ' + failN;
   li.querySelector('.chc').textContent = doneN + ' / ' + totalN + ' ' + (unit || '节');
   if (extra) li.querySelector('.chx').textContent = extra;
   li.title = open ? '收起这一章' : '展开这一章';
@@ -2177,6 +2256,8 @@ function renderDetail(){
       ((x.plat===cur && x.name===RUNNING_COURSE[x.plat]) ? 'r' : '')).join('.');
   } else if (dTab === 'course' && selCourse){
     sig += '|c' + String(selCourse.id) + '|' +
+      (selCourse.ptPct==null?'':selCourse.ptPct) + ':' +
+      (selCourse.ptCounted==null?'?':(selCourse.ptCounted?1:0)) + '|' +
       JSON.stringify(MODE==='live' ? realSections(selCourse) : fakeSections(selCourse));
   } else if (dTab === 'tasks'){
     const tg = (S.s.task_groups||[]).length ? S.s.task_groups
@@ -2191,6 +2272,8 @@ function renderDetail(){
   if (ul.dataset.sig === sig) return;
   ul.dataset.sig = sig;
   ul.innerHTML = '';
+  /* 日志页走时间轴样式（.log .row），别的页签恢复普通列表行 */
+  ul.classList.toggle('log', dTab === 'logs');
 
   if (dTab === 'courses'){
     $('#dLead').textContent = COURSES.length + ' 门课 · ' +
@@ -2292,14 +2375,18 @@ function renderDetail(){
     const ownerKey = 's:' + String(c.id || c.name || '');
     chapters.forEach((chp, chIdx)=>{
       const doneN = chp.rows.filter(t=>t.state==='done').length;
-      const hasFail = chp.rows.some(t=>t.state==='failed');
+      const manualN = chp.rows.filter(t=>t.state==='manual').length;
+      const failN = chp.rows.filter(t=>t.state==='failed').length;
+      const hasFail = failN > 0;
+      const allDone = chp.rows.length > 0 && doneN === chp.rows.length && isCurCourse;
       /* 当前课：开正在刷的那章（含失败的章）；看别的课：开第一章，其余点开 */
       const defOpen = chapters.length <= 1 ? true
         : (isCurCourse ? (chp.ch === curCh || hasFail || (!curCh && chIdx === 0))
                        : (chIdx === 0 || hasFail));
       if (chapters.length > 1){
         const h = chapHeadEl(ownerKey, chp.ch, doneN, chp.rows.length, defOpen,
-          chp.ch === curCh ? '现在这里' : '');
+          chp.ch === curCh ? '现在这里' : '', '节',
+          {allDone, manual: manualN, failed: failN});
         ul.appendChild(h.li);
         if (!h.open) return;
       }
@@ -2307,6 +2394,7 @@ function renderDetail(){
         const w = SEC_W[t.state] || ['待执行',''];
         const li = document.createElement('li');
         li.className = 'row';
+        li.dataset.chap = chp.ch;
         li.innerHTML =
           '<div class="ico">'+svgOf(t.state==='done'?'done':(t.state==='in_progress'?'prog':(t.state==='failed'?'x':'pend')))+'</div>' +
           '<div class="txt"><div class="t1"></div>' + (t.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
@@ -2380,9 +2468,16 @@ function renderDetail(){
       });
       tchaps.forEach(chp=>{
         const doneN = chp.rows.filter(x=>x.state==='done').length;
+        const manualN = chp.rows.filter(x=>x.state==='manual').length;
+        const failN = chp.rows.filter(x=>x.state==='failed').length;
+        const allDone = chp.rows.length > 0 && doneN === chp.rows.length;
         const hasNow = chp.rows.some(x=>x.state==='in_progress');
-        const h = chapHeadEl(tOwner, chp.ch, doneN, chp.rows.length, true,
-          hasNow ? '现在刷到这里' : '', '项');
+        const curChT = chapOf(g.current || '');
+        /* 刷到哪里就展开哪里：默认只开当前章（筛选时要人工/失败时全开，方便一次看完） */
+        const defOpen = !!want || hasNow || (!!curChT && chp.ch === curChT);
+        const h = chapHeadEl(tOwner, chp.ch, doneN, chp.rows.length, defOpen,
+          hasNow ? '现在刷到这里' : '', '项',
+          {allDone, manual: manualN, failed: failN});
         ul.appendChild(h.li);
         if (!h.open) return;
         chp.rows.forEach(x=>{
@@ -2391,6 +2486,7 @@ function renderDetail(){
                      ignored:['已忽略','']}[x.state] || ['待执行',''];
           const li = document.createElement('li');
           li.className = 'row';
+          li.dataset.chap = chp.ch;
           li.innerHTML =
             '<div class="ico">'+svgOf(x.state==='done'?'done':(x.state==='in_progress'?'prog':'pend'))+'</div>' +
             '<div class="txt"><div class="t1"></div>' + (x.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
@@ -2534,19 +2630,61 @@ function renderTF(S){
 function syncTabOn(){
   /* 「课程详情」视觉上属于「课程」页签（宽屏那个页签被隐藏了，窄屏仍亮着） */
   const active = (dTab === 'course') ? 'courses' : dTab;
-  [...$('#dtabs').children].forEach(x=>x.classList.toggle('on', x.dataset.dt===active));
+  [...$('#dtabs').children].forEach(x=>{
+    if (!x.dataset || !x.dataset.dt) return;
+    x.classList.toggle('on', x.dataset.dt===active);
+  });
+}
+/* 页签滑块：按可见按钮（宽屏会隐藏「课程」）算位置和宽度 */
+function visibleTabButtons(){
+  const bar = $('#dtabs');
+  return bar ? [...bar.querySelectorAll('button[data-dt]')].filter(b=>b.offsetParent !== null) : [];
+}
+function syncTabIndicator(){
+  const bar = $('#dtabs'), ind = $('#dtInd');
+  if (!bar || !ind) return;
+  const btns = visibleTabButtons();
+  if (!btns.length){ ind.style.opacity = '0'; return; }
+  const active = (dTab === 'course') ? 'courses' : dTab;
+  const hit = btns.find(b=>b.dataset.dt===active);
+  /* 宽屏看「课程详情」时「课程」页签是隐藏的，这时不该把滑块贴到别的页签上 */
+  if (!hit){ ind.style.opacity = '0'; return; }
+  ind.style.width = hit.offsetWidth + 'px';
+  ind.style.transform = 'translateX(' + hit.offsetLeft + 'px)';
+  ind.style.opacity = '1';
+}
+/* 列表切页动画：方向跟着页签从左到右的顺序走 */
+function animTabList(dir){
+  const dl = $('#dList');
+  const lead = $('#dLead');
+  if (lead && !lead.hidden){
+    lead.classList.remove('swap');
+    void lead.offsetWidth;
+    lead.classList.add('swap');
+  }
+  if (!dl || dl.hidden) return;
+  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  dl.classList.remove('swap', 'back');
+  void dl.offsetWidth;
+  if (reduce) return;
+  dl.classList.add('swap');
+  if (dir === 'back') dl.classList.add('back');
+}
+function tabPosOf(t){
+  const btns = visibleTabButtons();
+  const active = (t === 'course') ? 'courses' : t;
+  return btns.findIndex(b=>b.dataset.dt===active);
 }
 function setDT(t){
+  const oldPos = tabPosOf(dTab);
   dTab = t; selCourse = null;
   syncTabOn();
   renderDetail();
-  /* 切页签才播一次列表落场；别的路径重画不加 class，避免轮询闪 */
+  const newPos = tabPosOf(t);
+  animTabList(oldPos >= 0 && newPos >= 0 && newPos < oldPos ? 'back' : '');
   const dl = $('#dList');
-  if (dl && !dl.hidden){
-    dl.classList.remove('swap');
-    void dl.offsetWidth;
-    dl.classList.add('swap');
-  }
+  if (dl) dl.scrollTop = 0;
+  syncTabIndicator();
 }
 $('#dtabs').addEventListener('click',e=>{
   const b = e.target.closest('button[data-dt]');
@@ -2566,6 +2704,7 @@ function autoCourseOnWide(){
   dTab = 'course';
   autoPickedCourse = true;
   syncTabOn();
+  syncTabIndicator();
   return true;
 }
 /* 自动选中的课要跟着“当前在刷的那门”走（状态晚到一轮时也能纠正） */
@@ -2580,6 +2719,7 @@ function followRunningCourse(){
 addEventListener('resize', ()=>{
   if (autoCourseOnWide()) renderDetail();
   else if (V) syncTabOn();
+  syncTabIndicator();
 });
 
 /* ---------- 场景切换 ---------- */
@@ -2965,7 +3105,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.7.4';
+const VER = '1.7.5';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -2990,6 +3130,10 @@ async function loadVersion(){
   }
 }
 setTimeout(loadVersion, 1000);
+/* 页签滑块的初始位置（字体加载完再算一次，避免宽度差一两个像素） */
+setTimeout(syncTabIndicator, 0);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncTabIndicator);
+addEventListener('resize', syncTabIndicator);
 /* 调试/截图用：地址后面加 ?ntf=1 直接弹出通知设置 */
 if (location.search.indexOf('ntf=1') >= 0) setTimeout(openNotify, 1200);
 
@@ -3422,6 +3566,11 @@ async function liveLoop(){
   await loadSide();
   /* 读不到状态就别清列表：留着上一次的，比给一片空白强 */
   if (st) COURSES.splice(0, COURSES.length, ...liveCourses(st));
+  /* COURSES 每轮都是新对象：把选中的课重新指向新对象，否则右栏一直用旧数据（任务点/进度不更新） */
+  if (selCourse){
+    const fresh = COURSES.find(c=>String(c.id) === String(selCourse.id));
+    if (fresh) selCourse = fresh;
+  }
   /* 宽屏不需要「课程」列表页签，直接打开当前课的小节 */
   autoCourseOnWide() || followRunningCourse();
   V = {plat: cur, s: st || {running:false, needs_login:false, video:{exists:false},

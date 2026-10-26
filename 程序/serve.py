@@ -436,6 +436,16 @@ def _scan_course_progress():
                 if (((n or {}).get("result") or {}).get("value") or 0):
                     break
                 time.sleep(0.4)
+            # 课程卡先出来，「任务点进度」那行是异步补上去的。
+            # 太早读会把所有课都当成「没有任务点」—— 实测同一个页面 0.5s 读是 false、
+            # 等一秒多再读才是 32/48。所以这里等到至少出现一条进度为止。
+            for _ in range(16):
+                m = c.call("Runtime.evaluate",
+                           {"expression": "document.querySelectorAll('.course .btm-cover .fl.l-txt').length",
+                            "returnByValue": True})
+                if (((m or {}).get("result") or {}).get("value") or 0):
+                    break
+                time.sleep(0.4)
             rr = c.call("Runtime.evaluate",
                         {"expression": _PROGRESS_JS, "returnByValue": True})
             raw = ((rr or {}).get("result") or {}).get("value") or ""
@@ -447,6 +457,9 @@ def _scan_course_progress():
         items = json.loads(raw) if raw else []
         if not isinstance(items, list) or not items:
             raise RuntimeError("课程列表是空的（可能要重新登录学习通）")
+        if not any(it.get("counted") for it in items):
+            # 一条任务点进度都没读到：多半是页面还没渲染完，别拿这轮数据覆盖正确缓存
+            raise RuntimeError("任务点进度还没加载出来，稍后再试一次")
         return items
     finally:
         if tid:
