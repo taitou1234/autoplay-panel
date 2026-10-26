@@ -743,34 +743,54 @@ html[data-theme="light"]{
 .cnav::-webkit-scrollbar{width:6px}
 .cnav::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
 .cnav-i{
-  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
-  padding:7px 8px;border-radius:8px;cursor:pointer;min-width:0;
+  display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+  padding:8px 10px;border-radius:10px;cursor:pointer;min-width:0;
   font-size:13px;color:var(--fg-2);
-  transition:background var(--mo),color var(--mo);
+  transition:background var(--mo),color var(--mo),box-shadow var(--mo);
 }
 .cnav-i:hover{background:rgba(255,255,255,.05);color:var(--fg)}
-.cnav-i.on{background:var(--row);color:var(--fg);font-weight:500}
+.cnav-i.on{background:var(--row);color:var(--fg);
+  box-shadow:inset 0 0 0 1px var(--line-strong)}
+.cnav-i.sel{background:var(--row)}
 .cnav-i .cdot{width:6px;height:6px;border-radius:50%;background:var(--fg-3);flex:none;margin-top:1px}
-.cnav-i.on .cdot{background:var(--ok)}
-.cnav-i .cn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cnav-i .cnum{font-size:11px;color:var(--fg-3);font-variant-numeric:tabular-nums;flex:none}
-/* 每门课都带进度：名字 + 百分比，下面一条 3px 细条（只给有任务点的课画） */
-.cnav-i .cbar{display:block;flex:1 1 100%;height:3px;background:var(--line);
-  border-radius:2px;overflow:hidden;margin:1px 2px 0}
-.cnav-i .cbar > i{display:block;height:100%;background:var(--ok);border-radius:2px;
+.cnav-i.on .cdot{background:var(--ok);box-shadow:0 0 0 3px rgba(63,185,80,.13)}
+.cnav-i .cn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:13px;font-weight:500;letter-spacing:.1px}
+.cnav-i .cnum{font-size:12px;color:var(--fg-3);font-variant-numeric:tabular-nums;flex:none;
+  font-weight:500;letter-spacing:.2px}
+.cnav-i.on .cnum{color:var(--fg-2)}
+/* 每门课都带进度：名字 + 百分比，下面一条 4px 细条（只给有任务点的课画） */
+.cnav-i .cbar{display:block;flex:1 1 100%;height:4px;background:var(--line);
+  border-radius:3px;overflow:hidden;margin:3px 0 0}
+.cnav-i .cbar > i{display:block;height:100%;background:var(--ok);border-radius:3px;
   transition:width var(--mo)}
 /* 摘要不截断、不缩影号：放不下就换行，宁可两行也别出现“…” */
-.cnav-i .cdet{display:none;flex:1 1 100%;font-size:11px;line-height:16px;color:var(--fg-3);
-  margin-top:1px;white-space:normal;overflow:visible;text-overflow:clip}
+.cnav-i .cdet{display:none;flex:1 1 100%;margin-top:2px;
+  flex-direction:column;gap:5px;min-width:0}
 /* 没有任务点的课不画空条，右侧直接写「不计进度」；优课没统计到总数的写已刷几节 */
 .cnav-i.nocount .cbar,.cnav-i.unknown .cbar{display:none}
 .cnav-i.nocount .cdet{display:none}
-.cnav-i.unknown .cdet{display:block}
+.cnav-i.unknown .cdet{display:flex}
 .cnav-i.finished .cnum{color:var(--ok)}
-/* 左侧只做课程列表：当前课 / 正在右侧查看的课显示一行摘要；
+/* 左侧只做课程列表：当前课 / 正在右侧查看的课显示摘要；
    章节和小节详情统一放右侧，左侧不再原地铺开。 */
-.cnav-i.on .cdet,.cnav-i.sel .cdet{display:block}
-.cnav-i.sel{background:var(--row)}
+.cnav-i.on .cdet,.cnav-i.sel .cdet{display:flex}
+/* 摘要的排版：上面一行“已完成/总数 + 预计时间”，下面一排小标签。
+   不用一串“·”硬拼，避免末尾挂个孤零零的分隔点。 */
+.cnav-i .cmeta{display:flex;align-items:baseline;justify-content:space-between;gap:8px;
+  min-width:0}
+.cnav-i .cmain{font-size:11px;line-height:16px;color:var(--fg-3);
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.cnav-i .ceta{font-size:11px;line-height:16px;color:var(--fg-3);white-space:nowrap}
+.cnav-i .cbadges{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.cnav-i .cchip{display:inline-flex;align-items:center;gap:4px;height:17px;padding:0 7px;
+  border-radius:99px;font-size:10px;line-height:17px;color:var(--fg-3);
+  background:rgba(255,255,255,.045);white-space:nowrap}
+.cnav-i .cchip.err{color:var(--err);background:rgba(248,81,73,.10)}
+.cnav-i .cchip.warn{color:var(--warn);background:rgba(210,153,34,.10)}
+.cnav-i .cchip.ok{color:var(--ok);background:rgba(63,185,80,.10)}
+.cnav-i .cchip.ok::before{content:"";width:5px;height:5px;border-radius:50%;
+  background:currentColor;flex:none}
 /* 平台分组标题：学习通 / 优课，带数量；学习通那组多一个重新统计按钮 */
 .cnav-grp{display:flex;align-items:center;gap:6px;padding:12px 8px 3px;
   font-size:11px;line-height:16px;color:var(--fg-3);flex:none}
@@ -2075,25 +2095,34 @@ function openCourse(x){
 }
 /* 左侧只做课程列表：一行课名 + 百分比 + 细条 + 摘要。
    章节/小节详情统一在右侧看，左侧不再原地展开。 */
-function navSummary(x){
+/* 左栏摘要的预计时间：大数只留一位小数，别写成“33 小时 38 分”挤满一行 */
+function navEta(min){
+  min = Math.max(1, Math.round(min || 0));
+  if (min < 60) return '约 ' + min + ' 分';
+  const h = min / 60;
+  if (h < 10) return '约 ' + (Math.round(h * 10) / 10) + ' 小时';
+  return '约 ' + Math.round(h) + ' 小时';
+}
+function navMeta(x){
   const leftSec = x.total ? Math.max(0, x.total - (x.done||0)) : null;
   const leftPt = x.ptCounted ? Math.max(0, (x.ptTotal||0) - (x.ptDone||0)) : null;
   /* 当前课用页面上实际跑着的倍速；别的课用平台默认倍速 */
   const rate = ((x.plat === cur && V && V.s && V.s.video && V.s.video.rate)
     || (PLATS[x.plat] && PLATS[x.plat].rate) || 1);
-  const bits = [];
-  if (leftPt != null){
-    bits.push('任务点 ' + (x.ptDone||0) + '/' + (x.ptTotal||0) + ' · 剩 ' + leftPt);
-  } else if (leftSec != null){
-    bits.push('小节 ' + (x.done||0) + '/' + x.total + ' · 剩 ' + leftSec);
+  let main = '', rest = '', eta = '';
+  if (x.ptCounted){
+    main = '任务点 ' + (x.ptDone||0) + '/' + (x.ptTotal||0);
+    if (leftPt) rest = '剩 ' + leftPt + ' 个';
+  } else if (x.total){
+    main = (x.done||0) + '/' + x.total + ' 节';
+    if (leftSec) rest = '剩 ' + leftSec + ' 节';
+  } else if (x.done){
+    main = '已刷 ' + x.done + ' 节';
   } else {
-    bits.push(x.done ? ('已刷 ' + x.done + ' 节') : '还没开始');
+    main = '还没扫描';
   }
-  if (leftSec) bits.push(fmtLeft(leftSec * AVG_SECTION_MIN / rate));
-  if (x.failed) bits.push('失败 ' + x.failed);
-  if (x.manual) bits.push('需人工 ' + x.manual);
-  if (x.fresh) bits.push(x.fresh);
-  return bits.join(' · ');
+  if (leftSec) eta = navEta(leftSec * AVG_SECTION_MIN / rate);
+  return {main, rest, eta, failed: x.failed || 0, manual: x.manual || 0, fresh: x.fresh || ''};
 }
 function navScanned(x){
   /* 有任务点统计、有节数、或已经有刷课记录的，都算“扫描过” */
@@ -2139,12 +2168,46 @@ function navRowEl(x){
   } else {
     num.textContent = '不计进度';
   }
-  /* 摘要行只在当前课 / 右侧正在看的课上显示；其他课保持一行简略 */
-  det.textContent = navSummary(x);
-  li.title = (x.name || '') + ' · ' + (PLATS[x.plat] ? PLATS[x.plat].name : x.plat) +
-    ' · ' + navSummary(x) +
-    (x.teacher && x.teacher !== '—' ? (' · ' + x.teacher) : '') +
-    ' · 点一下在右侧看章节';
+  /* 摘要只在当前课 / 右侧正在看的课上显示；其他课保持一行简略 */
+  const meta = navMeta(x);
+  det.innerHTML = '';
+  const metaRow = document.createElement('div');
+  metaRow.className = 'cmeta';
+  const mainEl = document.createElement('span');
+  mainEl.className = 'cmain';
+  mainEl.textContent = meta.main;
+  metaRow.appendChild(mainEl);
+  if (meta.eta){
+    const etaEl = document.createElement('span');
+    etaEl.className = 'ceta';
+    etaEl.textContent = meta.eta;
+    metaRow.appendChild(etaEl);
+  }
+  det.appendChild(metaRow);
+  const chips = [];
+  if (meta.rest) chips.push(['', meta.rest]);
+  if (meta.failed) chips.push(['err', '失败 ' + meta.failed]);
+  if (meta.manual) chips.push(['warn', '需人工 ' + meta.manual]);
+  if (meta.fresh) chips.push([meta.fresh === '实时' ? 'ok' : '', meta.fresh]);
+  if (chips.length){
+    const badgeRow = document.createElement('div');
+    badgeRow.className = 'cbadges';
+    chips.forEach(([cls, txt])=>{
+      const b = document.createElement('span');
+      b.className = 'cchip' + (cls ? ' ' + cls : '');
+      b.textContent = txt;
+      if (txt === meta.fresh) b.title = '数据更新时间';
+      badgeRow.appendChild(b);
+    });
+    det.appendChild(badgeRow);
+  }
+  const titleBits = [x.name || '课程',
+    (PLATS[x.plat] ? PLATS[x.plat].name : x.plat), meta.main, meta.rest, meta.eta,
+    meta.failed ? ('失败 ' + meta.failed) : '',
+    meta.manual ? ('需人工 ' + meta.manual) : '', meta.fresh,
+    (x.teacher && x.teacher !== '—' ? x.teacher : ''),
+    '点一下在右侧看章节'].filter(Boolean);
+  li.title = titleBits.join(' · ');
   li.onclick = ()=>openCourse(x);
   return li;
 }
@@ -3283,7 +3346,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.8.2';
+const VER = '1.8.3';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
