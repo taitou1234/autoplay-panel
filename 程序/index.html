@@ -1118,19 +1118,73 @@ html[data-theme="light"] .dlg-box{box-shadow:0 24px 48px -24px rgba(16,19,23,.35
   .hero-actions .chip{height:42px}
 }
 
-/* ---------- 右栏层级：章节是标题，小节挂在它下面，不再全部平铺对齐 ---------- */
-#dList:not(.log) .row:not(.ghost){
-  margin-left:14px;
-  padding-left:10px;
-  border-left:1px solid var(--line);
-  border-radius:0 6px 6px 0;
-  width:auto;
+/* ---------- 右栏列表：参照 OpenAI Menu 的安静做法 ----------
+   OpenAI 的菜单里，每条不是一张卡：没有独立边框、没有整块底色，
+   只有 1px 发丝分隔 + 悬停时一层很淡的底色。这里照这个做：
+   章节是“组标题”，小节是挂在它下面的条目，靠缩进和字号分层。 */
+
+/* 课程分组标题：之前被 .row.ghost 的居中压住，整行跑到中间像一条横幅 */
+#dList .row.ghost.grphd{
+  justify-content:space-between;align-items:flex-end;
+  padding:20px 4px 7px;border:0;border-radius:0;background:transparent;gap:12px;
 }
-#dList:not(.log) .row:not(.ghost):hover{border-left-color:var(--line-strong)}
-#dList:not(.log) .row.now-row{border-left-color:var(--warn)}
-/* 章与章之间留一档，并给一条很淡的分隔，长列表不再糊成一片 */
-#dList:not(.log) .chap-hd{margin-top:8px;border-top:1px solid var(--line)}
-#dList:not(.log) .chap-hd:first-child{margin-top:2px;border-top:0}
+#dList .grphd:first-child{padding-top:4px}
+#dList .grphd .pn{font-size:12.5px;line-height:17px;font-weight:600;color:var(--fg);gap:6px}
+#dList .grphd .pn i{width:5px;height:5px}
+#dList .grphd .gc{font-size:11px;line-height:16px;color:var(--fg-3);
+  text-align:right;flex:0 1 auto;min-width:0}
+
+/* 章节标题：不再做成一张带边框的小卡，也不再每章都挂一个绿点“已完成”。
+   标题更小更淡，完成度只留右边的数字，绿色只出现在数字上。 */
+#dList .chap-hd{
+  display:grid;grid-template-columns:18px minmax(0,1fr) auto 84px;
+  column-gap:8px;align-items:center;height:34px;
+  margin-top:6px;padding:0 4px;border:0 !important;border-radius:6px;
+  box-shadow:none;background:var(--card);
+}
+#dList .chap-hd:first-of-type{margin-top:0}
+#dList .chap-hd:hover{background:var(--row)}
+#dList .chap-hd .chchev{justify-self:start;color:var(--fg-3)}
+#dList .chap-hd .cht{font-size:12.5px;line-height:18px;font-weight:500;color:var(--fg-2)}
+#dList .chap-hd.closed .cht{color:var(--fg-2)}
+#dList .chap-hd.all-done .cht{color:var(--fg-3)}
+#dList .chap-hd .chc{margin:0;text-align:right;font-size:11.5px;line-height:18px;
+  color:var(--fg-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+#dList .chap-hd.all-done .chc{color:var(--ok)}
+#dList .chap-hd .chb{justify-self:end;height:18px;font-size:11px;line-height:18px;
+  color:var(--fg-3);white-space:nowrap}
+#dList .chap-hd .chb.manual,#dList .chap-hd .chb.now{color:var(--warn)}
+#dList .chap-hd .chb.fail{color:var(--err)}
+#dList .chap-hd .chb.ok{color:var(--ok)}
+#dList .chap-hd .chb::before{width:5px;height:5px}
+#dList .chap-hd.now{
+  background:linear-gradient(rgba(210,153,34,.07),rgba(210,153,34,.07)),var(--card);
+  box-shadow:inset 2px 0 0 var(--warn);
+}
+#dList .chap-hd.now .cht{color:var(--fg);font-weight:600}
+
+/* 小节条目：缩进挂在章节下面，用一条淡竖线连起来；
+   行本身透明，悬停才浮一层，当前小节用琥珀色左边线。 */
+#dList:not(.log) .row:not(.ghost){
+  margin-left:12px;padding:6px 10px 6px 11px;
+  border-left:1px solid var(--line);border-radius:0 6px 6px 0;
+  width:auto;min-height:34px;
+}
+#dList:not(.log) .row:not(.ghost):hover{background:rgba(255,255,255,.035);border-left-color:var(--line-strong)}
+#dList:not(.log) .row.now-row{
+  background:rgba(210,153,34,.065);border-left-color:var(--warn);
+  box-shadow:inset 2px 0 0 var(--warn);
+}
+#dList:not(.log) .row.now-row:hover{background:rgba(210,153,34,.09)}
+#dList .row .ico{width:18px;height:18px}
+#dList .row .ico svg{width:12px;height:12px}
+#dList .row .t1{font-size:12.5px;line-height:18px;font-weight:500}
+#dList .row .st{font-size:11px;line-height:16px}
+#dList .row .side{gap:5px}
+html[data-theme="light"] #dList .chap-hd.now{
+  background:linear-gradient(rgba(154,103,0,.05),rgba(154,103,0,.05)),var(--card);
+}
+html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0,.05)}
 </style>
 </head>
 <body data-boot>
@@ -1139,7 +1193,7 @@ html[data-theme="light"] .dlg-box{box-shadow:0 24px 48px -24px rgba(16,19,23,.35
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.8.10</span>
+    <span class="ver" id="verTag" title="版本">v1.8.11</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2140,6 +2194,8 @@ function jumpDetailNow(key){
     const ur = ul.getBoundingClientRect(), nr = now.getBoundingClientRect();
     const top = ul.scrollTop + (nr.top - ur.top) - ul.clientHeight / 2 + nr.height / 2;
     ul.scrollTop = Math.max(0, top);
+    /* 记住这次自动定位的位置：轮询末尾的 keepRestore 原本会拿旧位置把它拽回顶部 */
+    if (typeof keepMap !== 'undefined') keepMap.set(ul, ul.scrollTop);
   });
 }
 function openCourse(x){
@@ -2535,7 +2591,8 @@ function chapHeadEl(ownerKey, ch, doneN, totalN, defOpen, extra, unit, flags){
   if (extra){ bcls = 'now'; btxt = extra; }
   else if (manualN){ bcls = 'manual'; btxt = '要人工 ' + manualN; }
   else if (failN){ bcls = 'fail'; btxt = '失败 ' + failN; }
-  else if (allDone){ bcls = 'ok'; btxt = '已完成'; }
+  /* 整章刷完不再每行挂一个绿点“已完成”：右边完成数变绿就够了，
+     否则一屏十几行全是重复的绿字，反而看不出重点。 */
   const li = document.createElement('li');
   li.className = 'row ghost chap-hd' + (open ? '' : ' closed') +
     (allDone ? ' all-done' : '') + (extra ? ' now' : '');
@@ -2711,14 +2768,18 @@ function renderDetail(){
         if (!h.open) return;
       }
       chp.rows.forEach(t=>{
-        const w = SEC_W[t.state] || ['待执行',''];
+        let w = SEC_W[t.state] || ['待执行',''];
         const li = document.createElement('li');
         li.className = 'row';
         li.dataset.chap = chp.ch;
         /* 只标真正在刷的那一节；老失败记录别也亮成“当前” */
-        if (isCurCourse && ((curSecName && t.name === curSecName)
-          || (!curSecName && t.state === 'in_progress'))){
+        const nowRow = isCurCourse && ((curSecName && t.name === curSecName)
+          || (!curSecName && t.state === 'in_progress'));
+        if (nowRow){
           li.classList.add('now-row');
+          /* 课程目录里的状态可能还没跟上，但这一节确实在刷：
+             别在“执行中”的行右侧写“待执行”，自己打自己 */
+          if (!['done','manual','failed'].includes(t.state)) w = ['执行中','running'];
         }
         li.innerHTML =
           '<div class="ico">'+svgOf(t.state==='done'?'done':(t.state==='in_progress'?'prog':(t.state==='failed'?'x':'pend')))+'</div>' +
@@ -2731,8 +2792,6 @@ function renderDetail(){
         ul.appendChild(li);
       });
     });
-    /* 当前课打开/换节时，把正在刷的小节滚到视线中间 */
-    if (isCurCourse) jumpDetailNow('c' + String(c.id) + '|' + curSecName);
     $('#dFoot').hidden = true;
   }
 
@@ -2753,6 +2812,9 @@ function renderDetail(){
           tasks:(g.tasks||[]).filter(x=>x.state===want)}))
       : groups.map(g=>({name:g.name, platform:g.platform, key:g.key, current:g.current,
           tasks:(g.tasks||[]).filter(x=>x.state!=='ignored')}));
+    /* 正在刷的课程排在最前：之前按 tasks.json 原顺序，经常先出现上一门的尾巴，
+       当前课被挤到中间，还得自己往下翻。 */
+    shown.sort((a, b)=>(b.current ? 1 : 0) - (a.current ? 1 : 0));
     const nShown = shown.flatMap(g=>g.tasks||[]).length;
     if (!want){
       /* 零值不吆喝：有什么说什么，"失败 0 · 忽略 0"这种空话删光 */
@@ -2816,14 +2878,18 @@ function renderDetail(){
         ul.appendChild(h.li);
         if (!h.open) return;
         chp.rows.forEach(x=>{
-          const w = {done:['已完成','done'], in_progress:['执行中','running'], pending:['待执行',''],
+          let w = {done:['已完成','done'], in_progress:['执行中','running'], pending:['待执行',''],
                      manual:['要人工','manual'], failed:['失败','err'],
                      ignored:['已忽略','']}[x.state] || ['待执行',''];
           const li = document.createElement('li');
           li.className = 'row';
           li.dataset.chap = chp.ch;
-          if ((g.current && x.name === g.current)
-            || (!g.current && x.state === 'in_progress')) li.classList.add('now-row');
+          const nowRow = (g.current && x.name === g.current)
+            || (!g.current && x.state === 'in_progress');
+          if (nowRow){
+            li.classList.add('now-row');
+            if (!['done','manual','failed'].includes(x.state)) w = ['执行中','running'];
+          }
           li.innerHTML =
             '<div class="ico">'+svgOf(x.state==='done'?'done':(x.state==='in_progress'?'prog':'pend'))+'</div>' +
             '<div class="txt"><div class="t1"></div>' + (x.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
@@ -2843,9 +2909,6 @@ function renderDetail(){
         : want==='fail' ? '没有失败的 · 顺畅' : '没有已忽略的残留';
       ul.appendChild(li);
     }
-    /* 打开任务面板就跳到正在刷的那一项，不用自己翻几百条 */
-    const nowG = groups.find(g=>g.current);
-    if (nowG && !want) jumpDetailNow('t|' + nowG.key + '|' + nowG.current);
     $('#dFoot').hidden = true;
   } else if (dTab === 'logs'){
     $('#dLead').textContent = '驱动最近动作 · 平台拦截 · 完整长日志点下面的「查看运行日志」';
@@ -2881,8 +2944,20 @@ function renderDetail(){
     $('#dLead').textContent = '被平台拦的记录 · 只记账不动刷课，完整明细在「日志」页';
     $('#dFoot').hidden = true;
   }
+  /* 统一按“当前真正画出来的那一行”定位：
+     不再依赖分组里有没有 current 字段，数据晚到、切页签都能补上。 */
+  if (dTab === 'tasks' || dTab === 'course') jumpListToNow();
   renderTF(S);
   requestAnimationFrame(()=>markScroll(ul));
+}
+function jumpListToNow(){
+  const ul = $('#dList');
+  if (!ul) return;
+  const now = ul.querySelector('.row.now-row') || ul.querySelector('.chap-hd.now');
+  if (!now) return;
+  const t1 = now.querySelector('.t1');
+  const cht = now.querySelector('.cht');
+  jumpDetailNow('dom|' + dTab + '|' + (t1 ? t1.textContent : (cht ? cht.textContent : '')));
 }
 
 /* 列表还有更多时底部渐隐。
@@ -3022,6 +3097,8 @@ function setDT(t){
   detailJumped = '';
   syncTabOn();
   renderDetail();
+  /* renderDetail 内容没变时会提前返回，这里再兜一次，保证切页签一定定位 */
+  if (t === 'tasks' || t === 'course') jumpListToNow();
   const newPos = tabPosOf(t);
   animTabList(oldPos >= 0 && newPos >= 0 && newPos < oldPos ? 'back' : '');
   const dl = $('#dList');
@@ -3436,7 +3513,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.8.10';
+const VER = '1.8.11';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
