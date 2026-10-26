@@ -142,6 +142,15 @@ _PLAY_ONE_JS = ("var v=document.querySelector('#video_html5_api')||document.quer
                 "||document.querySelector('video');"
                 "if(v&&v.paused&&!v.ended){try{v.play()}catch(e){}}")
 
+# 多任务点串行化（2026-10-26）：给"没被选中"的视频挂按住标记并按暂停，
+# 给主视频摘掉标记。注释见主循环 len(_cands) > 1 分支。
+_CX_HOLD_JS = ("(function(){var vs=document.querySelectorAll('video');"
+               "for(var i=0;i<vs.length;i++){var v=vs[i];"
+               "try{v.setAttribute('data-cx-hold','1')}catch(e){}"
+               "try{if(!v.paused&&!v.ended){v.pause()}}catch(e){}}})()")
+_CX_UNHOLD_JS = ("(function(){var vs=document.querySelectorAll('video');"
+                 "for(var i=0;i<vs.length;i++){try{vs[i].removeAttribute('data-cx-hold')}catch(e){}}})()")
+
 
 def _video_score(v):
     """给一个视频状态打分：分数高的那个才是「当前正在刷的视频」。
@@ -2476,6 +2485,34 @@ def main():
                 # 「暂停→播放→暂停→播放」来回闪（2026-10-25 P0）。串行处理：
                 # 只驱动选中的那个，它播完了 _pick_cand 自然换到下一个。
                 if len(_cands) > 1:
+                    # —— 多任务点串行化（2026-10-26）：只放主视频，其余任务点视频全部按住 ——
+                    # 现场实测：一节挂 2~3 个任务点时页面一加载它们会一起自动播，
+                    # 风控看到多个视频同时报进度，30 秒内必甩 9010 验证码。
+                    # 主视频 = _pick_cand 选中的那个；其余的挂 data-cx-hold（注入脚本的
+                    # 自动续播钩子见到这个标记就收手）并按下暂停；万一平台又把它点亮，
+                    # 下一轮 status 显示它在播，这里再按回去一次。
+                    _best_uid = (st.get("vid") or "").strip()
+                    if _best_uid:
+                        _mk2 = tuple(sorted((c[1].get("d") or 0) for c in _cands))
+                        if _LOOP.get("_hold_key") != (_mk2, _best_uid):
+                            _LOOP["_hold_key"] = (_mk2, _best_uid)
+                            _held = 0
+                            for _cid2, _v2 in _cands:
+                                _u2 = (_v2.get("vid") or "").strip()
+                                try:
+                                    if _u2 == _best_uid:
+                                        cdp.call("Runtime.evaluate", {"expression": _CX_UNHOLD_JS,
+                                                                      "contextId": _cid2, "returnByValue": True})
+                                    else:
+                                        cdp.call("Runtime.evaluate", {"expression": _CX_HOLD_JS,
+                                                                      "contextId": _cid2, "returnByValue": True})
+                                        _held += 1
+                                except Exception:
+                                    pass
+                            if _held:
+                                log("[多视频] 其余 %d 个任务点视频已按住，只放当前这一个（防同时播触发风控）" % _held)
+                    else:
+                        log("[多视频] 视频缺身份证号,跳过按住处理")
                     # 多视频帧是异常现场，记一笔。判重只看「帧数 + 各自时长」——
                     # 带上 t 的话每秒都在变，日志会被刷屏。
                     _mk = tuple(sorted((c[1].get("d") or 0) for c in _cands))
@@ -2509,6 +2546,19 @@ def main():
                 if not alive:
                     raise ConnectionError("CDP 读线程已退出(僵尸连接),强制重连")
             if st:
+                # —— 续播退避记账（2026-10-26）：play() 推了、8 秒后又看见它停着 = 平台不认，
+                #    记一次失败，续播间隔随之拉长（5s→20s→60s），别跟平台拉锯出 9010。
+                #    视频稳稳播起来了就把账清零。
+                if st.get("paused"):
+                    if _LOOP.get("_play_push_at") and time.time() - _LOOP["_play_push_at"] > 8:
+                        _LOOP["_resume_fails"] = (_LOOP.get("_resume_fails") or 0) + 1
+                        _LOOP.pop("_play_push_at", None)
+                        if _LOOP["_resume_fails"] == 1:
+                            log("[续播] 推了又被按住,开始退避:续播间隔拉长")
+                else:
+                    if _LOOP.pop("_play_push_at", None) or _LOOP.get("_resume_fails"):
+                        _LOOP["_resume_fails"] = 0
+                        log("[续播] 播放稳定,退避解除")
                 _LOOP["video"] = {"exists": True, "paused": st.get("paused"),
                                   "ended": st.get("ended"), "t": st.get("t"),
                                   "d": st.get("d"), "rate": st.get("rate"),
@@ -2590,10 +2640,32 @@ def main():
                         _LOOP["reading_since"] = time.time()
                         last_flip_ts = 0.0
                         _LOOP.pop("_reading_stuck_alert", None)
+                        _LOOP.pop("_reading_task_scan_ts", None)
                         _eval_reader(cdp, "document.documentElement.setAttribute('data-cxpage','0');'ok'")
                         emit("阅读任务,自动挂阅读时长")
                         log("[阅读] 进入阅读任务:", _name_now)
                         notify(_title(), "进入阅读任务,自动挂时长:" + _name_now)
+                    # 同一节可能不止一个任务点（视频 + 词云图/文档都有）。分诊把
+                    # "内容页面貌像文档"当成了阅读（2026-10-26 现场：4.1 维生素概述
+                    # 被误判成阅读挂时长，它本体是两个视频任务点），干等 READING_MAX
+                    # 会把整节视频都跳过。所以挂着的同时，每 45 秒扫一眼任务点标签：
+                    # 还有没做完的非测验任务点就切过去，撤掉阅读状态重分诊；
+                    # 真的只有阅读一个任务的节，这个扫描返回空，不影响挂时长。
+                    if time.time() - (_LOOP.get("_reading_task_scan_ts") or 0) > 45:
+                        _LOOP["_reading_task_scan_ts"] = time.time()
+                        try:
+                            _hit = _try_next_task(cdp)
+                        except Exception:
+                            _hit = None
+                        if _hit:
+                            emit("阅读页里发现未完成任务点,切过去")
+                            log("[阅读] 发现别的未完成任务点,切过去重分诊")
+                            _LOOP["reading_since"] = None
+                            _LOOP["reading_name"] = None
+                            _LOOP["kind"] = ""
+                            _LOOP.pop("_reading_task_scan_ts", None)
+                            time.sleep(3)
+                            continue
                     # 超时兜底：不管平台有没有给"已完成"，挂满 READING_MAX 就往前走。
                     # 原来的条件写反了 —— 要求先拿到"已完成"标记才允许超时跳过，
                     # 可一拿到标记，下面的正常推进本身就会走，超时分支永远轮不到；
@@ -3191,7 +3263,9 @@ def main():
                         log("resume prompt -> click:", p.get("info"))
                         click_video_ctx(cdp, p["x"], p["y"]); last_prompt_ts = time.time()
                         emit("点掉继续观看提示"); handled = True
-                if not handled and time.time() - last_resume_ts > 5:
+                if not handled and time.time() - last_resume_ts > \
+                        (5 if (_LOOP.get("_resume_fails") or 0) <= 1
+                         else 20 if (_LOOP.get("_resume_fails") or 0) <= 4 else 60):
                     # iframe 平台（学习通）先直接起播：RESUME_JS 给的是 frame 内坐标，
                     # Input.dispatchMouseEvent 用顶层视口坐标去点必然打偏，表现为
                     # "日志一直 paused -> click play to resume，但时间一动不动"。
@@ -3201,6 +3275,7 @@ def main():
                             pv = (pr or {}).get("result", {}).get("value")
                             if pv == "playing":
                                 last_resume_ts = time.time()
+                                _LOOP["_play_push_at"] = time.time()   # 给退避记账：8 秒后还停着算失败
                                 # 每 60 秒带一次"谁按的暂停"（脚本里记了 pause() 的调用栈）：
                                 # 学习通每二三十秒自己暂停一次，光看 paused 查不出元凶
                                 # （2026-10-25 加，排查"老是不自动播放"）。
@@ -3227,6 +3302,7 @@ def main():
                         if u and u.get("x"):
                             log("paused -> click play to resume")
                             click_video_ctx(cdp, u["x"], u["y"]); last_resume_ts = time.time()
+                            _LOOP["_play_push_at"] = time.time()
                             emit("暂停 → 自动续播"); handled = True
 
             if time.time() - last_idle_ts > random.uniform(22, 40):

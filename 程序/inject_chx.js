@@ -97,7 +97,10 @@
         if (!v.__cxStripped) {
           v.__cxStripped = Date.now();
           stripCors(v);
-          try { v.load(); var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+          // 只 load() 把流接通，不替它 play()：一页挂多个任务点视频时，
+          // 这里一自动播就变成"N 个视频同时播"→ 平台风控立刻甩 9010（2026-10-26）。
+          // 加载好之后是暂停状态，由驱动来点播（驱动只点选中的那一个）。
+          try { v.load(); } catch (e) {}
         }
       }
     }
@@ -146,6 +149,10 @@
   function bind(v) {
     if (!v || v === lastV) return;
     lastV = v;
+    // 最近 60 秒内"暂停了几次"。正常时平台几十秒才停一次，退避永远不触发；
+    // 一旦变成拉锯（几秒一停），间隔立刻拉长，把抢播风暴掐掉。
+    // 拉锯＝我们 200ms 抢回、平台又按住、再抢回……这正是 9010 验证码的诱因（2026-10-26）。
+    var cxPauseTimes = [];
     v.addEventListener("pause", function () {
       // 记一笔当时的环境：如果这里没记到 pause() 调用栈，说明是浏览器/页面别处暂停的，
       // 顺便带上可见性/焦点状态，驱动写进日志就能一眼看出是不是"被当成切走了"。
@@ -162,9 +169,19 @@
       } catch (e) {}
       if (window.__CX_HOLD) return;
       if (v.getAttribute && v.getAttribute("data-cx-hold") === "1") return;
-      // 200ms 先抢一次，1.5 秒再兜一次（以前只等 800ms 试一次，被拒就彻底不动了）
-      setTimeout(function () { if (!v.ended && v.paused) safePlay(v); }, 200);
-      setTimeout(function () { if (!v.ended && v.paused) safePlay(v); }, 1500);
+      cxPauseTimes.push(Date.now());
+      while (cxPauseTimes.length && Date.now() - cxPauseTimes[0] > 60000) cxPauseTimes.shift();
+      var cxN = cxPauseTimes.length;
+      if (cxN <= 2) {
+        // 保持原节奏：200ms 先抢一次，1.5 秒再兜一次
+        setTimeout(function () { if (!v.ended && v.paused) safePlay(v); }, 200);
+        setTimeout(function () { if (!v.ended && v.paused) safePlay(v); }, 1500);
+      } else {
+        // 一分钟内停了 3+ 次：那不是浏览器打断，是有人不打算让它播。
+        // 拉 15 秒（≤5 次）或 60 秒（更多）再试，拉锯变成稀疏试探，风控就不会炸。
+        var cxDelay = cxN <= 5 ? 15000 : 60000;
+        setTimeout(function () { if (!v.ended && v.paused) safePlay(v); }, cxDelay);
+      }
     }, true);
     // 倍速只服从驱动下发的 window.__CX_RATE（谁也没交代就别自己定）。
     // 以前这里写的是 `window.__CX_RATE || 2`，而全项目没人给这个变量赋值 ——
