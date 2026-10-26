@@ -1100,6 +1100,37 @@ html[data-theme="light"] .dlg-box{box-shadow:0 24px 48px -24px rgba(16,19,23,.35
 
 /* 首屏版本号别先闪一个旧值，加载完再以后端/前端版本为准 */
 .masthead .ver{font-variant-numeric:tabular-nums}
+
+/* ---------- 操作条：主按钮和停止/小窗摆成一行，不再全堆在中间 ---------- */
+.hero-actions{display:flex;flex-direction:row;flex-wrap:wrap;align-items:stretch;gap:8px;margin-top:14px}
+.hero-actions .cta{flex:1 1 240px;width:auto;min-width:0;height:44px;margin-top:0;
+  border-radius:8px;font-size:14.5px}
+.hero-actions .chips{flex:0 0 auto;display:flex;align-items:stretch;gap:8px;
+  margin-top:0;justify-content:flex-end}
+.hero-actions .chip{flex:0 0 auto;width:auto;min-width:92px;height:44px;
+  padding:0 18px;border-radius:8px;font-size:13px}
+@media (max-width:1120px){
+  .hero-actions .cta{flex-basis:100%}
+  .hero-actions .chips{display:grid;grid-template-columns:1fr 1fr;width:100%}
+  .hero-actions .chip{width:100%;min-width:0}
+}
+@media (max-width:520px){
+  .hero-actions .chip{height:42px}
+}
+
+/* ---------- 右栏层级：章节是标题，小节挂在它下面，不再全部平铺对齐 ---------- */
+#dList:not(.log) .row:not(.ghost){
+  margin-left:14px;
+  padding-left:10px;
+  border-left:1px solid var(--line);
+  border-radius:0 6px 6px 0;
+  width:auto;
+}
+#dList:not(.log) .row:not(.ghost):hover{border-left-color:var(--line-strong)}
+#dList:not(.log) .row.now-row{border-left-color:var(--warn)}
+/* 章与章之间留一档，并给一条很淡的分隔，长列表不再糊成一片 */
+#dList:not(.log) .chap-hd{margin-top:8px;border-top:1px solid var(--line)}
+#dList:not(.log) .chap-hd:first-child{margin-top:2px;border-top:0}
 </style>
 </head>
 <body data-boot>
@@ -1108,7 +1139,7 @@ html[data-theme="light"] .dlg-box{box-shadow:0 24px 48px -24px rgba(16,19,23,.35
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.8.9</span>
+    <span class="ver" id="verTag" title="版本">v1.8.10</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2099,12 +2130,13 @@ async function refreshCourseProgress(){
 let detailJumped = '';
 function jumpDetailNow(key){
   if (!key || detailJumped === key) return;
-  detailJumped = key;
   requestAnimationFrame(()=>{
     const ul = $('#dList');
     if (!ul) return;
     const now = ul.querySelector('.row.now-row') || ul.querySelector('.chap-hd.now');
+    /* 数据还没到位时先别记账：等当前小节的行真的出现，再跳一次 */
     if (!now) return;
+    detailJumped = key;
     const ur = ul.getBoundingClientRect(), nr = now.getBoundingClientRect();
     const top = ul.scrollTop + (nr.top - ur.top) - ul.clientHeight / 2 + nr.height / 2;
     ul.scrollTop = Math.max(0, top);
@@ -3404,7 +3436,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.8.9';
+const VER = '1.8.10';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
