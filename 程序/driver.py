@@ -2479,6 +2479,7 @@ def main():
                 _LOOP["vid_list"] = [{"t": c[1].get("t"), "d": c[1].get("d"),
                                       "ended": c[1].get("ended"),
                                       "src": c[1].get("src") or ""} for c in _cands]
+                _LOOP["vid_list_ts"] = time.time()   # 快照新鲜度，给阅读分支的"别捣乱"闸门用
                 # 注意：这里**不要**去推没被选中的那些视频。
                 # 学习通同一页的多个 video 是互斥的（它的 pause 被重写成 _wp，只允许当前激活那个播）：
                 # 我们对另一个发 play()，平台立刻 pause 回去，下轮再 play —— 表现就是
@@ -2652,7 +2653,19 @@ def main():
                     # 还有没做完的非测验任务点就切过去，撤掉阅读状态重分诊；
                     # 真的只有阅读一个任务的节，这个扫描返回空，不影响挂时长。
                     if time.time() - (_LOOP.get("_reading_task_scan_ts") or 0) > 45:
+                        # 有视频正在播（近 90 秒的快照里还有没播完的）时绝不出手：
+                        # 2026-10-26 21:04 现场——一节里 3 段视频刚开 6 秒，页面抖了一
+                        # 下，误入阅读分支，扫描立刻点了前一个任务点的按钮，把
+                        # 进行中的视频全丢掉又翻到下一节。快照过期（90 秒）才算真闲，
+                        # 才允许扫。
+                        _vl_snap = _LOOP.get("vid_list") or []
+                        _vl_fresh = time.time() - (_LOOP.get("vid_list_ts") or 0) < 90
+                        _vl_busy = _vl_fresh and any((not x.get("ended")) and (x.get("d") or 0) > 0
+                                                     for x in _vl_snap)
                         _LOOP["_reading_task_scan_ts"] = time.time()
+                        if _vl_busy:
+                            continue
+                        _hit = None
                         try:
                             _hit = _try_next_task(cdp)
                         except Exception:
@@ -3189,6 +3202,25 @@ def main():
                     if _go:
                         _LOOP.pop("pending_done_since", None)
                         _LOOP["verify"] = None
+                        # 翻走之前先扫一眼：本节顶部「1 / 2 / 3」里还有没有没做完的任务点。
+                        # 有的节挂 3 个任务点：前两个视频一播完平台就先认「完成」，
+                        # 直接翻页就把第三个丢给人工了（2026-10-26 4.1 现场）。有就点过去
+                        # 继续刷；没有（都做完了/本来只有这一个）才正常翻页。
+                        # 每个小节只扫一次，防止「平台先认了完成但标签没点亮」时原地打转。
+                        _ts_scan = None
+                        try:
+                            _tsr = cdp.call("Runtime.evaluate", {"expression": NEXT_TASK_JS, "returnByValue": True})
+                            _ts_scan = _tsr and _tsr.get("result", {}).get("value")
+                        except Exception:
+                            _ts_scan = None
+                        if _ts_scan and _ts_scan.get("x") and _LOOP.get("_adv_scan_name") != cur_name:
+                            click(cdp, _ts_scan["x"], _ts_scan["y"])
+                            _LOOP["_adv_scan_name"] = cur_name
+                            log("[任务点] 平台已认完成,但本节还有未完成任务点(%s),继续刷本节" % _ts_scan.get("info"))
+                            emit("本节还有没刷的任务点,继续")
+                            time.sleep(3)
+                            continue
+                        _LOOP.pop("_adv_scan_name", None)
                         emit("平台已确认完成" if _confirm_now else "到点了，进下一节")
                         log("[核验] 完成确认:", ver.get("name"))
                         try:
