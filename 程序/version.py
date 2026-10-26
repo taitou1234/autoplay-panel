@@ -11,7 +11,7 @@
     patch  修 bug、调样式、改文案
 """
 
-VERSION = "1.8.8"
+VERSION = "1.8.9"
 BUILD = "20261026"       # 构建日期 YYYYMMDD，bump.py 自动更新
 CODENAME = ""            # 可选：给版本起个好记的名字
 
@@ -19,6 +19,8 @@ CODENAME = ""            # 可选：给版本起个好记的名字
 # (文件, 旧值出现处的正则, 替换模板)
 SYNC_TARGETS = [
     ("程序/index.html", r"const VER = '[^']*'", "const VER = '{v}'"),
+    # 首屏还没跑到 JS 时显示的兜底版本号，也跟版本一起改，避免先闪一个旧值
+    ("程序/index.html", r'(<span class="ver" id="verTag" title="版本">)v[^<]*', r"\1v{v}"),
 ]
 
 

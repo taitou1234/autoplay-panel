@@ -579,7 +579,8 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .rb-top{display:flex;gap:10px;align-items:flex-start;min-width:0}
 .rb-ico{flex:none;width:34px;height:34px;border-radius:10px;display:flex;
   align-items:center;justify-content:center;color:#d29922;
-  background:rgba(210,153,34,.12);border:1px solid rgba(210,153,34,.4)}
+  background:rgba(210,153,34,.12);border:1px solid rgba(210,153,34,.4);
+  font-size:15px;font-weight:700}
 .rb-ico.ok{color:var(--ok);background:rgba(63,185,80,.10);border-color:rgba(63,185,80,.35)}
 .rb-ico.idle{color:var(--fg-3);background:var(--card);border-color:var(--line-strong)}
 .rb-main{min-width:0;display:flex;flex-direction:column;gap:2px}
@@ -1072,6 +1073,33 @@ html[data-theme="light"] .dlg-box{box-shadow:0 24px 48px -24px rgba(16,19,23,.35
   border:1px solid var(--line-strong);box-shadow:0 18px 40px -22px rgba(0,0,0,.8);
   font-size:13px;line-height:19px;color:var(--fg);opacity:0;pointer-events:none;
   transition:opacity var(--mo),transform var(--mo);z-index:70}
+
+/* ---------- 收口：只修和左栏标准不一致的地方 ---------- */
+/* 平台状态不再做成一排填充胶囊：只留状态点和文字，和左栏一样安静 */
+#pills{gap:12px}
+#pills .pill{height:20px;padding:0 2px;background:transparent;border:0;
+  border-radius:0;gap:6px;font-weight:400}
+#pills .pill:hover{background:transparent;border:0;color:var(--fg-2)}
+#pills .pill.on,#pills .pill.on:hover,
+#pills .pill.warn,#pills .pill.err{background:transparent;border:0}
+#pills .pill.on{color:var(--fg)}
+#pills .pill i{width:6px;height:6px}
+#pills .pill small{font-size:11px;font-weight:400}
+
+/* 任务过滤条：按钮和下拉稍微收一点，保证在常见宽度下排成一行，
+   不再把“已忽略”单独挤到第二行 */
+.tfbar{gap:4px}
+.tfbar select{max-width:190px}
+.tfbar button{padding:0 10px}
+
+/* 提醒条：黄色只留给图标、数字和操作，整句不再通体发黄 */
+.alert-bar.warn{background:rgba(210,153,34,.055);
+  box-shadow:0 0 0 1px rgba(210,153,34,.18) inset;color:var(--fg-2)}
+.alert-bar.warn .aico,.alert-bar.warn .jump{color:var(--warn)}
+.alert-bar.warn #alertText b{color:var(--fg)}
+
+/* 首屏版本号别先闪一个旧值，加载完再以后端/前端版本为准 */
+.masthead .ver{font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body data-boot>
@@ -1080,7 +1108,7 @@ html[data-theme="light"] .dlg-box{box-shadow:0 24px 48px -24px rgba(16,19,23,.35
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.0.0</span>
+    <span class="ver" id="verTag" title="版本">v1.8.9</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2788,7 +2816,7 @@ function renderDetail(){
     if (nowG && !want) jumpDetailNow('t|' + nowG.key + '|' + nowG.current);
     $('#dFoot').hidden = true;
   } else if (dTab === 'logs'){
-    $('#dLead').textContent = '驱动最近动作+平台拦截 · 完整长日志点「查看完整日志」';
+    $('#dLead').textContent = '驱动最近动作 · 平台拦截 · 完整长日志点下面的「查看运行日志」';
     /* 拦截记录和驱动动作同级同卡片：统一换成时间戳排序，新在上 */
     const evs = (S.s.events||[]).map(e=>{
       const st = S.s.ts ? new Date(S.s.ts*1000) : new Date();
@@ -3240,12 +3268,13 @@ function buildRiskHtml(r){
   const total = r.total || 0;
   let ico, ttl, sub, cls = '';
   if (total){
-    ico = '✅'; cls = ' ok';
+    /* 被拦是提醒，不是“成功”，别用绿色对勾 */
+    ico = '!'; cls = '';
     ttl = '一共被拦 ' + total + ' 次 · 只记账，不动你的档';
     sub = '最近一次被拦 ' + agoWord(r.last) +
       (r.trend ? (' · ' + r.trend) : (total === 1 ? ' · 只有 1 次，还看不出间隔规律' : ''));
   } else {
-    ico = '✅'; cls = ' ok';
+    ico = '✓'; cls = ' ok';
     ttl = '还没被拦过，就这么顺畅地刷';
     sub = '被拦时会自动开始记录，速度节奏永远是你说了算';
   }
@@ -3375,7 +3404,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.8.8';
+const VER = '1.8.9';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
