@@ -30,7 +30,8 @@ EDGE = (sysplat.find_edge()
         or "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")
 
 ATTRS = ["STATUS_JS", "QUIZ_STATUS_JS", "LOGIN_JS", "PROGRESS_JS", "MEMORY_JS", "NEXT_JS",
-         "CLICK_VIDEO_JS", "CLICK_FIRST_SECTION_JS", "PROMPT_JS", "RESUME_JS", "QUIZ_JS"]
+         "CLICK_VIDEO_JS", "CLICK_FIRST_SECTION_JS", "PROMPT_JS", "RESUME_JS", "QUIZ_JS",
+         "TASK_POINTS_JS", "VIDEO_ERROR_JS"]
 
 HARNESS = r"""<!doctype html><html><head><meta charset="utf-8"><title>cx-test</title>
 <style>body{font:14px/1.5 -apple-system,monospace}#out{white-space:pre}</style></head><body>
@@ -252,6 +253,50 @@ function runAll(top_, mid, vid) {
     cat2.parentNode.removeChild(cat2);
   } catch (e) {
     check("跳过词表用例执行", false, String(e));
+  }
+
+  // 13 任务点清单（2026-10-26）：同一个视频挂多个任务点时 jobid 不同，
+  //    必须逐个认出来；同一个任务点渲染出多份 DOM 时只能算一个；
+  //    下载附件/普通作业没有 .ans-job-icon，不能算"还剩任务"。
+  try {
+    var box = mid.document.createElement("div");
+    box.id = "fakeTaskPoints";
+    box.innerHTML =
+      '<div class="ans-attach-ct videoContainer"><div class="ans-job-icon" aria-label="任务点未完成"></div>' +
+        '<iframe data=\'{"_jobid":"job-1","objectid":"obj-1","name":"同名视频.mp4"}\' src="about:blank"></iframe></div>' +
+      '<div class="ans-attach-ct videoContainer"><div class="ans-job-icon" aria-label="任务点未完成"></div>' +
+        '<iframe data=\'{"_jobid":"job-2","objectid":"obj-1","name":"同名视频.mp4"}\' src="about:blank"></iframe></div>' +
+      '<div class="ans-attach-ct videoContainer"><div class="ans-job-icon" aria-label="任务点已完成"></div>' +
+        '<iframe data=\'{"_jobid":"job-3","objectid":"obj-1","name":"同名视频.mp4"}\' src="about:blank"></iframe></div>' +
+      // 同一个 jobid 的重复 DOM：只能留一条
+      '<div class="ans-attach-ct videoContainer" style="display:none"><div class="ans-job-icon" aria-label="任务点未完成"></div>' +
+        '<iframe data=\'{"_jobid":"job-1","objectid":"obj-1","name":"同名视频.mp4"}\' src="about:blank"></iframe></div>' +
+      // 下载附件：没有任务点图标，不算任务
+      '<div class="ans-attach-ct"><iframe class="downloadfile" data=\'{"objectid":"file-1","name":"讲义.pdf"}\' src="about:blank"></iframe></div>';
+    mid.document.body.appendChild(box);
+    var tps = JSON.parse(r(mid, JS.TASK_POINTS_JS));
+    check("任务点清单：3 个视频任务点（重复 DOM 合并）", tps.length === 3, tps);
+    check("任务点清单：jobid 各不同", tps.map(function (x) { return x.jobid; }).sort().join(",") === "job-1,job-2,job-3", tps);
+    check("任务点清单：job-3 已完成", tps.filter(function (x) { return x.jobid === "job-3"; })[0].done === true, tps);
+    check("任务点清单：下载附件不算任务点", !tps.some(function (x) { return x.kind === "doc"; }), tps);
+    box.parentNode.removeChild(box);
+  } catch (e) {
+    check("任务点清单用例执行", false, String(e));
+  }
+
+  // 16 视频加载失败（9004）识别（2026-10-26 16.4.1 现场）：iframe 里没有 <video>，
+  //    可见的 #note1-wrap 写着「视频加载失败，请稍后再试【9004】」。
+  try {
+    var errBox = vid.document.createElement("div");
+    errBox.id = "note1-wrap";
+    errBox.style.cssText = "display:block;width:400px;height:40px";
+    errBox.textContent = "视频加载失败，请稍后再试【9004】";
+    vid.document.body.appendChild(errBox);
+    var verr = r(vid, JS.VIDEO_ERROR_JS);
+    check("视频 9004 能识别", verr && verr.code === "9004", verr);
+    errBox.parentNode.removeChild(errBox);
+  } catch (e) {
+    check("视频 9004 用例执行", false, String(e));
   }
 
   // 9 登录失效识别（2026-10-25 实测）：缺 clazzid / enc 过期 / 会话被踢，

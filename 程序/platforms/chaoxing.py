@@ -57,36 +57,130 @@ READING_RE_PATTERN = r"阅读|文档"
 TASK_KIND_JS = r"""
 (function(){
   try {
-    if (document.querySelector('#video_html5_api, video.vjs-tech, video')) return 'video';
+    // 有真正的媒体元素（视频或音频）就算媒体任务。音频任务点以前完全认不出来，
+    // 页面没 <video> 就被当成"无视频"来回点目录。
+    if (document.querySelector('#video_html5_api, video.vjs-tech, video, audio')) return 'video';
     var s = '';
     [].slice.call(document.querySelectorAll('iframe')).forEach(function(f){
       try { s += ' ' + String(f.src || ''); } catch (e) {}
     });
     s += ' ' + String(location.href || '');
-    if (/ananas\/modules\/(video|media|audio)|\/video\//i.test(s)) return 'video';
-    if (/doHomeWork|doTest|\/work\/|workPoint|\/exam|homework/i.test(s)) return 'work';
-    if (/pan-yz|panView|ananas\/modules\/(pdf|doc)|officefile|word|ppt|sheet/i.test(s)) return 'doc';
+    if (/ananas\/modules\/(video|media|audio)|\/video\/|\/audio\//i.test(s)) return 'video';
+    if (/doHomeWork|doTest|\/work\/|workPoint|\/exam|homework|vote|questionnaire|live/i.test(s)) return 'work';
+    // 只认真正的文档/PDF/PPT 查看器。下载附件（flash/downloadfile/.swf）不算阅读：
+    // 以前把它当 doc，驱动会对着一个下载链接挂 12 分钟阅读时长。
+    if (/pan-yz|panView|ananas\/modules\/(pdf|doc|ppt|office)|officefile|\/pdf\/|\/doc\//i.test(s)) return 'doc';
     if (document.querySelector('.posCatalog_select, .chapter_item, #chapter')) return 'course';
     return null;
   } catch (e) { return null; }
 })()
 """
 
+# 本节的任务点清单（学习通 knowledge/cards 里的 .ans-attach-ct）。
+# 比"页面上有几个 <video>"准：同一个视频可能被老师挂成多个任务点
+# （13.7 实测 3 个同 objectid、不同 jobid 的视频，平台要求逐个看完），
+# 也可能同一个任务点在页面里渲染出多份 DOM 副本。
+# 返回数组；driver 用它判断还剩哪些非视频任务、每个视频任务点是否已完成。
+TASK_POINTS_JS = r"""
+(function(){
+  function vis(e){
+    try { return !!(e && e.offsetParent !== null && e.getBoundingClientRect().width > 0); }
+    catch (x) { return false; }
+  }
+  function kindOf(e, f, name){
+    var s = String((f && f.src) || '');
+    var cls = String((e && e.className) || '') + ' ' + String((f && f.className) || '');
+    if (/ananas\/modules\/(video|media)|\/video\//i.test(s) || /videoContainer|ans-job-video/i.test(cls)) return 'video';
+    if (/ananas\/modules\/audio|\/audio\//i.test(s)) return 'audio';
+    if (/ananas\/modules\/(work|exam)|doHomeWork|doTest|vote|questionnaire|\/work\/|\/live\//i.test(s)) return 'work';
+    if (/pan-yz|panView|ananas\/modules\/(pdf|doc|ppt|office)|officefile|\/pdf\/|\/doc\//i.test(s)) return 'doc';
+    if (/\.(pdf|docx?|pptx?|xlsx?)(\?|$)/i.test(String(name || ''))) return 'doc';
+    return 'unknown';
+  }
+  var out = [], seen = {};
+  var cards = document.querySelectorAll('.ans-attach-ct');
+  for (var i = 0; i < cards.length; i++) {
+    var e = cards[i], f = e.querySelector('iframe');
+    var meta = {};
+    try { meta = JSON.parse(f ? (f.getAttribute('data') || '{}') : '{}'); } catch (x) {}
+    var jobid = String((meta && (meta._jobid || meta.jobid)) || '');
+    var name = String((meta && meta.name) || '');
+    var objid = String((meta && meta.objectid) || '');
+    var workid = String((meta && meta.workid) || '');
+    // 真正的"同一个任务点"用 jobid 认；没有 jobid 才退回 objectid/workid。
+    var key = jobid || (objid + '|' + workid + '|' + name);
+    if (!key || key === '||') key = 'card-' + i;
+    var icon = e.querySelector('.ans-job-icon');
+    var aria = icon ? String(icon.getAttribute('aria-label') || '') : '';
+    var kind = kindOf(e, f, name);
+    // 只收真正的任务点。下载附件（.swf/PPT 文件）和普通作业卡片没有
+    // .ans-job-icon，也没挂 jobid，不能算"还剩任务"，否则会误报要人工。
+    if (!icon && !(jobid && (kind === 'video' || kind === 'audio'))) continue;
+    var finished = /已完成/.test(aria) ? true
+                 : (/未完成/.test(aria) ? false
+                 : /ans-job-finished/.test(String(e.className || '')));
+    var r = e.getBoundingClientRect();
+    var item = {
+      i: i, key: key, jobid: jobid, objectid: objid, workid: workid,
+      name: name.slice(0, 80), kind: kind,
+      done: finished, vis: vis(e),
+      src: f ? String(f.src || '').slice(-100) : '',
+      x: r.left + r.width / 2, y: r.top + r.height / 2
+    };
+    // 同一个 jobid 渲染出多份：留可见的那份；都不可见就留"已完成"的那份。
+    if (seen[key] !== undefined) {
+      var old = out[seen[key]];
+      if ((item.vis && !old.vis) || (item.vis === old.vis && item.done && !old.done)) out[seen[key]] = item;
+      continue;
+    }
+    seen[key] = out.length;
+    out.push(item);
+  }
+  return out.length ? JSON.stringify(out) : null;
+})()
+"""
+
 STATUS_JS = r"""
 (function(){
-  var v = document.querySelector('#video_html5_api')
-       || document.querySelector('video.vjs-tech')
-       || document.querySelector('video');
+  // 视频和音频都算任务媒体。学习通的音频任务点没有 <video>，以前整节都认不出来。
+  // 但不能见 <audio> 就当任务：knowledge/cards 页里挂着一个隐藏的提示音，
+  // 之前把它报成"本节视频"，驱动会对着一个 0 秒的隐藏音频空转。
+  function isTaskFrame(){
+    try {
+      var fe = window.frameElement;
+      var d = fe ? (fe.getAttribute('data') || '') : '';
+      if (d && /"(_?jobid|objectid|workid)"/.test(d)) return true;
+    } catch (e) {}
+    return /ananas\/modules\/(video|media|audio)|\/video\/|\/audio\//i.test(location.href || '');
+  }
+  var v = document.querySelector('#video_html5_api') || document.querySelector('video.vjs-tech');
+  if (!v) {
+    var _vs = document.querySelectorAll('video');
+    for (var _i = 0; _i < _vs.length; _i++) {
+      var _vv = _vs[_i];
+      if (isTaskFrame() || _vv.offsetParent !== null) { v = _vv; break; }
+    }
+  }
+  if (!v) {
+    var _as = document.querySelectorAll('audio');
+    for (var _j = 0; _j < _as.length; _j++) {
+      var _aa = _as[_j];
+      if (isTaskFrame() || (_aa.offsetParent !== null && (_aa.duration || 0) > 0)) { v = _aa; break; }
+    }
+  }
   if (!v) return null;
   var d = Math.round(v.duration || 0), t = Math.round(v.currentTime || 0);
-  // 给这个 <video> 元素发一个一次性身份证（存在元素自身属性上）。
-  // 学习通的播放器嵌在多层同源 iframe 里，外层 frame 的 querySelector 也能查到内层那个 video，
-  // 于是「同一页 3 个视频帧」可能其实是同一个元素的 3 份影子。属性挂在 DOM 上，
-  // 不同 frame 读同一个元素拿到同一个号，不同元素拿到不同号 —— 靠它去重才准。
+  // 给这个媒体元素发一个一次性身份证（写在 DOM 属性上，不是 JS 变量）。
+  // 学习通播放器嵌在多层同源 iframe 里，不同执行环境看到的是同一个 DOM 节点；
+  // 但 JS expando（v.__cx_uid）在隔离世界里各存一份，跨世界对不上号。
+  // 属性挂在 DOM 上才是全局同一份，多视频去重、按住/放开都靠它。
   var uid = '';
   try {
-    if (!v.__cx_uid) v.__cx_uid = 'v' + Math.random().toString(36).slice(2, 8);
-    uid = v.__cx_uid;
+    uid = v.getAttribute('data-cx-vid') || '';
+    if (!uid) {
+      uid = 'v' + Math.random().toString(36).slice(2, 8);
+      v.setAttribute('data-cx-vid', uid);
+    }
   } catch (e) {}
   var sig = '';
   try {
@@ -94,21 +188,102 @@ STATUS_JS = r"""
     var m = u.match(/courseId=(\d+)/i) || u.match(/courseid=(\d+)/i);
     if (m) sig = m[1];
   } catch (e) {}
+  // 任务点身份/完成状态：从包住这个播放器的 .ans-attach-ct 上读。
+  // 同一个视频被挂成多个任务点时，jobid 不同（要逐个看）；
+  // 同一个任务点渲染出多份 DOM 时，jobid 相同（只能算一个）。
+  var jobid = '', att = '', aname = '', done = null, vis = null;
+  try {
+    var r = v.getBoundingClientRect();
+    vis = !!(v.offsetParent !== null && r.width > 0);
+  } catch (e) {}
+  try {
+    var fe = window.frameElement;
+    if (fe) {
+      var data = fe.getAttribute('data');
+      if (data) {
+        var j = JSON.parse(data) || {};
+        jobid = String(j._jobid || j.jobid || '');
+        att = String(j.objectid || '');
+        aname = String(j.name || '');
+      }
+      var card = fe.closest ? fe.closest('.ans-attach-ct') : null;
+      if (card) {
+        var icon = card.querySelector('.ans-job-icon');
+        var aria = icon ? String(icon.getAttribute('aria-label') || '') : '';
+        if (/已完成/.test(aria)) done = true;
+        else if (/未完成/.test(aria)) done = false;
+        else done = /ans-job-finished/.test(String(card.className || ''));
+      }
+    }
+  } catch (e) {}
+  if (!jobid) { try { jobid = String(window.videoJobId || window.jobid || window._jobid || ''); } catch (e) {} }
+  // 当前小节编号：播放器所在父页（knowledge/cards）的 knowledgeid 最准，
+  // 它不会跟着顶层的 AJAX 换节马上变；换节瞬间旧视频帧还能被认出来并丢掉。
+  var chapter = '';
+  try {
+    var pu = '';
+    try { pu = window.parent.location.href; } catch (e) { pu = (window.top.location.href || ''); }
+    var cm = pu.match(/knowledgeid=(\d+)/i) || pu.match(/chapterId=(\d+)/i);
+    if (cm) chapter = cm[1];
+  } catch (e) {}
   return {
     paused: !!v.paused,
     ended: !!v.ended || (d > 0 && t >= d - 1),
     t: t, d: d,
     rate: v.playbackRate || 1,
     muted: !!v.muted,
-    // 同一个 <video> 会被好几层同源 iframe 各报一遍（外层 frame 也能查到内层 DOM），
-    // vid 是元素身份证（同元素同号、不同元素不同号），driver 靠它去重；
-    // src 只用来在日志里认人。
+    // vid 是 DOM 上的稳定身份证（同元素同号、不同元素不同号），driver 靠它去重/按住。
     vid: uid,
+    kind: (v.tagName || '').toLowerCase() === 'audio' ? 'audio' : 'video',
+    // 任务点信息：job/att/name/done；vis 表示当前这份 DOM 是不是显示着的。
+    jobid: jobid,
+    att: att,
+    name: aname.slice(0, 80),
+    done: done,
+    vis: vis,
+    hold: v.getAttribute('data-cx-hold') === '1',
+    chapter: chapter,
     src: (v.currentSrc || v.src || '').slice(-70),
     sig: sig,
     hash: location.hash || '',
     href: location.href.slice(-40)
   };
+})()
+"""
+
+# 视频模块自己报的加载/转码错误（不是"还没加载好"）。
+# 2026-10-26 16.4.1「呼吸链的概念」现场：iframe 里没有 <video>，
+# 可见的 #note1-wrap 写着「视频加载失败，请稍后再试【9004】」，
+# 驱动只看"有没有 video"会把它当成阅读/无视频，白等十几分钟。
+VIDEO_ERROR_JS = r"""
+(function(){
+  function vis(e){
+    try { return !!(e && e.offsetParent !== null && e.getBoundingClientRect().width > 0); }
+    catch (x) { return false; }
+  }
+  var sels = ['#note1-wrap', '#note', '.vjs-error-display', '.ans-video-error', '.video-error'];
+  for (var i = 0; i < sels.length; i++) {
+    var e = document.querySelector(sels[i]);
+    if (!e || !vis(e)) continue;
+    var t = String(e.innerText || '').replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    if (!/9004|9005|视频加载失败|视频转码失败/.test(t)) continue;
+    var m = t.match(/【(\d{4})】/) || t.match(/(9004|9005)/);
+    return {code: m ? m[1] : '', text: t.slice(0, 160)};
+  }
+  return null;
+})()
+"""
+
+# 视频模块报 9004 时重载一次 iframe（同源，隔离世界里也能操作）。
+VIDEO_RELOAD_JS = r"""
+(function(){
+  var f = document.querySelector('.ans-attach-ct iframe.ans-insertvideo-online,'
+        + ' .ans-attach-ct iframe[src*="ananas/modules/video"]');
+  if (!f) return '';
+  try { f.contentWindow.location.reload(); return 'reload'; } catch (e) {}
+  try { var s = f.src; f.src = s; return 'src'; } catch (e) {}
+  return '';
 })()
 """
 
@@ -419,8 +594,8 @@ CLICK_VIDEO_JS = r"""
              .filter(function(e){ return e.offsetParent !== null && e.getBoundingClientRect().width > 0; });
   for (var i = 0; i < tabs.length; i++) {
     var t = (tabs[i].innerText || '').replace(/[\s\d.\u00b7]/g, '');
-    if (t.indexOf('视频') >= 0 && t.length <= 8) {
-      var p = c(tabs[i]); p.info = 'tab-video'; return p;
+    if ((t.indexOf('视频') >= 0 || t.indexOf('音频') >= 0) && t.length <= 8) {
+      var p = c(tabs[i]); p.info = t.indexOf('音频') >= 0 ? 'tab-audio' : 'tab-video'; return p;
     }
   }
   return null;
@@ -497,7 +672,12 @@ __HELPER__
   }
   var nodes = cNodes();
   if (!nodes.length) return null;
+  // 当前节已经在页面里时，别再点它自己。以前"无视频兜底"每 5 秒点一次当前节，
+  // 等于把正在加载/正在挂时长的页面反复重载，表现成原地打转。
+  var _hm = (location.href || '').match(/chapterId=(\d+)/i);
+  var _cur = _hm ? 'cur' + _hm[1] : '';
   for (var i = 0; i < nodes.length; i++) {
+    if (_cur && (nodes[i].id || '') === _cur) continue;
     if (!cDone(nodes[i])) {
       var _t = nodes[i].querySelector('a[href*="getTeacherAjax"]') || nodes[i];
       var p = c(_t); p.info = cName(nodes[i]); return p;
@@ -537,7 +717,7 @@ RESUME_JS = r"""
     var r = b.getBoundingClientRect();
     if (r.width > 0) return {x: r.left + r.width / 2, y: r.top + r.height / 2, info: 'bigplay'};
   }
-  var v = document.querySelector('#video_html5_api') || document.querySelector('video');
+  var v = document.querySelector('#video_html5_api') || document.querySelector('video') || document.querySelector('audio');
   if (vis(v)) {
     var r2 = v.getBoundingClientRect();
     if (r2.width > 0) return {x: r2.left + r2.width / 2, y: r2.top + r2.height / 2, info: 'video-center'};
@@ -629,19 +809,32 @@ class ChaoxingAdapter(Adapter):
     SPEED_JS = SPEED_JS
     QUIZ_JS = QUIZ_JS
     TASK_KIND_JS = TASK_KIND_JS
+    TASK_POINTS_JS = TASK_POINTS_JS
+    VIDEO_ERROR_JS = VIDEO_ERROR_JS
+    VIDEO_RELOAD_JS = VIDEO_RELOAD_JS
     ALERT_JS = ALERT_JS
+    # 学习通同一个知识点可能挂多个视频任务点，需要按视频元素逐个按住/放开
+    MULTI_MEDIA_HOLD = True
 
-    MUTE_JS = "var v=document.querySelector('#video_html5_api')||document.querySelector('video'); if(v){v.muted=true;}"
-    UNMUTE_JS = "var v=document.querySelector('#video_html5_api')||document.querySelector('video'); if(v){v.muted=false;}"
-    RATE_JS = "var v=document.querySelector('#video_html5_api')||document.querySelector('video'); if(v){try{v.playbackRate=%s;}catch(e){}}"
+    # 媒体元素统一带上 audio：音频任务点没有 <video>，只认 video 会整节空转。
+    _MEDIA = ("document.querySelector('#video_html5_api')||document.querySelector('video.vjs-tech')"
+              "||document.querySelector('video')||document.querySelector('audio')")
+    MUTE_JS = "var v=%s; if(v){v.muted=true;}" % _MEDIA
+    UNMUTE_JS = "var v=%s; if(v){v.muted=false;}" % _MEDIA
+    RATE_JS = "var v=%s; if(v){try{v.playbackRate=%%s;}catch(e){}}" % _MEDIA
     # 手动暂停要“双保险”标记：window.__CX_HOLD 只在本 JS 世界可见，
     # data-cx-hold 属性挂在 <video> 的 DOM 上，任何世界的脚本都能读到。
     # （真实事故：调试工具创建的隔离世界收到暂停命令后，主世界的自动续播脚本
     #   看不到 __CX_HOLD，800ms 内就把视频点回去了。）
-    PAUSE_JS = ("window.__CX_HOLD=true; var v=document.querySelector('#video_html5_api')||document.querySelector('video'); "
-                "if(v){try{v.setAttribute('data-cx-hold','1'); v.pause();}catch(e){}}")
-    UNPAUSE_JS = ("window.__CX_HOLD=false; var v=document.querySelector('#video_html5_api')||document.querySelector('video'); "
-                  "if(v){try{v.removeAttribute('data-cx-hold'); v.play();}catch(e){}}")
+    PAUSE_JS = ("window.__CX_HOLD=true; var v=%s; "
+                "if(v){try{v.setAttribute('data-cx-hold','1'); v.pause();}catch(e){}}" % _MEDIA)
+    UNPAUSE_JS = ("window.__CX_HOLD=false; var v=%s; "
+                  "if(v){try{v.removeAttribute('data-cx-hold'); v.play();}catch(e){}}" % _MEDIA)
+    PLAY_JS = ("(function(){var v=%s; if(!v) return 'novideo';"
+               "try{window.__CX_HOLD=false;window.__UOOC_PAUSED=false;}catch(e){}"
+               "try{v.removeAttribute('data-cx-hold');}catch(e){}"
+               "try{v.muted=true;v.play();}catch(e){return 'err:'+e.message;}"
+               "return v.paused?'still-paused':'playing';})()" % _MEDIA)
     CLEAR_OVERLAY_JS = ("try{var b=document.querySelector('.ans-videoquiz'); if(b) b.style.display='none';"
                         "[].slice.call(document.querySelectorAll('.layui-layer-shade,.maskDiv')).forEach(function(s){s.style.display='none';});}"
                         "catch(e){};1")

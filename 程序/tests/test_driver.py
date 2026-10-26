@@ -333,6 +333,89 @@ def main():
           driver._video_score({"t": 300, "d": 986, "ended": False})
           > driver._video_score({"t": 3, "d": 12, "ended": False}))
 
+    # 同一个视频挂成多个任务点（13.7 实测 3 个同 objectid、不同 jobid）：
+    # A 已完成且显示着，B 未完成但藏在编辑器副本里 —— 必须换到 B，不能继续播 A。
+    a_done = (11, {"t": 852, "d": 852, "ended": True, "done": True, "vis": True})
+    b_undone = (22, {"t": 112, "d": 852, "ended": False, "done": False, "vis": False})
+    check("多任务点：已完成的可见副本不再压过未完成的副本",
+          driver._pick_cand([a_done, b_undone], 11) == 1)
+    # 平台已确认整节完成时，留在可见的已结束副本上准备翻页，别再开新副本从头播。
+    c_done = (33, {"t": 852, "d": 852, "ended": True, "done": True, "vis": False})
+    check("多任务点：整节已确认完成时留在已结束的可见副本上",
+          driver._pick_cand([a_done, c_done], 33, section_done=True) == 0)
+    check("多任务点：整节未确认时仍优先未播完的副本",
+          driver._pick_cand([a_done, b_undone], 33, section_done=False) == 1)
+
+    # 任务点按住脚本必须按 data-cx-vid 精确匹配，不能整帧暂停（会误伤主视频）。
+    hold_js = driver._media_hold_js("vid-123")
+    check("按住脚本按 data-cx-vid 精确匹配",
+          "data-cx-vid" in hold_js and '"vid-123"' in hold_js and "querySelectorAll('video,audio')" in hold_js)
+
+    # 16.4.1 现场（2026-10-26）：上一节是阅读，新视频 iframe 还没加载，
+    # 任务点卡片已经写着"未完成的视频任务点"——绝不能进阅读分支干等 12 分钟。
+    _orig_tp = driver._task_points
+    try:
+        driver._task_points = lambda cdp, force=False: [
+            {"kind": "video", "done": False, "key": "v1"},
+            {"kind": "audio", "done": False, "key": "a1"},
+            {"kind": "doc", "done": False, "key": "d1"},
+            {"kind": "video", "done": True, "key": "v2"},
+        ]
+        left = driver._media_tasks_left(object())
+        check("任务点闸门：只剩未完成的视频/音频才算媒体任务", len(left) == 2, left)
+    finally:
+        driver._task_points = _orig_tp
+
+    # 视频模块报 9004（16.4.1 现场）：先重载一次，45 秒还不行就跳过并记人工。
+    class _ErrAdp(object):
+        VIDEO_ERROR_JS = "1"
+        VIDEO_RELOAD_JS = ""
+        name = "学习通"
+    _old_adp = driver.ADP
+    _old_notify = driver.notify
+    _old_fail = driver._LOOP.get("failures")
+    try:
+        driver.ADP = _ErrAdp()
+        driver.notify = lambda *a, **k: None
+        driver._LOOP.pop("_verr_state", None)
+        driver._LOOP["failures"] = {}
+        act1 = driver._handle_video_error(
+            None, {"code": "9004", "text": "视频加载失败"}, "16.4.1 呼吸链的概念")
+        check("视频 9004：第一次先重试", act1 == "retry", act1)
+        driver._LOOP["_verr_state"]["since"] = driver.time.time() - 46
+        act2 = driver._handle_video_error(
+            None, {"code": "9004", "text": "视频加载失败"}, "16.4.1 呼吸链的概念")
+        check("视频 9004：45 秒后跳过并记人工",
+              act2 == "skip" and "9004" in (driver._LOOP["failures"].get("16.4.1 呼吸链的概念") or ""),
+              (act2, driver._LOOP["failures"]))
+    finally:
+        driver.ADP = _old_adp
+        driver.notify = _old_notify
+        driver._LOOP.pop("_verr_state", None)
+        if _old_fail is None:
+            driver._LOOP.pop("failures", None)
+        else:
+            driver._LOOP["failures"] = _old_fail
+
+    # 只看 frame URL 也能分诊：换节瞬间 iframe 里 JS 还没跑，靠它避免误入阅读。
+    tree_v = node("A", MAIN, [node("B", "https://mooc1.chaoxing.com/ananas/modules/video/index.html"),
+                              node("C", "https://mooc1.chaoxing.com/ananas/modules/work/index.html")])
+    check("frame 分诊：媒体优先", driver._frame_url_kind(FakeCDP(tree_v)) == "video")
+    tree_w = node("A", MAIN, [node("B", "https://mooc1.chaoxing.com/mooc-ans/work/doHomeWorkNew?x=1")])
+    check("frame 分诊：作业", driver._frame_url_kind(FakeCDP(tree_w)) == "work")
+    tree_d = node("A", MAIN, [node("B", "https://mooc1.chaoxing.com/ananas/modules/pdf/index.html")])
+    check("frame 分诊：文档", driver._frame_url_kind(FakeCDP(tree_d)) == "doc")
+    check("frame 分诊：有媒体 frame 就不许进阅读", driver._has_media_frame(FakeCDP(tree_v)) is True)
+
+    # 换节清理：旧视频状态不能带到下一节
+    driver._LOOP["vid_ctx"] = 11
+    driver._LOOP["vid_list"] = [{"t": 1, "d": 2}]
+    driver._LOOP["_hold_key"] = ("x",)
+    driver._reset_section_video_state()
+    check("换节清理：vid_ctx/vid_list/_hold_key 都清掉",
+          driver._LOOP.get("vid_ctx") is None and driver._LOOP.get("vid_list") is None
+          and driver._LOOP.get("_hold_key") is None)
+
     # 同节两个视频（8.1 / 12.5 这种一知识点两个任务点）：
     # 选中的 frame 必须稳定，不能每轮重新挑 —— 换来换去就是用户说的「两个视频跳来跳去」。
     a = (11, {"t": 100, "d": 561, "ended": False})

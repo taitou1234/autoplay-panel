@@ -125,9 +125,11 @@
 
   // ---------- 3) 被暂停自动续播 ----------
   function vid() {
+    // 音频任务点没有 <video>，用同一套暂停/续播逻辑。学习通有的节整节只有音频。
     return document.querySelector("#video_html5_api")
         || document.querySelector("video.vjs-tech")
-        || document.querySelector("video");
+        || document.querySelector("video")
+        || document.querySelector("audio");
   }
 
   function safePlay(v) {

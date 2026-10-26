@@ -21,10 +21,18 @@ class Adapter:
     inject_file = None           # 页面内常驻脚本文件名
     quiz_re = r"测验|作业|考试|测试"
     reading_re = ""              # 阅读类任务（如“拓展阅读”）：无视频但可挂时长，driver 会等待完成；空串=不处理
+    # 同一页挂多个媒体任务点时，是否由 driver 逐个按住/放开（学习通需要，优课不需要）
+    MULTI_MEDIA_HOLD = False
 
 
     # --- 页面 JS（子类必须实现）------------------------------------------
     STATUS_JS = "null"
+    # 本节任务点清单（可选）：返回 JSON 数组，driver 用来识别视频/音频/文档/作业等
+    TASK_POINTS_JS = "null"
+    # 视频模块自己报的加载/转码错误（可选）：返回 {code, text} 或 null
+    VIDEO_ERROR_JS = "null"
+    # 重载当前视频 iframe（可选）：返回非空表示已尝试
+    VIDEO_RELOAD_JS = "null"
     QUIZ_STATUS_JS = "null"
     LOGIN_JS = "false"
     PROGRESS_JS = "null"
