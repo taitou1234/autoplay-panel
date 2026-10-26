@@ -173,6 +173,9 @@ CATALOG_HELPER = r"""
     // 不加这段的话，从课程首页恢复过来的会话"点不动任何节"，只能空转
     // （2026-10-25 实测：414 个 h3，旧选择器一个都匹配不到）。
     if (!list.length) list = [].slice.call(document.querySelectorAll('.timeline h3.clearfix'));
+    // 新版学生页（2026-10 起 A/B 上线）：目录节点是 h4/h5[id="cur<chapterId>"]，
+    // 里面是 a[href*=getTeacherAjax]；老选择器一个都匹配不到，表现成"找不到当前节/翻不动页"。
+    if (!list.length) list = [].slice.call(document.querySelectorAll('h4[id^="cur"], h5[id^="cur"]'));
     list.forEach(function(e){
       var nm = e.querySelector('.posCatalog_name, .catalog_name, .articlename');
       var bar = e.querySelector('.posCatalog_sbar, .catalog_sbar, .chapterNumber');
@@ -182,7 +185,8 @@ CATALOG_HELPER = r"""
       if (!t || t.length < 2) return;
       // 章标题：class 带 firstLayer，且名字用 .posCatalog_title（不是 .posCatalog_name）
       if (/firstlayer/i.test(e.className || '')) return;
-      if (!e.querySelector('.posCatalog_name, .catalog_name, .articlename, a[aria-label]')) return;
+      var isNewNode = /^H[45]$/.test(e.tagName) && /^cur/.test(e.id || '');
+      if (!isNewNode && !e.querySelector('.posCatalog_name, .catalog_name, .articlename, a[aria-label]')) return;
       var k = (bar ? bar.textContent.trim() : '') + '|' + t.slice(0, 16);
       if (seen[k]) return;
       seen[k] = 1;
@@ -192,6 +196,8 @@ CATALOG_HELPER = r"""
   }
   function cDone(e){
     if (/complete|finish|done/i.test(e.className || '')) return true;
+    // 新版目录里 noJob 表示这一节没有任务点（不是没刷完）
+    if (e.querySelector('.roundpointStudent.noJob')) return true;
     // 新版（mooc-ans）：span.icon 里的 em 就是完成状态 —— orange 是"还剩几个任务点"，
     // blank 才是真的刷完；input.knowledgeJobCount 是同一个数字的隐藏字段。
     // openlock（未开放）按"没刷完"算：点进去看到底有没有内容，比在外面猜准。
@@ -215,6 +221,12 @@ CATALOG_HELPER = r"""
     return true;
   }
   function cName(e){
+    // 新版目录：名字在 a[href*=getTeacherAjax] 里；h4 的 textContent 会混进任务点数字
+    var ajaxA = e.querySelector('a[href*="getTeacherAjax"]');
+    if (ajaxA){
+      var at = ((ajaxA.innerText || ajaxA.textContent || '') || '').replace(/\s+/g, ' ').trim();
+      if (at) return at.slice(0, 26);
+    }
     var nm = e.querySelector('.posCatalog_name, .catalog_name, .articlename');
     if (nm) return ((nm.textContent || '') || '').replace(/\s+/g, ' ').trim().slice(0, 26);
     var a0 = e.querySelector('a[aria-label]');
@@ -335,7 +347,8 @@ __HELPER__
   for (var k = _start; k >= 0 && k < nodes.length; k++) {
     if (cDone(nodes[k])) continue;
     if (QUIZ.test(cName(nodes[k]))) continue;      // 测验/作业不自动进，交给按钮跳过
-    var tgt = nodes[k].querySelector('.posCatalog_name, .catalog_name') || nodes[k];
+    var tgt = nodes[k].querySelector('.posCatalog_name, .catalog_name')
+              || nodes[k].querySelector('a[href*="getTeacherAjax"]') || nodes[k];
     var p0 = c(tgt); p0.info = 'next-node:' + cName(nodes[k]);
     // sel 是给 driver 的兜底：坐标万一还落在视口外，直接按 id 在页内 .click()
     p0.sel = nodes[k].id ? '#' + nodes[k].id : '';
@@ -385,7 +398,8 @@ __HELPER__
     var nm = cName(nodes[i]);
     if (SKIP.indexOf(nm) >= 0) continue;      // 本轮已经补过，别再点
     if (!nm || QUIZ.test(nm)) continue;       // 测验/作业不自动进
-    var tgt = nodes[i].querySelector('.posCatalog_name, .catalog_name') || nodes[i];
+    var tgt = nodes[i].querySelector('.posCatalog_name, .catalog_name')
+              || nodes[i].querySelector('a[href*="getTeacherAjax"]') || nodes[i];
     var p = c(tgt); p.info = 'backfill:' + nm; return p;
   }
   return null;
@@ -484,7 +498,10 @@ __HELPER__
   var nodes = cNodes();
   if (!nodes.length) return null;
   for (var i = 0; i < nodes.length; i++) {
-    if (!cDone(nodes[i])) { var p = c(nodes[i]); p.info = cName(nodes[i]); return p; }
+    if (!cDone(nodes[i])) {
+      var _t = nodes[i].querySelector('a[href*="getTeacherAjax"]') || nodes[i];
+      var p = c(_t); p.info = cName(nodes[i]); return p;
+    }
   }
   return null;
 })()

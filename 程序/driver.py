@@ -721,6 +721,24 @@ def check_broken(cdp, frames=None):
     return None
 
 
+# 验证码通过后，超星有时把内容 iframe 直接当整页打开：地址是 studentstudyAjax，
+# 页面上只剩「下一节/上一节/手机扫码直接学习」和一个二维码，没有目录、没有视频。
+# 这时服务端还会一直报「视频 443/443 已结束」，驱动以为刷完了就干等 —— 实测卡 8 分钟。
+# 认出来后回课程入口重新开一次，页面就正常了。
+GATE_URL_RE = re.compile(r"studentstudyAjax", re.I)
+
+
+def check_mobile_gate(cdp):
+    """顶层页面是不是验证码回跳留下的「手机扫码直接学习」页。是就返回地址。"""
+    try:
+        r = cdp.call("Runtime.evaluate",
+                     {"expression": "location.href", "returnByValue": True}, timeout=6)
+        u = ((r or {}).get("result") or {}).get("value") or ""
+        return u if u and GATE_URL_RE.search(u) else None
+    except Exception:
+        return None
+
+
 def grab_shot(cdp, tag="alert"):
     """把当前页面截一张图存到程序目录 —— 出事之后还能回看现场。
 
@@ -2307,6 +2325,44 @@ def main():
                 continue
             elif _LOOP.get("_reload_cnt"):
                 _LOOP["_reload_cnt"] = 0   # 页面正常了，计数清零
+
+            # —— 验证码回跳落在「手机扫码直接学习」页：回课程入口自愈 ——
+            _gate = check_mobile_gate(cdp)
+            if _gate:
+                _gn = (_LOOP.get("_gate_n") or 0) + 1
+                _LOOP["_gate_n"] = _gn
+                _m1 = re.search(r"courseid=(\d+)", _gate, re.I)
+                _m2 = re.search(r"clazzid=(\d+)", _gate, re.I)
+                if _m1 and _m2 and _gn <= RELOAD_MAX and not _LOOP.get("alert"):
+                    _entry = ("https://mooc1.chaoxing.com/visit/stucoursemiddle"
+                              "?courseid=%s&clazzid=%s&vc=1" % (_m1.group(1), _m2.group(1)))
+                    log("[恢复] 验证码回跳到扫码页，回课程入口 (%d/%d): %s"
+                        % (_gn, RELOAD_MAX, _entry[:90]))
+                    emit("页面跳到扫码页，正在回到课程")
+                    try:
+                        cdp.call("Page.navigate", {"url": _entry}, timeout=15)
+                    except Exception as e:
+                        log("[恢复] 回课程入口失败:", e)
+                    write_status()
+                    time.sleep(8)
+                    continue
+                if _gn > RELOAD_MAX and not _LOOP.get("alert"):
+                    _LOOP["alert"] = {
+                        "kind": "broken", "code": "gate",
+                        "text": "验证码之后跳到手机扫码页，回课程入口 %d 次都没恢复" % RELOAD_MAX,
+                        "url": _gate[:140], "since": time.time(),
+                    }
+                    _CTL["paused"] = True
+                    _CTL["reason"] = _LOOP["alert"]["text"]
+                    emit("⚠️ " + _LOOP["alert"]["text"])
+                    log("[告警] 扫码页自愈失败:", _gate[:90])
+                    push("页面跳到扫码页", "验证码之后学习通跳到「手机扫码直接学习」，自动回课程入口 "
+                         "%d 次没成功，请在浏览器里手动回到课程页。" % RELOAD_MAX, level="alert")
+                    write_status()
+                    time.sleep(3)
+                    continue
+            elif _LOOP.get("_gate_n"):
+                _LOOP["_gate_n"] = 0
 
             # —— 随机停顿：每节之间 / 阶段性休息，让节奏像人 ——
             _rest = _LOOP.get("rest_until", 0)
