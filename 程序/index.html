@@ -766,6 +766,29 @@ html[data-theme="light"]{
 .cnav-i.nocount .cdet{display:none}
 .cnav-i.unknown .cdet{display:block}
 .cnav-i.finished .cnum{color:var(--ok)}
+/* 选中/展开的课：显示一行详情；没选中的保持“课名 + 百分比 + 细条”的简略样子 */
+.cnav-i.on .cdet,.cnav-i.expanded .cdet{display:block}
+.cnav-i.expanded{background:var(--row)}
+.cnav-sub{list-style:none;margin:2px 0 6px 16px;padding:0 0 0 6px;
+  border-left:1px solid var(--line);display:flex;flex-direction:column;gap:1px;flex:1 1 100%}
+.cnav-ch{display:flex;align-items:center;gap:5px;padding:4px;border-radius:6px;
+  cursor:pointer;font-size:11px;line-height:16px;color:var(--fg-3)}
+.cnav-ch:hover{background:rgba(255,255,255,.04);color:var(--fg-2)}
+.cnav-ch .chev{display:grid;place-items:center;flex:none;transition:transform var(--mo)}
+.cnav-ch.open .chev{transform:rotate(90deg)}
+.cnav-ch .chn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cnav-ch .chnum{font-variant-numeric:tabular-nums;flex:none}
+.cnav-sec{display:flex;align-items:center;gap:5px;padding:3px 4px;border-radius:6px;
+  font-size:11px;line-height:16px;color:var(--fg-2)}
+.cnav-sec .sdot{width:6px;height:6px;border-radius:50%;background:var(--fg-3);flex:none}
+.cnav-sec.done .sdot{background:var(--ok)}
+.cnav-sec.in_progress .sdot{background:var(--ok)}
+.cnav-sec.failed .sdot,.cnav-sec.manual .sdot{background:var(--warn)}
+.cnav-sec .sn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cnav-sec .sw{font-size:10px;color:var(--fg-3);flex:none}
+.cnav-sec.failed .sw,.cnav-sec.manual .sw{color:var(--warn)}
+.cnav-sec.cur{background:rgba(255,255,255,.05);color:var(--fg);font-weight:500}
+.cnav-note{font-size:11px;line-height:16px;color:var(--fg-3);padding:4px}
 /* 平台分组标题：学习通 / 优课，带数量；学习通那组多一个重新统计按钮 */
 .cnav-grp{display:flex;align-items:center;gap:6px;padding:12px 8px 3px;
   font-size:11px;line-height:16px;color:var(--fg-3);flex:none}
@@ -786,10 +809,12 @@ html[data-theme="light"]{
 .cnav-fold:hover{background:rgba(255,255,255,.04);color:var(--fg-2)}
 .cnav-fold .fchev{display:grid;place-items:center;flex:none;transform:rotate(90deg);
   transition:transform var(--mo)}
-.cnav.folded .cnav-fold .fchev{transform:none}
+.cnav.folded .cnav-fold:not(.cnav-ufold) .fchev{transform:none}
+.cnav.ufolded .cnav-ufold .fchev{transform:none}
 .cnav-fold .fname{font-weight:500}
 .cnav-fold .fnum{margin-left:auto;font-variant-numeric:tabular-nums}
 .cnav.folded .cnav-unneeded{display:none}
+.cnav.ufolded .cnav-unknown-row{display:none}
 @media (prefers-reduced-motion:reduce){.cnav-fold .fchev{transition:none}}
 .sgend{flex:none;gap:2px}
 .sbtn{
@@ -2043,13 +2068,112 @@ function openCourse(x){
   animTabList('');
   syncTabIndicator();
 }
+/* 左侧课程导航的两层：未选中只显示课名+百分比+细条；
+   选中的那一门在原地展开，显示剩余/预计时间、章节和小节状态。 */
+let navOpenId = null;
+const navChapTouched = new Map();
+function navStateWord(s){
+  return ({done:'完成',in_progress:'刷课中',failed:'失败',
+           manual:'需人工',ignored:'忽略',pending:'待刷'})[s] || '待刷';
+}
+function navSummary(x){
+  const leftSec = x.total ? Math.max(0, x.total - (x.done||0)) : null;
+  const leftPt = x.ptCounted ? Math.max(0, (x.ptTotal||0) - (x.ptDone||0)) : null;
+  /* 当前课用页面上实际跑着的倍速；别的课用平台默认倍速 */
+  const rate = ((x.plat === cur && V && V.s && V.s.video && V.s.video.rate)
+    || (PLATS[x.plat] && PLATS[x.plat].rate) || 1);
+  const bits = [];
+  if (leftPt != null){
+    bits.push('任务点 ' + (x.ptDone||0) + '/' + (x.ptTotal||0) + ' · 剩 ' + leftPt);
+  } else if (leftSec != null){
+    bits.push('小节 ' + (x.done||0) + '/' + x.total + ' · 剩 ' + leftSec);
+  } else {
+    bits.push(x.done ? ('已刷 ' + x.done + ' 节') : '还没开始');
+  }
+  if (leftSec) bits.push(fmtLeft(leftSec * AVG_SECTION_MIN / rate));
+  if (x.failed) bits.push('失败 ' + x.failed);
+  if (x.manual) bits.push('需人工 ' + x.manual);
+  if (x.fresh) bits.push(x.fresh);
+  return bits.join(' · ');
+}
+function navSubEl(x){
+  const ul = document.createElement('ul');
+  ul.className = 'cnav-sub';
+  ul.onclick = e=>e.stopPropagation();
+  const tasks = x.tasks || [];
+  if (!tasks.length){
+    const note = document.createElement('li');
+    note.className = 'cnav-note';
+    note.textContent = x.total ? '小节明细还没同步' : '还没扫描到小节';
+    ul.appendChild(note);
+    return ul;
+  }
+  const curCh = chapOf(x.current || '');
+  const byCh = new Map();
+  tasks.forEach(t=>{
+    if (!t || !t.name) return;
+    const ch = chapOf(t.name) || '其他';
+    if (!byCh.has(ch)) byCh.set(ch, []);
+    byCh.get(ch).push(t);
+  });
+  const chs = [...byCh.keys()].sort((a,b)=>{
+    const av = a === '其他' ? 1e9 : parseInt(a, 10);
+    const bv = b === '其他' ? 1e9 : parseInt(b, 10);
+    return av - bv;
+  });
+  chs.forEach((ch, ci)=>{
+    const rows = byCh.get(ch);
+    const done = rows.filter(t=>t.state === 'done').length;
+    const key = String(x.id) + '|' + ch;
+    const defOpen = (curCh && ch === curCh) || (!curCh && ci === 0);
+    const open = navChapTouched.has(key) ? !!navChapTouched.get(key) : defOpen;
+    const h = document.createElement('li');
+    h.className = 'cnav-ch' + (open ? ' open' : '');
+    h.innerHTML = '<span class="chev">' + svgOf('next', 10) + '</span>'
+      + '<span class="chn"></span><span class="chnum"></span>';
+    h.querySelector('.chn').textContent = ch === '其他' ? '其他章节' : ('第 ' + ch + ' 章');
+    h.querySelector('.chnum').textContent = done + '/' + rows.length;
+    h.onclick = e=>{
+      e.stopPropagation();
+      navChapTouched.set(key, !open);
+      const nav = $('#courseNav');
+      if (nav) nav.dataset.sig = '';
+      renderCourseNav();
+    };
+    ul.appendChild(h);
+    if (!open) return;
+    rows.forEach(t=>{
+      const li = document.createElement('li');
+      li.className = 'cnav-sec ' + (t.state || 'pending');
+      if (x.current && t.name === x.current) li.classList.add('cur');
+      li.innerHTML = '<i class="sdot"></i><span class="sn"></span><span class="sw"></span>';
+      li.querySelector('.sn').textContent = shortName(t.name) || t.name;
+      li.querySelector('.sw').textContent = navStateWord(t.state);
+      li.title = t.name + (t.reason ? (' · ' + t.reason) : '');
+      ul.appendChild(li);
+    });
+  });
+  return ul;
+}
+function navScanned(x){
+  /* 有任务点统计、有节数、或已经有刷课记录的，都算“扫描过” */
+  return x.ptCounted === true || x.ptCounted === false
+    || x.total != null || (x.done || 0) > 0;
+}
+function navProgress(x){
+  if (x.ptCounted === true) return Math.max(0, Math.min(100, x.ptPct || 0));
+  if (x.total) return Math.round((x.done || 0) / x.total * 100);
+  return -1;
+}
 function navNeedsBrush(x){
   if (x.ptCounted === true) return (x.ptPct || 0) < 100;   // 刷满了就不用刷
   if (x.ptCounted === false) return false;                  // 没有任务点
-  return true;   // 还没统计到的（优课/刚加进来）先按要刷算，别把课藏了
+  if (x.total != null) return (x.done || 0) < x.total;      // 有节数就按节数
+  return true;   // 真没数据的按“未扫描”单独折叠，不再混进主列表
 }
 function navRowEl(x){
   const isRun = x.plat === cur && x.name === RUNNING_COURSE[cur];
+  const isOpen = navOpenId != null && String(x.id) === String(navOpenId);
   const counted = x.ptCounted === true;
   /* 还没有任务点统计（演示版 / 还没刷过的课）但有节数时，退回节进度 */
   const secPct = x.total ? Math.round((x.done||0) / x.total * 100) : null;
@@ -2058,7 +2182,7 @@ function navRowEl(x){
   const unknown = !counted && !showSec && !noCount;
   const pct = counted ? Math.max(0, Math.min(100, x.ptPct || 0)) : (showSec ? secPct : 0);
   const li = document.createElement('li');
-  li.className = 'cnav-i' + (isRun ? ' on' : '') +
+  li.className = 'cnav-i' + (isRun ? ' on' : '') + (isOpen ? ' expanded' : '') +
     (counted || showSec ? '' : (unknown ? ' unknown' : ' nocount')) +
     ((counted || showSec) && pct >= 100 ? ' finished' : '');
   li.innerHTML = '<i class="cdot"></i><span class="cn"></span><span class="cnum"></span>'
@@ -2069,42 +2193,55 @@ function navRowEl(x){
   if (counted || showSec){
     num.textContent = pct + '%';
     li.querySelector('.cbar > i').style.width = pct + '%';
-    det.textContent = counted
-      ? ('任务点 ' + (x.ptDone||0) + ' / ' + (x.ptTotal||0))
-      : ('已刷 ' + (x.done||0) + ' / ' + x.total + ' 节');
   } else if (unknown){
     num.textContent = '—';
-    det.textContent = (x.done ? ('已刷 ' + x.done + ' 节') : '还没刷') + ' · 总数待统计';
   } else {
     num.textContent = '不计进度';
-    det.textContent = '无任务点';
   }
-  li.title = (x.name || '') +
-    (counted ? (' · 任务点 ' + (x.ptDone||0) + '/' + (x.ptTotal||0) + '（' + pct + '%）')
-      : (showSec ? (' · 已刷 ' + (x.done||0) + '/' + x.total + ' 节')
-        : (unknown ? ' · 还没有任务点统计' : ' · 这门课没有任务点'))) +
-    (x.upd ? ' · 更新 ' + x.upd : '');
-  li.onclick = ()=>openCourse(x);
+  /* 详情行只在当前课 / 展开的课上显示；未选中的课保持简略 */
+  det.textContent = navSummary(x);
+  li.title = (x.name || '') + ' · ' + (PLATS[x.plat] ? PLATS[x.plat].name : x.plat) +
+    ' · ' + navSummary(x) +
+    (x.teacher && x.teacher !== '—' ? (' · ' + x.teacher) : '') +
+    (isOpen ? ' · 点课程名收起' : ' · 点课程名展开章节');
+  li.onclick = ()=>{
+    navOpenId = isOpen ? null : String(x.id);
+    const nav = $('#courseNav');
+    if (nav) nav.dataset.sig = '';
+    renderCourseNav();
+  };
+  if (isOpen) li.appendChild(navSubEl(x));
   return li;
 }
 /* null = 默认折叠（要刷的课之外都收进「不用刷的课」）；一门要刷的都没有时自动展开 */
 let navFoldOpen = null;
+/* 未扫描的课单独折叠：主列表优先显示有进度/有数据的课，别让“还没扫描”占满屏幕 */
+let navUnknownOpen = null;
 function renderCourseNav(){
+  /* 左侧列表标准：默认只显示“现在要处理的”——当前课 + 已扫描有进度的课；
+     未扫描 / 不用刷的课折叠。完整章节和小节详情放右侧，不把左侧撑满。 */
   const ul = $('#courseNav');
   if (!ul) return;
   const scanning = !!(liveData.progress && liveData.progress.scanning);
-  const sig = 'nav2|' + (scanning ? '1' : '0') + '|' +
+  if (navOpenId != null && !COURSES.some(x=>String(x.id) === String(navOpenId))) navOpenId = null;
+  const sig = 'nav2|' + (scanning ? '1' : '0') + '|open:' + (navOpenId == null ? '' : navOpenId) +
+    '|ch:' + [...navChapTouched.entries()].map(([k,v])=>k+':'+(v?1:0)).join(',') + '|' +
     COURSES.map(x => [String(x.id||''), x.done||0, x.total||0, x.ptDone, x.ptTotal,
-      x.ptPct, x.ptCounted, x.plat,
-      (x.plat === cur && x.name === RUNNING_COURSE[cur] ? 'r' : '')].join(':')).join('.');
+      x.ptPct, x.ptCounted, x.plat, x.failed||0, x.manual||0, x.fresh||'',
+      x.current||'', (x.plat === cur && x.name === RUNNING_COURSE[cur] ? 'r' : '')].join(':')).join('.');
   if (ul.dataset.sig === sig) return;
   const keepY = ul.scrollTop;
   ul.dataset.sig = sig;
   ul.innerHTML = '';
   const groups = navGroups();
-  const hasNeed = groups.some(g=>g.rows.some(navNeedsBrush));
+  const hasNeed = groups.some(g=>g.rows.some(x=>navScanned(x) && navNeedsBrush(x)));
+  const hasRest = groups.some(g=>g.rows.some(x=>navScanned(x) && !navNeedsBrush(x)));
+  const hasUnknown = groups.some(g=>g.rows.some(x=>!navScanned(x)));
   const open = navFoldOpen === null ? !hasNeed : !!navFoldOpen;
+  /* 没有一门“要刷”的课时自动展开未扫描；只要有要刷的，未扫描默认收起 */
+  const uopen = navUnknownOpen === null ? (!hasNeed && !hasRest) : !!navUnknownOpen;
   ul.classList.toggle('folded', !open);
+  ul.classList.toggle('ufolded', hasUnknown && !uopen);
   groups.forEach(g=>{
     const hd = document.createElement('li');
     hd.className = 'cnav-grp';
@@ -2121,8 +2258,21 @@ function renderCourseNav(){
       hd.appendChild(btn);
     }
     ul.appendChild(hd);
-    const need = g.rows.filter(navNeedsBrush);
-    const rest = g.rows.filter(x=>!navNeedsBrush(x));
+    const scanned = g.rows.filter(navScanned);
+    const unknown = g.rows.filter(x=>!navScanned(x));
+    const need = scanned.filter(navNeedsBrush);
+    const rest = scanned.filter(x=>!navNeedsBrush(x));
+    /* 主列表：当前课最前，然后是有进度的课，最后才是 0% 的已扫描课。
+       未扫描的课不混进来，单独折叠到“未扫描的课”。 */
+    need.sort((a, b)=>{
+      const ar = (a.plat === cur && a.name === RUNNING_COURSE[cur]) ? 0 : 1;
+      const br = (b.plat === cur && b.name === RUNNING_COURSE[cur]) ? 0 : 1;
+      if (ar !== br) return ar - br;
+      const ap = navProgress(a), bp = navProgress(b);
+      const ah = ap > 0 ? 1 : 0, bh = bp > 0 ? 1 : 0;
+      if (ah !== bh) return bh - ah;
+      return 0;
+    });
     need.forEach(x=>ul.appendChild(navRowEl(x)));
     if (rest.length){
       const fh = document.createElement('li');
@@ -2140,6 +2290,25 @@ function renderCourseNav(){
       rest.forEach(x=>{
         const li = navRowEl(x);
         li.classList.add('cnav-unneeded');
+        ul.appendChild(li);
+      });
+    }
+    if (unknown.length){
+      const uh = document.createElement('li');
+      uh.className = 'cnav-fold cnav-ufold';
+      uh.innerHTML = '<span class="fchev">' + svgOf('next', 12) + '</span>'
+        + '<span class="fname">未扫描的课</span><span class="fnum"></span>';
+      uh.querySelector('.fnum').textContent = unknown.length + ' 门';
+      uh.title = '还没有任务点/节数数据；点一下' + (uopen ? '收起' : '展开');
+      uh.onclick = ()=>{
+        navUnknownOpen = !uopen;
+        ul.dataset.sig = '';
+        renderCourseNav();
+      };
+      ul.appendChild(uh);
+      unknown.forEach(x=>{
+        const li = navRowEl(x);
+        li.classList.add('cnav-unknown-row');
         ul.appendChild(li);
       });
     }
@@ -3163,7 +3332,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.8.0';
+const VER = '1.8.1';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -3479,6 +3648,8 @@ function liveCourses(st){
   sc.forEach(x=>{ if (x && x.courseid) clzById[String(x.courseid)] = String(x.clazzid || ''); });
   ptItems.forEach(it=>{ if (it && it.clazzid) ptByClz[String(it.clazzid)] = it; });
   const ptOf = cid => ptByClz[clzById[String(cid)] || ''] || null;
+  const tgByKey = {};
+  (st.task_groups || []).forEach(g=>{ if (g && g.key) tgByKey[String(g.key)] = g; });
   const ptFields = p => ({
     ptDone: p && p.counted ? p.done : null,
     ptTotal: p && p.counted ? p.total : null,
@@ -3498,8 +3669,17 @@ function liveCourses(st){
     seen.add(String(x.courseid));
     const m = memAll[x.courseid] || {};
     const isCur = (st.tab_url || '').indexOf('courseId=' + x.courseid) >= 0;
-    const done = isCur && curMem ? curMem.filter(z=>z && z.done).length
-      : Object.keys(m.done_sections || {}).length;
+    const g = tgByKey[String(x.courseid)];
+    const tks = g ? (taskGroupsOf({task_groups: [g]})[0] || g) : null;
+    const tasks = (tks && tks.tasks) || [];
+    const doneSec = tasks.filter(t=>t && t.state === 'done').length;
+    /* 当前课跟主卡同口径：用平台目录的逐节完成标记；其他课才退回任务表缓存 */
+    const done = (isCur && curMem) ? curMem.filter(z=>z && z.done).length
+      : (tasks.length ? doneSec : Object.keys(m.done_sections || {}).length);
+    const total = (isCur && curMem && curMem.length) ? curMem.length
+      : (tasks.length || null);
+    const failed = tasks.filter(t=>t && t.state === 'failed').length;
+    const manual = tasks.filter(t=>t && t.state === 'manual').length;
     return {
       plat: 'chaoxing',
       id: x.courseid,
@@ -3507,10 +3687,18 @@ function liveCourses(st){
       name: x.name,
       teacher: (x.teacher && x.teacher !== '') ? x.teacher : '—',
       done,
-      total: isCur && curMem && curMem.length ? curMem.length : null,
+      total,
+      tasks,
+      current: (tks && tks.current) || '',
+      failed,
+      manual,
       ...ptFields(ptOf(x.courseid)),
-      st: 'pending',
-      upd: m.updated ? m.updated.slice(5, 10) : '还没开始'
+      st: total && done >= total ? 'done' : (manual ? 'manual' : (failed ? 'failed' : 'pending')),
+      upd: (g && g.updated) ? g.updated.slice(5, 16)
+        : (m.updated ? m.updated.slice(5, 10) : '还没开始'),
+      fresh: isCur ? '实时'
+        : ((g && g.updated) ? g.updated.slice(5, 16)
+          : (m.updated ? m.updated.slice(5, 10) : '未扫描'))
     };
   });
   /* 名单里没有、但确实有任务/学习记录的课也补进来，不能漏掉课程 */
@@ -3520,9 +3708,13 @@ function liveCourses(st){
     seen.add(k);
     const m = memAll[k] || {};
     const tks = taskGroupsOf({task_groups: [g]})[0] || g;
+    const tasks = (tks.tasks) || [];
     /* 学习通的任务表就是逐节清单；优课的旧记录只有记忆里的已完成节数 */
-    const done = clzById[k] ? (tks.tasks || []).filter(x=>x.state==='done').length
+    const done = tasks.length ? tasks.filter(x=>x && x.state === 'done').length
       : Object.keys(m.done_sections || {}).length;
+    const total = tasks.length || null;
+    const failed = tasks.filter(x=>x && x.state === 'failed').length;
+    const manual = tasks.filter(x=>x && x.state === 'manual').length;
     const nm = groupNameOf(g) || ('课程 ' + k);
     rows.push({
       /* 任务表里 platform 为空 + 没有学习通班级号的，是优课那边留下的旧记录 */
@@ -3532,10 +3724,17 @@ function liveCourses(st){
       name: nm,
       teacher: (m.teacher && m.teacher !== '') ? m.teacher : '—',
       done,
-      total: null,
+      total,
+      tasks,
+      current: tks.current || '',
+      failed,
+      manual,
       ...ptFields(ptOf(k)),
-      st: 'pending',
-      upd: m.updated ? m.updated.slice(5, 10) : '还没开始'
+      st: total && done >= total ? 'done' : (manual ? 'manual' : (failed ? 'failed' : 'pending')),
+      upd: (g && g.updated) ? g.updated.slice(5, 16)
+        : (m.updated ? m.updated.slice(5, 10) : '还没开始'),
+      fresh: (g && g.updated) ? g.updated.slice(5, 16)
+        : (m.updated ? m.updated.slice(5, 10) : '未扫描')
     });
   });
   /* 记忆里有、课程表里没有的老记录：优课那几门没有课程名册，只能按 id 列出来。
@@ -3554,9 +3753,14 @@ function liveCourses(st){
       teacher: '—',
       done,
       total: null,
+      tasks: [],
+      current: '',
+      failed: 0,
+      manual: 0,
       ...ptFields(null),
       st: 'pending',
-      upd: m.updated ? m.updated.slice(5, 10) : '还没开始'
+      upd: m.updated ? m.updated.slice(5, 10) : '还没开始',
+      fresh: m.updated ? m.updated.slice(5, 10) : '未扫描'
     });
   });
   /* 正在刷的那门排最前：侧栏和「课程」页签用同一份顺序 */
