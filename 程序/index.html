@@ -746,27 +746,30 @@ html[data-theme="light"]{
   display:flex;align-items:center;gap:7px;flex-wrap:wrap;
   padding:8px 10px;border-radius:10px;cursor:pointer;min-width:0;
   font-size:13px;color:var(--fg-2);
-  transition:background var(--mo),color var(--mo),box-shadow var(--mo);
+  transition:background var(--mo),color var(--mo),border-color var(--mo);
 }
 .cnav-i:hover{background:rgba(255,255,255,.05);color:var(--fg)}
-.cnav-i.on{background:var(--row);color:var(--fg);
-  box-shadow:inset 0 0 0 1px var(--line-strong)}
-.cnav-i.sel{background:var(--row)}
+/* 参照 OpenAI 的卡片：透明底 + 一圈很淡的边，靠留白和字号层级，不靠色块 */
+.cnav-i.on{background:rgba(255,255,255,.02);color:var(--fg);
+  border:1px solid rgba(255,255,255,.12);padding:11px 12px}
+.cnav-i.sel{background:rgba(255,255,255,.02);border:1px solid rgba(255,255,255,.08);
+  padding:11px 12px}
+.cnav-i.on:hover{background:rgba(255,255,255,.04)}
 .cnav-i .cdot{width:6px;height:6px;border-radius:50%;background:var(--fg-3);flex:none;margin-top:1px}
 .cnav-i.on .cdot{background:var(--ok);box-shadow:0 0 0 3px rgba(63,185,80,.13)}
 .cnav-i .cn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font-size:13px;font-weight:500;letter-spacing:.1px}
+  font-size:13.5px;font-weight:600;letter-spacing:.1px;color:var(--fg)}
 .cnav-i .cnum{font-size:12px;color:var(--fg-3);font-variant-numeric:tabular-nums;flex:none;
   font-weight:500;letter-spacing:.2px}
 .cnav-i.on .cnum{color:var(--fg-2)}
-/* 每门课都带进度：名字 + 百分比，下面一条 4px 细条（只给有任务点的课画） */
-.cnav-i .cbar{display:block;flex:1 1 100%;height:4px;background:var(--line);
-  border-radius:3px;overflow:hidden;margin:3px 0 0}
-.cnav-i .cbar > i{display:block;height:100%;background:var(--ok);border-radius:3px;
+/* 每门课都带进度：名字 + 百分比，下面一条 3px 细条（只给有任务点的课画） */
+.cnav-i .cbar{display:block;flex:1 1 100%;height:3px;background:rgba(255,255,255,.09);
+  border-radius:2px;overflow:hidden;margin:5px 0 0}
+.cnav-i .cbar > i{display:block;height:100%;background:var(--ok);border-radius:2px;
   transition:width var(--mo)}
 /* 摘要不截断、不缩影号：放不下就换行，宁可两行也别出现“…” */
-.cnav-i .cdet{display:none;flex:1 1 100%;margin-top:2px;
-  flex-direction:column;gap:5px;min-width:0}
+.cnav-i .cdet{display:none;flex:1 1 100%;margin-top:9px;
+  flex-direction:column;gap:6px;min-width:0}
 /* 没有任务点的课不画空条，右侧直接写「不计进度」；优课没统计到总数的写已刷几节 */
 .cnav-i.nocount .cbar,.cnav-i.unknown .cbar{display:none}
 .cnav-i.nocount .cdet{display:none}
@@ -775,19 +778,18 @@ html[data-theme="light"]{
 /* 左侧只做课程列表：当前课 / 正在右侧查看的课显示摘要；
    章节和小节详情统一放右侧，左侧不再原地铺开。 */
 .cnav-i.on .cdet,.cnav-i.sel .cdet{display:flex}
-/* 摘要的排版：上面一行“已完成/总数 + 预计时间”，下面一排小标签。
-   不用一串“·”硬拼，避免末尾挂个孤零零的分隔点。 */
-.cnav-i .cmeta{display:flex;align-items:baseline;justify-content:space-between;gap:8px;
-  min-width:0}
-.cnav-i .cmain{font-size:11px;line-height:16px;color:var(--fg-3);
-  font-variant-numeric:tabular-nums;white-space:nowrap}
-.cnav-i .ceta{font-size:11px;line-height:16px;color:var(--fg-3);white-space:nowrap}
-/* 状态只留必要的几项，平铺成一行小字，不再做一排彩色药丸 */
-.cnav-i .cnotes{display:flex;align-items:center;justify-content:flex-end;
-  flex-wrap:wrap;gap:3px 10px}
-.cnav-i .cnote{font-size:10px;line-height:15px;color:var(--fg-3);white-space:nowrap}
-.cnav-i .cnote.err{color:var(--err)}
-.cnav-i .cnote.warn{color:var(--warn)}
+/* 摘要用三列“数值 + 小标签”，像一张安静的小统计卡，不再用一排彩色药丸 */
+.cnav-i .cstats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;min-width:0}
+.cnav-i .cstat{display:flex;flex-direction:column;gap:1px;min-width:0}
+.cnav-i .cstat b{font-size:11.5px;line-height:16px;font-weight:500;color:var(--fg-2);
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cnav-i .cstat span{font-size:9.5px;line-height:13px;color:var(--fg-3);white-space:nowrap}
+/* 失败/需人工缩成课名右边的小数字，鼠标停上去有完整说明 */
+.cnav-i .cflag{display:inline-flex;align-items:center;justify-content:center;
+  min-width:15px;height:15px;padding:0 4px;border-radius:99px;flex:none;
+  font-size:9.5px;line-height:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.cnav-i .cflag.err{color:var(--err);background:rgba(248,81,73,.13)}
+.cnav-i .cflag.warn{color:var(--warn);background:rgba(210,153,34,.13)}
 /* 平台分组标题：学习通 / 优课，带数量；学习通那组多一个重新统计按钮 */
 .cnav-grp{display:flex;align-items:center;gap:6px;padding:12px 8px 3px;
   font-size:11px;line-height:16px;color:var(--fg-3);flex:none}
@@ -2101,25 +2103,36 @@ function navEta(min){
   return '约 ' + Math.round(h) + ' 小时';
 }
 function navMeta(x){
-  const leftSec = x.total ? Math.max(0, x.total - (x.done||0)) : null;
-  const leftPt = x.ptCounted ? Math.max(0, (x.ptTotal||0) - (x.ptDone||0)) : null;
+  const done = x.done || 0;
+  const total = x.total || 0;
+  const leftSec = total ? Math.max(0, total - done) : null;
+  const ptDone = x.ptDone || 0;
+  const ptTotal = x.ptTotal || 0;
+  const leftPt = x.ptCounted ? Math.max(0, ptTotal - ptDone) : null;
   /* 当前课用页面上实际跑着的倍速；别的课用平台默认倍速 */
   const rate = ((x.plat === cur && V && V.s && V.s.video && V.s.video.rate)
     || (PLATS[x.plat] && PLATS[x.plat].rate) || 1);
-  let main = '', rest = '', eta = '';
+  let eta = '';
+  if (leftSec) eta = navEta(leftSec * AVG_SECTION_MIN / rate).replace(/^约\s*/, '');
+  let stats;
   if (x.ptCounted){
-    main = '任务点 ' + (x.ptDone||0) + '/' + (x.ptTotal||0);
-    if (leftPt) rest = '剩 ' + leftPt + ' 个';
-  } else if (x.total){
-    main = (x.done||0) + '/' + x.total + ' 节';
-    if (leftSec) rest = '剩 ' + leftSec + ' 节';
-  } else if (x.done){
-    main = '已刷 ' + x.done + ' 节';
+    stats = [
+      {v: ptDone + '/' + ptTotal, k: '任务点'},
+      {v: leftPt ? ('剩 ' + leftPt) : '已刷完', k: '未完成'},
+      {v: eta || '—', k: '预计'}
+    ];
+  } else if (total){
+    stats = [
+      {v: done + '/' + total, k: '已完成'},
+      {v: String(leftSec), k: '剩余节'},
+      {v: eta || '—', k: '预计'}
+    ];
+  } else if (done){
+    stats = [{v: String(done), k: '已刷节'}, {v: '—', k: '剩余节'}, {v: '—', k: '预计'}];
   } else {
-    main = '还没扫描';
+    stats = [{v: '—', k: '已完成'}, {v: '—', k: '剩余节'}, {v: '—', k: '预计'}];
   }
-  if (leftSec) eta = navEta(leftSec * AVG_SECTION_MIN / rate);
-  return {main, rest, eta, failed: x.failed || 0, manual: x.manual || 0, fresh: x.fresh || ''};
+  return {stats, failed: x.failed || 0, manual: x.manual || 0, fresh: x.fresh || ''};
 }
 function navScanned(x){
   /* 有任务点统计、有节数、或已经有刷课记录的，都算“扫描过” */
@@ -2168,43 +2181,38 @@ function navRowEl(x){
   /* 摘要只在当前课 / 右侧正在看的课上显示；其他课保持一行简略 */
   const meta = navMeta(x);
   det.innerHTML = '';
-  const metaRow = document.createElement('div');
-  metaRow.className = 'cmeta';
-  const mainEl = document.createElement('span');
-  mainEl.className = 'cmain';
-  mainEl.textContent = meta.main;
-  metaRow.appendChild(mainEl);
-  const right = [meta.rest, meta.eta].filter(Boolean).join(' · ');
-  if (right){
-    const etaEl = document.createElement('span');
-    etaEl.className = 'ceta';
-    etaEl.textContent = right;
-    metaRow.appendChild(etaEl);
-  }
-  det.appendChild(metaRow);
-  /* 只有真需要提醒的才多写一行；当前课正在跑，不再重复写“实时” */
-  const notes = [];
-  if (meta.failed) notes.push(['err', '失败 ' + meta.failed]);
-  if (meta.manual) notes.push(['warn', '需人工 ' + meta.manual]);
-  if (meta.fresh && meta.fresh !== '实时') notes.push(['', '数据 ' + meta.fresh]);
-  if (notes.length){
-    const noteRow = document.createElement('div');
-    noteRow.className = 'cnotes';
-    notes.forEach(([cls, txt])=>{
-      const n = document.createElement('span');
-      n.className = 'cnote' + (cls ? ' ' + cls : '');
-      n.textContent = txt;
-      if (txt.indexOf('数据 ') === 0) n.title = '数据更新时间';
-      noteRow.appendChild(n);
-    });
-    det.appendChild(noteRow);
-  }
+  const stats = document.createElement('div');
+  stats.className = 'cstats';
+  meta.stats.forEach(st=>{
+    const cell = document.createElement('div');
+    cell.className = 'cstat';
+    const val = document.createElement('b');
+    val.textContent = st.v;
+    const lab = document.createElement('span');
+    lab.textContent = st.k;
+    cell.appendChild(val);
+    cell.appendChild(lab);
+    stats.appendChild(cell);
+  });
+  det.appendChild(stats);
+  /* 失败/需人工只留课名右边的小数字，不再单独占一行 */
+  const flags = [];
+  if (meta.failed) flags.push(['err', meta.failed, '失败 ' + meta.failed + ' 节']);
+  if (meta.manual) flags.push(['warn', meta.manual, '需人工 ' + meta.manual + ' 项']);
+  flags.forEach(([cls, n, tip])=>{
+    const f = document.createElement('span');
+    f.className = 'cflag ' + cls;
+    f.textContent = n;
+    f.title = tip;
+    li.insertBefore(f, num);
+  });
   const titleBits = [x.name || '课程',
-    (PLATS[x.plat] ? PLATS[x.plat].name : x.plat), meta.main, meta.rest, meta.eta,
-    meta.failed ? ('失败 ' + meta.failed) : '',
-    meta.manual ? ('需人工 ' + meta.manual) : '', meta.fresh,
-    (x.teacher && x.teacher !== '—' ? x.teacher : ''),
-    '点一下在右侧看章节'].filter(Boolean);
+    (PLATS[x.plat] ? PLATS[x.plat].name : x.plat)]
+    .concat(meta.stats.map(st=>st.k + ' ' + st.v))
+    .concat([meta.failed ? ('失败 ' + meta.failed) : '',
+      meta.manual ? ('需人工 ' + meta.manual) : '', meta.fresh,
+      (x.teacher && x.teacher !== '—' ? x.teacher : ''),
+      '点一下在右侧看章节']).filter(Boolean);
   li.title = titleBits.join(' · ');
   li.onclick = ()=>openCourse(x);
   return li;
@@ -3344,7 +3352,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.8.5';
+const VER = '1.8.6';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
