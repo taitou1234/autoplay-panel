@@ -783,7 +783,8 @@ html[data-theme="light"]{
   font-variant-numeric:tabular-nums;white-space:nowrap}
 .cnav-i .ceta{font-size:11px;line-height:16px;color:var(--fg-3);white-space:nowrap}
 /* 状态只留必要的几项，平铺成一行小字，不再做一排彩色药丸 */
-.cnav-i .cnotes{display:flex;align-items:center;flex-wrap:wrap;gap:3px 10px}
+.cnav-i .cnotes{display:flex;align-items:center;justify-content:flex-end;
+  flex-wrap:wrap;gap:3px 10px}
 .cnav-i .cnote{font-size:10px;line-height:15px;color:var(--fg-3);white-space:nowrap}
 .cnav-i .cnote.err{color:var(--err)}
 .cnav-i .cnote.warn{color:var(--warn)}
@@ -3343,7 +3344,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.8.4';
+const VER = '1.8.5';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
