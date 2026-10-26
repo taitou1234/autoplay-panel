@@ -782,15 +782,11 @@ html[data-theme="light"]{
 .cnav-i .cmain{font-size:11px;line-height:16px;color:var(--fg-3);
   font-variant-numeric:tabular-nums;white-space:nowrap}
 .cnav-i .ceta{font-size:11px;line-height:16px;color:var(--fg-3);white-space:nowrap}
-.cnav-i .cbadges{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
-.cnav-i .cchip{display:inline-flex;align-items:center;gap:4px;height:17px;padding:0 7px;
-  border-radius:99px;font-size:10px;line-height:17px;color:var(--fg-3);
-  background:rgba(255,255,255,.045);white-space:nowrap}
-.cnav-i .cchip.err{color:var(--err);background:rgba(248,81,73,.10)}
-.cnav-i .cchip.warn{color:var(--warn);background:rgba(210,153,34,.10)}
-.cnav-i .cchip.ok{color:var(--ok);background:rgba(63,185,80,.10)}
-.cnav-i .cchip.ok::before{content:"";width:5px;height:5px;border-radius:50%;
-  background:currentColor;flex:none}
+/* 状态只留必要的几项，平铺成一行小字，不再做一排彩色药丸 */
+.cnav-i .cnotes{display:flex;align-items:center;flex-wrap:wrap;gap:3px 10px}
+.cnav-i .cnote{font-size:10px;line-height:15px;color:var(--fg-3);white-space:nowrap}
+.cnav-i .cnote.err{color:var(--err)}
+.cnav-i .cnote.warn{color:var(--warn)}
 /* 平台分组标题：学习通 / 优课，带数量；学习通那组多一个重新统计按钮 */
 .cnav-grp{display:flex;align-items:center;gap:6px;padding:12px 8px 3px;
   font-size:11px;line-height:16px;color:var(--fg-3);flex:none}
@@ -2177,29 +2173,30 @@ function navRowEl(x){
   mainEl.className = 'cmain';
   mainEl.textContent = meta.main;
   metaRow.appendChild(mainEl);
-  if (meta.eta){
+  const right = [meta.rest, meta.eta].filter(Boolean).join(' · ');
+  if (right){
     const etaEl = document.createElement('span');
     etaEl.className = 'ceta';
-    etaEl.textContent = meta.eta;
+    etaEl.textContent = right;
     metaRow.appendChild(etaEl);
   }
   det.appendChild(metaRow);
-  const chips = [];
-  if (meta.rest) chips.push(['', meta.rest]);
-  if (meta.failed) chips.push(['err', '失败 ' + meta.failed]);
-  if (meta.manual) chips.push(['warn', '需人工 ' + meta.manual]);
-  if (meta.fresh) chips.push([meta.fresh === '实时' ? 'ok' : '', meta.fresh]);
-  if (chips.length){
-    const badgeRow = document.createElement('div');
-    badgeRow.className = 'cbadges';
-    chips.forEach(([cls, txt])=>{
-      const b = document.createElement('span');
-      b.className = 'cchip' + (cls ? ' ' + cls : '');
-      b.textContent = txt;
-      if (txt === meta.fresh) b.title = '数据更新时间';
-      badgeRow.appendChild(b);
+  /* 只有真需要提醒的才多写一行；当前课正在跑，不再重复写“实时” */
+  const notes = [];
+  if (meta.failed) notes.push(['err', '失败 ' + meta.failed]);
+  if (meta.manual) notes.push(['warn', '需人工 ' + meta.manual]);
+  if (meta.fresh && meta.fresh !== '实时') notes.push(['', '数据 ' + meta.fresh]);
+  if (notes.length){
+    const noteRow = document.createElement('div');
+    noteRow.className = 'cnotes';
+    notes.forEach(([cls, txt])=>{
+      const n = document.createElement('span');
+      n.className = 'cnote' + (cls ? ' ' + cls : '');
+      n.textContent = txt;
+      if (txt.indexOf('数据 ') === 0) n.title = '数据更新时间';
+      noteRow.appendChild(n);
     });
-    det.appendChild(badgeRow);
+    det.appendChild(noteRow);
   }
   const titleBits = [x.name || '课程',
     (PLATS[x.plat] ? PLATS[x.plat].name : x.plat), meta.main, meta.rest, meta.eta,
@@ -3346,7 +3343,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.8.3';
+const VER = '1.8.4';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
