@@ -742,18 +742,19 @@ html[data-theme="light"]{
   display:flex;flex-direction:column;gap:2px;scrollbar-width:thin}
 .cnav::-webkit-scrollbar{width:6px}
 .cnav::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
+/* 所有课程行预留同一圈边框和同样的内边距：
+   点选时只换颜色，不改变尺寸，避免卡片“撑开”造成列表跳动。 */
 .cnav-i{
   display:flex;align-items:center;gap:7px;flex-wrap:wrap;
-  padding:8px 10px;border-radius:10px;cursor:pointer;min-width:0;
-  font-size:13px;color:var(--fg-2);
+  padding:9px 11px;border:1px solid transparent;border-radius:10px;
+  cursor:pointer;min-width:0;font-size:13px;color:var(--fg-2);
   transition:background var(--mo),color var(--mo),border-color var(--mo);
 }
 .cnav-i:hover{background:rgba(255,255,255,.05);color:var(--fg)}
 /* 参照 OpenAI 的卡片：透明底 + 一圈很淡的边，靠留白和字号层级，不靠色块 */
 .cnav-i.on{background:rgba(255,255,255,.02);color:var(--fg);
-  border:1px solid rgba(255,255,255,.12);padding:11px 12px}
-.cnav-i.sel{background:rgba(255,255,255,.02);border:1px solid rgba(255,255,255,.08);
-  padding:11px 12px}
+  border-color:rgba(255,255,255,.12)}
+.cnav-i.sel{background:rgba(255,255,255,.02);border-color:rgba(255,255,255,.08)}
 .cnav-i.on:hover{background:rgba(255,255,255,.04)}
 .cnav-i .cdot{width:6px;height:6px;border-radius:50%;background:var(--fg-3);flex:none;margin-top:1px}
 .cnav-i.on .cdot{background:var(--ok);box-shadow:0 0 0 3px rgba(63,185,80,.13)}
@@ -775,9 +776,9 @@ html[data-theme="light"]{
 .cnav-i.nocount .cdet{display:none}
 .cnav-i.unknown .cdet{display:flex}
 .cnav-i.finished .cnum{color:var(--ok)}
-/* 左侧只做课程列表：当前课 / 正在右侧查看的课显示摘要；
-   章节和小节详情统一放右侧，左侧不再原地铺开。 */
-.cnav-i.on .cdet,.cnav-i.sel .cdet{display:flex}
+/* 左侧只做课程列表：只有“正在刷的课”显示三列摘要。
+   点别的课只在右侧打开详情，左栏不撑开、不改变高度。 */
+.cnav-i.on .cdet{display:flex}
 /* 摘要用三列“数值 + 小标签”，像一张安静的小统计卡，不再用一排彩色药丸 */
 .cnav-i .cstats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;min-width:0}
 .cnav-i .cstat{display:flex;flex-direction:column;gap:1px;min-width:0}
@@ -2089,6 +2090,14 @@ function openCourse(x){
   renderDetail();
   const dl = $('#dList');
   if (dl && !(x.plat === cur && x.name === RUNNING_COURSE[cur])) dl.scrollTop = 0;
+  /* 左栏只换选中色，不重建整个列表：点卡片时不会闪、也不会撑开 */
+  const nav = $('#courseNav');
+  if (nav){
+    nav.querySelectorAll('.cnav-i.sel').forEach(el=>el.classList.remove('sel'));
+    const hit = [...nav.querySelectorAll('.cnav-i')]
+      .find(el=>el.dataset.cid === String(x.id));
+    if (hit) hit.classList.add('sel');
+  }
   animTabList('');
   syncTabIndicator();
 }
@@ -2162,6 +2171,7 @@ function navRowEl(x){
   const unknown = !counted && !showSec && !noCount;
   const pct = counted ? Math.max(0, Math.min(100, x.ptPct || 0)) : (showSec ? secPct : 0);
   const li = document.createElement('li');
+  li.dataset.cid = String(x.id);
   li.className = 'cnav-i' + (isRun ? ' on' : '') + (isSel ? ' sel' : '') +
     (counted || showSec ? '' : (unknown ? ' unknown' : ' nocount')) +
     ((counted || showSec) && pct >= 100 ? ' finished' : '');
@@ -2178,23 +2188,25 @@ function navRowEl(x){
   } else {
     num.textContent = '不计进度';
   }
-  /* 摘要只在当前课 / 右侧正在看的课上显示；其他课保持一行简略 */
+  /* 摘要只有正在刷的课会显示；其他课不生成这块 DOM，点了也不撑开 */
   const meta = navMeta(x);
   det.innerHTML = '';
-  const stats = document.createElement('div');
-  stats.className = 'cstats';
-  meta.stats.forEach(st=>{
-    const cell = document.createElement('div');
-    cell.className = 'cstat';
-    const val = document.createElement('b');
-    val.textContent = st.v;
-    const lab = document.createElement('span');
-    lab.textContent = st.k;
-    cell.appendChild(val);
-    cell.appendChild(lab);
-    stats.appendChild(cell);
-  });
-  det.appendChild(stats);
+  if (isRun){
+    const stats = document.createElement('div');
+    stats.className = 'cstats';
+    meta.stats.forEach(st=>{
+      const cell = document.createElement('div');
+      cell.className = 'cstat';
+      const val = document.createElement('b');
+      val.textContent = st.v;
+      const lab = document.createElement('span');
+      lab.textContent = st.k;
+      cell.appendChild(val);
+      cell.appendChild(lab);
+      stats.appendChild(cell);
+    });
+    det.appendChild(stats);
+  }
   /* 失败/需人工只留课名右边的小数字，不再单独占一行 */
   const flags = [];
   if (meta.failed) flags.push(['err', meta.failed, '失败 ' + meta.failed + ' 节']);
@@ -2214,7 +2226,12 @@ function navRowEl(x){
       (x.teacher && x.teacher !== '—' ? x.teacher : ''),
       '点一下在右侧看章节']).filter(Boolean);
   li.title = titleBits.join(' · ');
-  li.onclick = ()=>openCourse(x);
+  li.onclick = ()=>{
+    /* 已经在这门课的详情里：不重复重建整页 */
+    if (dTab === 'course' && selCourse && String(selCourse.id) === String(x.id)) return;
+    /* 先让点击反馈/左栏高亮画出来，再在下一帧构建右侧详情 */
+    requestAnimationFrame(()=>openCourse(x));
+  };
   return li;
 }
 /* null = 默认折叠（要刷的课之外都收进「不用刷的课」）；一门要刷的都没有时自动展开 */
@@ -3352,7 +3369,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.8.6';
+const VER = '1.8.7';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
