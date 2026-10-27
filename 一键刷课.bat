@@ -3,26 +3,52 @@ chcp 65001 >nul
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 title 挂机助手
+set "LOG=%~dp0启动日志.txt"
 
-rem ============ 1) 优先用打包好的 exe，没有则用本机 Python ============
+rem ======================================================================
+rem  每次启动先留一行。双击后窗口一闪就没的话，打开这个 txt 就知道
+rem  走到哪一步挂的（2026-10-27 加：新电脑上最常见的是没解压和被杀毒删文件）
+rem  日志超过 200KB 就清空重来，别陪对方电脑过一辈子
+rem ======================================================================
+if exist "%LOG%" for %%A in ("%LOG%") do if %%~zA GTR 200000 type nul >"%LOG%"
+echo. >>"%LOG%"
+echo ==== %DATE% %TIME% 启动 ==== >>"%LOG%"
+
+rem ---------- 0) 是不是在压缩软件里直接双击的 ----------
+rem WinRAR 解压到临时目录叫 Rar$DIa0.xxx，7-Zip 叫 7zOxxxx.tmp。
+rem 这种情况 python.exe 根本调不起来，表现就是窗口闪一下。
+echo %~dp0 | findstr /i /c:"Rar$" /c:"7zO" >nul
+if not errorlevel 1 (
+  set "FAILWHY=你现在是在压缩软件里直接双击的，这样一定打不开。请先把压缩包「全部解压」到桌面，再双击解压出来的 一键刷课.bat。"
+  goto :fail_nodiag
+)
+
+rem ---------- 1) 文件齐不齐 ----------
+if not exist "%~dp0程序\launcher.py" (
+  set "FAILWHY=缺少 程序\launcher.py。包没解压完整，或者被杀毒软件隔离了。"
+  goto :fail
+)
+if not exist "%~dp0程序\index.html" (
+  set "FAILWHY=缺少 程序\index.html。包没解压完整，或者被杀毒软件隔离了。"
+  goto :fail
+)
+if not exist "%~dp0python\python.exe" (
+  set "FAILWHY=缺少 python\python.exe。杀毒软件经常把这个当病毒删掉，去隔离区恢复一下，或者重新解压一次。"
+  goto :fail
+)
+
+rem ---------- 2) 有打包好的 exe 就优先用 ----------
 if exist "%~dp0挂机助手.exe" (
-  echo [1/2] 使用打包版 exe
+  echo [1/2] 使用打包版 exe >>"%LOG%"
   "%~dp0挂机助手.exe" %*
-  rem exe 挂了必须留个窗口说一声：以前直接 goto :eof，闪退回桌面，
-  rem 用户只会说「双击没反应」，连报错都看不到（2026-10-25 修）
   if errorlevel 1 (
-    echo.
-    echo 打包版启动失败（错误码 !errorlevel!）。请点「出问题点这个.bat」看诊断，
-    echo 或者把这一屏截图反馈。下面这条命令能看到具体报错：
-    echo    "%~dp0挂机助手.exe"
-    pause
+    set "FAILWHY=打包版 exe 启动失败（错误码 !errorlevel!）。"
+    goto :fail
   )
   goto :eof
 )
 
-rem 平台可在命令行指定: 一键刷课.bat chaoxing
-rem PLAT就绪后给 launcher；PLAT_GIVEN 只有真输参数才置 1——
-rem 双击不输参数默认开优课首页，但不冒充用户的选择（驱动开机挑页时按谁像正在刷来接）。
+rem ---------- 3) 平台参数 ----------
 set PLAT=uooc
 set PLAT_GIVEN=0
 if /i "%~1"=="chaoxing" set PLAT=chaoxing
@@ -30,11 +56,10 @@ if /i "%~1"=="学习通" set PLAT=chaoxing
 if /i "%PLAT%"=="chaoxing" set PLAT_GIVEN=1
 if /i "%PLAT_GIVEN%"=="1" set "PLATARG=--platform %PLAT%"
 
-echo [1/2] 查找 Python...
+rem ---------- 4) 找 Python：包里自带优先 ----------
+echo [1/2] 查找 Python... 
 set "PYEXE="
 set "PY="
-rem 2026-10-24 起：包里自带一份免安装 Python（python 文件夹），优先用它，
-rem 这样新电脑上什么都不用装；没有这个文件夹时仍会找系统装的 Python。
 if exist "%~dp0python\python.exe" set "PYEXE=%~dp0python\python.exe"
 if not defined PYEXE (
   where py >nul 2>nul && set "PY=py -3"
@@ -43,16 +68,12 @@ if not defined PYEXE if not defined PY (
   where python >nul 2>nul && set "PY=python"
 )
 if not defined PYEXE if not defined PY (
-  echo.
-  echo   没找到 Python。正常情况包里自带了（python 文件夹），给它一起解压了
-  echo   再双击就能用；如果整个包都没问题但还是提示这个，也可以装个 Python 3.9+
-  echo   并勾选 "Add python.exe to PATH"。下载: https://www.python.org/downloads/windows/
-  echo.
-  pause
-  exit /b 1
+  set "FAILWHY=找不到 Python。包里的 python 文件夹可能在解压时丢了，重新解压一次整个包。"
+  goto :fail
 )
+echo [2/2] 用的解释器: %PYEXE%%PY% >>"%LOG%"
 
-echo [2/2] 启动（平台: %PLAT%，会自己开一个独立的调试浏览器窗口）
+echo [2/2] 启动（平台: %PLAT%，会自动开一个独立的调试浏览器窗口）
 echo 提示：这个黑色窗口要一直开着（最小化没问题），关掉它就停止刷课了
 echo 如果它闪退或报错，先看上面的提示；重开一次不行就点「出问题点这个.bat」
 cd /d "%~dp0程序"
@@ -62,9 +83,36 @@ if defined PYEXE (
   %PY% launcher.py %PLATARG%
 )
 if errorlevel 1 (
-  echo.
-  echo 启动失败，看上面的报错。日志: driver.log / serve 窗口输出
-  pause
+  set "FAILWHY=python 启动 launcher.py 时报错（错误码 !errorlevel!）。"
+  goto :fail
 )
 echo.
 echo 若上面显示“看板已在运行”，说明本来就在刷了，关掉本窗口即可。
+echo [完成] 正常退出 >>"%LOG%"
+goto :eof
+
+rem ======================================================================
+rem  失败出口：先把原因说清楚，再自动生成诊断文件
+rem ======================================================================
+:fail
+echo. >>"%LOG%"
+echo [失败] !FAILWHY! >>"%LOG%"
+
+:fail_nodiag
+echo.
+echo   ------------------------------------------------------------
+echo   !FAILWHY!
+echo   ------------------------------------------------------------
+echo.
+echo   接下来会自动生成一个诊断文件，把这个 txt 发给我就能定位问题。
+echo   按任意键继续...
+pause >nul
+
+echo. >>"%LOG%"
+echo [诊断] 已生成 程序\诊断_日期_时间.txt >>"%LOG%"
+call "%~dp0出问题点这个.bat"
+echo.
+echo   诊断文件在「程序」文件夹里，名字是 诊断_日期_时间.txt。
+echo   上面这一屏也可以直接截图。
+pause
+exit /b 1
