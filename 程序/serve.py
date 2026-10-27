@@ -562,11 +562,12 @@ def _copy_to_clipboard(text):
         return False
 
 
-def _quiz_eval(expression, timeout=20):
+def _quiz_eval(expression, timeout=20, skip_empty=False):
     """在学习通标签页里执行一段 JS（自动带上 quiz_core.js），返回 (页签url, 结果串)。
 
     多个学习通标签时逐个试：答题页（work/exam/mooc-ans）优先，其余按可见性排。
-    expression 里可用 __CX_QUIZ。
+    expression 里可用 __CX_QUIZ。skip_empty=True 时，某页抓不到题就换下一页再试
+    （学习通同时开着个人空间/章节页，只看 URL 会挑错）。
     """
     import re
     import cdp
@@ -580,10 +581,19 @@ def _quiz_eval(expression, timeout=20):
             tabs.append(t)
     if not tabs:
         raise RuntimeError("没找到学习通标签页，先在浏览器里打开测验/作业页")
-    # 像测验页的排前面；再问可见性（可见的通常是用户正在看的那个）
-    def _quizish(u):
-        return bool(re.search(r"work|exam|tiku|mooc-ans|paper", u or "", re.I))
-    tabs.sort(key=lambda t: (0 if _quizish(t.get("url")) else 1,
+    # 打分挑页：作业/考试页最像题目页；章节页里常嵌测验 iframe，排第二；
+    # 个人空间首页、登录页、about:blank 永远没题，压到最后（2026-10-27 实测踩到）。
+    def _score(u):
+        u = (u or "").lower()
+        s = 0
+        if re.search(r"dohomework|work/|/exam|tiku|paper", u):
+            s += 100
+        if "studentstudy" in u:
+            s += 60
+        if "space/index" in u or "passport" in u or u.startswith("about:"):
+            s -= 100
+        return -s
+    tabs.sort(key=lambda t: (_score(t.get("url")),
                              0 if (t.get("url") or "").startswith("http") else 1,
                              t.get("url") or ""))
     last_err = ""
@@ -604,6 +614,18 @@ def _quiz_eval(expression, timeout=20):
                 ex = ((r or {}).get("exceptionDetails") or {}).get("text") or "脚本没返回"
                 last_err = str(ex)[:160]
                 continue
+            if skip_empty:
+                try:
+                    d = json.loads(val)
+                except Exception:
+                    d = None
+                if isinstance(d, dict):
+                    n = d.get("count")
+                    if n is None and isinstance(d.get("res"), dict):
+                        n = d["res"].get("count")
+                    if n == 0:
+                        last_err = "这个标签页没抓到题"
+                        continue
             return t.get("url") or "", val
         except Exception as e:
             last_err = str(e)[:160]
@@ -616,19 +638,57 @@ def _quiz_eval(expression, timeout=20):
     raise RuntimeError("学习通标签页都试过了，没拿到结果：" + (last_err or "未知原因"))
 
 
+def _quiz_font_cmap(font_css):
+    """字体 CSS → {码位: 轮廓哈希}。解不出来就返回 {}（不影响抓题）。"""
+    try:
+        import base64
+        import cxfont
+        b64 = cxfont.extract_font_b64(font_css)
+        if not b64:
+            return {}, {}
+        cmap = cxfont.parse(base64.b64decode(b64))
+        db = cxfont.load_db()
+        dec = {}
+        for c, h in cmap.items():
+            ch = db.get(h)
+            if ch:
+                dec["%04X" % c] = ch
+        return cmap, dec
+    except Exception:
+        return {}, {}
+
+
 def quiz_extract():
-    """抓题 → 格式化 → 复制剪贴板。返回 dict。"""
-    # 一次 evaluate 同时拿结构化结果和格式化文本：两次抓题会多扫一遍 DOM，
+    """抓题 → 解字体反爬 → 格式化 → 复制剪贴板。返回 dict。"""
+    # 一次 evaluate 同时拿结构化结果、格式化文本和字体 CSS：多次抓题会多扫一遍 DOM，
     # 动态加载时两边还可能对不上（2026-10-27）。
     url, raw = _quiz_eval(
         "(function(){var r=__CX_QUIZ.extractDeep();"
-        "return JSON.stringify({res:r,text:__CX_QUIZ.format(r)});})()")
+        "return JSON.stringify({res:r,text:__CX_QUIZ.format(r),font:__CX_QUIZ.fontCSS()});})()",
+        skip_empty=True)
     data = json.loads(raw)
     res = data.get("res") or {}
     text = data.get("text") or ""
     if not res.get("count"):
         return {"ok": False, "msg": "这个页面没抓到题（要停在测验/作业题目页）",
                 "url": url, "questions": []}
+
+    # 学习通用 font-cxsecret 把题干画成生僻字（DOM 里是错的字），按字形指纹还原。
+    font_miss = 0
+    cmap, dec = _quiz_font_cmap(data.get("font") or "")
+    if cmap:
+        try:
+            import cxfont
+            hit, total = cxfont.coverage(text, cmap)
+            font_miss = total - hit
+            for q in res.get("questions") or []:
+                q["stem"] = cxfont.decode(q.get("stem") or "", cmap)
+                for o in q.get("options") or []:
+                    o["text"] = cxfont.decode(o.get("text") or "", cmap)
+            text = cxfont.decode(text, cmap)
+        except Exception:
+            font_miss = 0
+
     guide = ("以下是我的测验题，请只回答题号+答案，不要解释，"
              "如：1.B 2.ACD 3.对 4.光合作用\n\n")
     full = guide + text
@@ -641,15 +701,25 @@ def quiz_extract():
         types[k] = types.get(k, 0) + 1
     return {"ok": True, "url": url, "count": res.get("count"),
             "questions": res.get("questions"), "text": full,
-            "clipped": clipped, "types": types}
+            "clipped": clipped, "types": types,
+            "font_fixed": bool(cmap), "font_miss": font_miss}
 
 
 def quiz_fill(answers):
     """把「1.B 2.ACD 3.对」这种文本填进页面。返回每题结果。"""
     if not isinstance(answers, str) or not answers.strip():
         return {"ok": False, "msg": "答案内容是空的"}
+    # 选项文字可能是混淆字（判断题的「对/错」也会），把码位→真字表一起带进去，
+    # 否则点不到选项。找 DOM 元素仍用页面原文。
+    try:
+        _, css_raw = _quiz_eval("JSON.stringify(__CX_QUIZ.fontCSS())")
+        _, dec = _quiz_font_cmap(json.loads(css_raw) if css_raw else "")
+    except Exception:
+        dec = {}
     url, raw = _quiz_eval(
-        "JSON.stringify(__CX_QUIZ.fill(" + json.dumps(answers) + "))")
+        "JSON.stringify(__CX_QUIZ.fill(" + json.dumps(answers) + "," +
+        json.dumps(dec, ensure_ascii=False) + "))",
+        skip_empty=True)
     res = json.loads(raw)
     res["ok"] = True
     res["url"] = url

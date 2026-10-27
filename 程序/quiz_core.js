@@ -15,6 +15,18 @@
   function txt(el) {
     try { return (el && (el.innerText || el.textContent) || "").replace(/\s+/g, " ").trim(); } catch (e) { return ""; }
   }
+  // 字体反爬（font-cxsecret）解出来的「码位 → 真字」表，由 Python 端解析字体后传进来。
+  // 只在「读文字判断」的地方用（判断题的对/错、题干展示），找 DOM 元素仍用原文。
+  var DEC = {};
+  function dec(s) {
+    if (!s || !DEC) return s || "";
+    var out = "";
+    for (var i = 0; i < s.length; i++) {
+      var k = ("000" + s.charCodeAt(i).toString(16).toUpperCase()).slice(-4);
+      out += DEC[k] || s.charAt(i);
+    }
+    return out;
+  }
   function vis(el) {
     try { return !!(el && el.offsetParent !== null || el && el.getClientRects().length); } catch (e) { return true; }
   }
@@ -130,10 +142,14 @@
     doc = doc || document;
     var a = stratTiMu(doc), b = stratQuestionLi(doc);
     var qs = a.length >= b.length ? a : b;
-    // 题号兜底：抓不到编号的按顺序补；题干开头的「1.」也剥掉（复制给 AI 不用重复两次）
+    // 题号兜底：抓不到编号的按顺序补；题干开头的「1.」和【单选题】标签剥掉
+    // （题型已经单独是 type 字段，复制给 AI 时不用重复）
     for (var i = 0; i < qs.length; i++) {
       if (!qs[i].num || !/^\d+$/.test(qs[i].num)) qs[i].num = String(i + 1);
-      qs[i].stem = String(qs[i].stem || "").replace(/^\s*\d{1,3}\s*[.、．:：)）]\s*/, "").trim();
+      qs[i].stem = String(qs[i].stem || "")
+        .replace(/^\s*\d{1,3}\s*[.、．:：)）]\s*/, "")
+        .replace(/^[【\[]\s*(单选题|多选题|判断题|填空题|简答题|论述题|计算题)\s*[】\]]\s*/, "")
+        .trim();
     }
     return { count: qs.length, questions: qs, url: (doc.location && doc.location.href || "").slice(0, 160), title: doc.title || "" };
   }
@@ -171,6 +187,45 @@
     // 重新顺号
     for (var n = 0; n < uniq.length; n++) uniq[n].num = String(n + 1);
     return { count: uniq.length, questions: uniq, url: location.href.slice(0, 160), title: document.title };
+  }
+
+  // ---------- 取题目页内嵌的 font-cxsecret 字体（学习通字体反爬）----------
+  // 题干带 class="font-cxsecret" 时，DOM 里是生僻字，靠 @font-face 画成真字。
+  // 这里把那段 CSS（含 base64 字体）捞出来交给 Python 端算字形指纹。
+  function fontCSS() {
+    function find(win, d) {
+      if (d > 4) return null;
+      try { if (win.document.querySelector(".font-cxsecret")) return win; } catch (e) {}
+      try {
+        for (var i = 0; i < win.frames.length; i++) {
+          var s = find(win.frames[i], d + 1);
+          if (s) return s;
+        }
+      } catch (e) {}
+      return null;
+    }
+    var w = find(window, 0);
+    if (!w) return "";
+    var best = "", d = w.document;
+    try {
+      for (var i = 0; i < d.styleSheets.length; i++) {
+        try {
+          var rules = d.styleSheets[i].cssRules;
+          for (var j = 0; j < rules.length; j++) {
+            var t = rules[j].cssText || "";
+            if (t.indexOf("font-cxsecret") >= 0 && t.indexOf("base64") >= 0 && t.length > best.length) best = t;
+          }
+        } catch (e) {}
+      }
+    } catch (e) {}
+    if (!best) {
+      var st = d.querySelectorAll("style");
+      for (var k = 0; k < st.length; k++) {
+        var s2 = st[k].textContent || "";
+        if (s2.indexOf("font-cxsecret") >= 0 && s2.indexOf("base64") >= 0 && s2.length > best.length) best = s2;
+      }
+    }
+    return best;
   }
 
   // ---------- 格式化：复制给 DeepSeek 的纯文本 ----------
@@ -238,7 +293,8 @@
 
   function letterOf(o) { return (o.letter || "").toUpperCase(); }
 
-  function fill(input) {
+  function fill(input, decMap) {
+    DEC = decMap || {};      // 判断题/选择题的选项文字可能是混淆字，判断前先还原
     var map = parseAnswers(input);
     var res = extractDeep();
     var results = [];
@@ -325,7 +381,7 @@
       if (!want) return { num: q.num, ok: false, msg: "判断题答案认不出：" + ans };
       var lis = loc.el.querySelectorAll("ul.Zy_ulTop li, ul.Zy_ulBottom li, li");
       for (var j = 0; j < lis.length; j++) {
-        var t = txt(lis[j]);
+        var t = dec(txt(lis[j]));
         if ((want === "对" && /^(对|正确|√|T)/i.test(t.replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, ""))) ||
             (want === "错" && /^(错|错误|×|F)/i.test(t.replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, "")))) {
           lis[j].click();
@@ -341,7 +397,7 @@
     var opts = loc.el.querySelectorAll("ul.Zy_ulTop li, ul.Zy_ulBottom li, li");
     var clicked = [];
     for (var k = 0; k < opts.length; k++) {
-      var ot = txt(opts[k]);
+      var ot = dec(txt(opts[k]));
       var lm = ot.match(/^([A-ZＡ-Ｚ])\s*[.、．]?/);
       var lt = lm ? lm[1].toUpperCase() : "";
       if (lt && letters.indexOf(lt) >= 0) {
@@ -356,6 +412,7 @@
     return { num: q.num, ok: clicked.length > 0, msg: clicked.length ? "已选 " + clicked.join("") + (missing.length ? "，缺 " + missing.join("") : "") : "一个选项都没点上" };
   }
 
-  window.__CX_QUIZ = { extract: extract, extractDeep: extractDeep, format: format, fill: fill, parseAnswers: parseAnswers };
+  window.__CX_QUIZ = { extract: extract, extractDeep: extractDeep, format: format,
+                       fill: fill, parseAnswers: parseAnswers, fontCSS: fontCSS };
   L("quiz core ready");
 })();
