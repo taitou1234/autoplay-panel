@@ -1193,7 +1193,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.8.11</span>
+    <span class="ver" id="verTag" title="版本">v1.8.12</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2979,13 +2979,38 @@ function groupNameOf(g){
   return (hit && (hit.name || hit.course_name)) || ('课程 ' + (g.key || ''));
 }
 function taskGroupsOf(st){
-  if ((st.task_groups||[]).length) return st.task_groups;
-  if ((st.tasks||[]).length){
-    return [{name: st.course_name || RUNNING_COURSE[cur] || '当前课程',
-             platform: st.platform || (PLATS[cur]||{}).name || '',
-             tasks: st.tasks}];
+  let gs = [];
+  if ((st.task_groups||[]).length) gs = st.task_groups;
+  else if ((st.tasks||[]).length){
+    gs = [{name: st.course_name || RUNNING_COURSE[cur] || '当前课程',
+           platform: st.platform || (PLATS[cur]||{}).name || '',
+           tasks: st.tasks}];
   }
-  return [];
+  /* 同一个平台会把同一门课同时写成真实课程 id 和 default/当前课程 两份，
+     两份的小节几乎一样，界面上就会多出一门“当前课程”，进度还是旧的。
+     按小节名重合度去重，保留带真实 key 的那份。 */
+  const out = [];
+  gs.forEach(g=>{
+    const names = new Set((g.tasks||[]).map(x=>x.name).filter(Boolean));
+    const generic = String(g.key||'') === 'default' || String(g.name||'') === '当前课程';
+    let dupAt = -1;
+    out.forEach((o, i)=>{
+      if (dupAt >= 0) return;
+      if (String(o.key||'') === String(g.key||'')) { dupAt = i; return; }
+      const on = new Set((o.tasks||[]).map(x=>x.name).filter(Boolean));
+      if (!names.size || !on.size) return;
+      let hit = 0;
+      names.forEach(n=>{ if (on.has(n)) hit++; });
+      if (hit >= Math.min(names.size, on.size) * 0.9) dupAt = i;
+    });
+    if (dupAt < 0){ out.push(g); return; }
+    /* 真实课程 id 优先于 default / “当前课程” 这份占位数据 */
+    const oldGeneric = String(out[dupAt].key||'') === 'default'
+      || String(out[dupAt].name||'') === '当前课程';
+    if (generic && !oldGeneric) return;
+    if (!generic && oldGeneric) out[dupAt] = g;
+  });
+  return out;
 }
 function renderTF(S){
   const bar = $('#tFilters');
@@ -3513,7 +3538,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.8.11';
+const VER = '1.8.12';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
