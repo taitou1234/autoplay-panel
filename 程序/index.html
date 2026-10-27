@@ -1224,7 +1224,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.0</span>
+    <span class="ver" id="verTag" title="版本">v1.9.1</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -1337,13 +1337,13 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
           <pre class="qpreview" id="quizPreview" hidden></pre>
           <div class="qstep"><i class="n">2</i><span>把剪贴板<b>粘贴给网页版 DeepSeek</b>，它只回题号+答案；把答案整段粘到下面</span></div>
           <textarea class="qans" id="quizAnswers" rows="4"
-            placeholder="例如：1.B 2.ACD 3.对  也可以整段粘贴，程序只抓每行的题号+答案"></textarea>
+            placeholder="例如：1.B 2.ACD 3.对  空格或换行分开都行，程序只认「题号+答案」"></textarea>
           <div class="qrow">
             <button class="qbtn" id="quizFill">填入答案</button>
             <span class="qstat" id="quizFillStat"></span>
           </div>
           <ul class="qresult" id="quizResult" hidden></ul>
-          <div class="qstep warn"><i class="n">3</i><span>填完<b>自己检查一遍再提交</b>。程序只负责点选项，永远不碰提交按钮；填空题只展示在预览里，手动填</span></div>
+          <div class="qstep warn"><i class="n">3</i><span>填完<b>自己检查一遍再提交</b>。程序只负责点选项 / 写填空，永远不碰提交按钮；填空答案会写进输入框，格式不一致时要手动改</span></div>
         </div>
       </div>
       <div class="dfoot" id="dFoot" hidden><button class="ctaGhost" id="btnLog">查看运行日志</button></div>
@@ -3655,7 +3655,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.0';
+const VER = '1.9.1';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

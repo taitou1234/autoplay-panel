@@ -544,11 +544,19 @@ def _copy_to_clipboard(text):
     try:
         if sys.platform == "darwin":
             p = subprocess.Popen(["pbcopy"], stdin=subprocess.PIPE)
+            p.communicate(text.encode("utf-8"))
         elif sys.platform.startswith("win"):
+            # clip.exe 按当前 ANSI 代码页读 stdin：中文 Windows 是 GBK，
+            # 直接喂 UTF-8 中文会变乱码（2026-10-27）。先按 GBK 写，
+            # 编不出来再退回 UTF-8（英文系统下退化但不崩）。
+            try:
+                payload = text.encode("gbk")
+            except UnicodeEncodeError:
+                payload = text.encode("utf-8", "replace")
             p = subprocess.Popen(["clip"], stdin=subprocess.PIPE)
+            p.communicate(payload)
         else:
             return False
-        p.communicate(text.encode("utf-8"))
         return p.returncode == 0
     except Exception:
         return False
@@ -584,8 +592,11 @@ def _quiz_eval(expression, timeout=20):
         c = None
         try:
             c = cdp.connect(t["webSocketDebuggerUrl"])
+            # 先删掉页面里可能残留的旧 __CX_QUIZ：quiz_core.js 开头是
+            # 「已存在就 return」，不删的话改了 core 也要用户手动刷新页面才生效。
             r = c.call("Runtime.evaluate",
-                       {"expression": core + "\n;" + expression,
+                       {"expression": "try{delete window.__CX_QUIZ;}catch(e){}\n" +
+                                      core + "\n;" + expression,
                         "returnByValue": True},
                        timeout=timeout)
             val = ((r or {}).get("result") or {}).get("value")
@@ -607,19 +618,27 @@ def _quiz_eval(expression, timeout=20):
 
 def quiz_extract():
     """抓题 → 格式化 → 复制剪贴板。返回 dict。"""
-    url, raw = _quiz_eval("JSON.stringify(__CX_QUIZ.extractDeep())")
-    res = json.loads(raw)
+    # 一次 evaluate 同时拿结构化结果和格式化文本：两次抓题会多扫一遍 DOM，
+    # 动态加载时两边还可能对不上（2026-10-27）。
+    url, raw = _quiz_eval(
+        "(function(){var r=__CX_QUIZ.extractDeep();"
+        "return JSON.stringify({res:r,text:__CX_QUIZ.format(r)});})()")
+    data = json.loads(raw)
+    res = data.get("res") or {}
+    text = data.get("text") or ""
     if not res.get("count"):
         return {"ok": False, "msg": "这个页面没抓到题（要停在测验/作业题目页）",
                 "url": url, "questions": []}
-    _, fmt = _quiz_eval("JSON.stringify(__CX_QUIZ.format(__CX_QUIZ.extractDeep()))")
-    text = json.loads(fmt)
-    guide = ("以下是我的测验题，请只回答题号+答案，不要解释，如：1.B 2.ACD 3.对\n\n")
+    guide = ("以下是我的测验题，请只回答题号+答案，不要解释，"
+             "如：1.B 2.ACD 3.对 4.光合作用\n\n")
     full = guide + text
     clipped = _copy_to_clipboard(full)
     types = {}
     for q in res.get("questions") or []:
-        types[q.get("type") or "?"] = types.get(q.get("type") or "?") + 1
+        k = q.get("type") or "?"
+        # 原本 types.get(k)+1，首次遇到某题型就是 None+1 → TypeError，
+        # 抓题成功也整个接口报错（2026-10-27 修）。
+        types[k] = types.get(k, 0) + 1
     return {"ok": True, "url": url, "count": res.get("count"),
             "questions": res.get("questions"), "text": full,
             "clipped": clipped, "types": types}

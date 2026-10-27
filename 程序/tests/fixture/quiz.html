@@ -1,0 +1,491 @@
+<!doctype html><html><head><meta charset="utf-8"><title>quiz-test</title>
+<style>body{font:13px/1.5 -apple-system,monospace}li{display:block;padding:2px 0}</style>
+</head><body>
+<pre id="out">running…</pre>
+
+<!-- 题干：.Zy_TItle 里带 .fontLabel 题型标签（学习通 mooc-ans 的写法） -->
+<div class="TiMu" data-q="1">
+  <div class="Zy_TItle"><div class="clearfix"><i class="fl">1.</i>
+    <span class="fontLabel">（单选题）</span><span>下列哪个是哺乳动物？</span></div></div>
+  <ul class="Zy_ulTop">
+    <li data-k="1A"><span class="answer_p">A. 鲨鱼</span></li>
+    <li data-k="1B"><span class="answer_p">B. 鲸鱼</span></li>
+    <li data-k="1C"><span class="answer_p">C. 鳄鱼</span></li>
+  </ul>
+</div>
+
+<div class="TiMu" data-q="2">
+  <div class="Zy_TItle"><div class="clearfix"><i class="fl">2.</i>
+    <span class="fontLabel">（多选题）</span><span>下列哪些属于爬行动物？</span></div></div>
+  <ul class="Zy_ulTop">
+    <li data-k="2A"><span class="answer_p">A. 蜥蜴</span></li>
+    <li data-k="2B"><span class="answer_p">B. 青蛙</span></li>
+    <li data-k="2C"><span class="answer_p">C. 蛇</span></li>
+    <li data-k="2D"><span class="answer_p">D. 龟</span></li>
+  </ul>
+</div>
+
+<div class="TiMu" data-q="3">
+  <div class="Zy_TItle"><div class="clearfix"><i class="fl">3.</i>
+    <span class="fontLabel">（判断题）</span><span>鲸鱼是鱼。</span></div></div>
+  <ul class="Zy_ulTop">
+    <li data-k="3对"><span class="answer_p">对</span></li>
+    <li data-k="3错"><span class="answer_p">错</span></li>
+  </ul>
+</div>
+
+<div class="TiMu" data-q="4">
+  <div class="Zy_TItle"><div class="clearfix"><i class="fl">4.</i>
+    <span class="fontLabel">（填空题）</span><span>细胞进行呼吸作用的主要场所是____。</span></div></div>
+  <ul class="Zy_ulTk">
+    <li><input type="text" data-k="4a"></li>
+    <li><input type="text" data-k="4b"></li>
+  </ul>
+</div>
+
+<button id="submitBtn">提交</button>
+<iframe id="fr" src="quiz-frame.html" style="width:760px;height:260px"></iframe>
+
+<script>// 答题助手核心库（学习通 测验/作业页 抓题 + 填答案）。
+// 由 serve.py 通过 CDP Runtime.evaluate 整体注入执行，也在注入脚本环境里可用。
+// 设计原则：
+//   1) 多策略选择器 —— 学习通测验页 DOM 没实测前不押注单一结构，
+//      命中哪套用哪套，同时返回 debug 信息方便核对。
+//   2) 只认不猜 —— extract 返回的每道题带 type（单选/多选/判断/填空/简答/未知），
+//      不确定的标 unknown，让调用方决定降级展示。
+//   3) fill 只点选项/只写输入框，绝不碰提交按钮 —— 提交永远留给用户。
+(function () {
+  if (window.__CX_QUIZ) return;
+  var L = function () {
+    try { console.log.apply(console, ["[quiz]"].concat([].slice.call(arguments))); } catch (e) {}
+  };
+
+  function txt(el) {
+    try { return (el && (el.innerText || el.textContent) || "").replace(/\s+/g, " ").trim(); } catch (e) { return ""; }
+  }
+  function vis(el) {
+    try { return !!(el && el.offsetParent !== null || el && el.getClientRects().length); } catch (e) { return true; }
+  }
+
+  // ---------- 题型识别 ----------
+  var TYPE_WORDS = [
+    ["single", /单选题|单项选择/],
+    ["multi", /多选题|多项选择/],
+    ["judge", /判断题/],
+    ["blank", /填空题/],
+    ["essay", /简答题|论述题|计算题/]
+  ];
+  function detectType(headerText, q) {
+    for (var i = 0; i < TYPE_WORDS.length; i++) {
+      if (TYPE_WORDS[i][1].test(headerText)) return TYPE_WORDS[i][0];
+    }
+    // 无文字线索时按结构猜：有 textarea/输入框 → 填空；选项里含 对/错 → 判断；否则看选项数
+    if (q && q.querySelector("textarea, input.tkInput, ul.Zy_ulTk")) return "blank";
+    var opts = q ? q.querySelectorAll("li") : [];
+    if (opts.length === 2 && /^(对|正确|错|错误|√|×|T|F)$/i.test(txt(opts[0]).replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, ""))) return "judge";
+    return "single";
+  }
+
+  // ---------- 结构策略 A：div.TiMu（mooc-ans 作业/测验页常见） ----------
+  function stratTiMu(doc) {
+    var out = [];
+    var items = doc.querySelectorAll("div.TiMu");
+    for (var i = 0; i < items.length; i++) {
+      var q = items[i];
+      if (!vis(q)) continue;
+      var head = q.querySelector(".Cy_TItle, .Zy_TItle, .fontLabel");
+      var headText = txt(head);
+      // 题号：优先从头部文字里抓「1.」「第1题」「1、」
+      var num = "";
+      var m = headText.match(/(\d+)\s*[.、．)]/);
+      if (m) num = m[1];
+      var stem = "";
+      var stemEl = q.querySelector(".Zy_TItle .clearfix, .Cy_TItle .clearfix, .searchDiv, .stems");
+      if (stemEl) {
+        var clone = stemEl.cloneNode(true);
+        // 去掉题号/题型标签，只留题干
+        var tags = clone.querySelectorAll(".Cy_TItle1, .fontLabel, b");
+        for (var t = 0; t < tags.length; t++) tags[t].parentNode && tags[t].parentNode.removeChild(tags[t]);
+        stem = txt(clone);
+      }
+      if (!stem) stem = headText.replace(/^\d+\s*[.、．)]?\s*/, "").replace(/(单选题|多选题|判断题|填空题|简答题|论述题|计算题|\(\s*\d+(\.\d+)?\s*分?\s*\)).*?$/, "").trim();
+      var type = detectType(headText, q);
+      var options = [];
+      var lis = q.querySelectorAll("ul.Zy_ulTop li, ul.Zy_ulBottom li, .Zy_ulTk li");
+      for (var j = 0; j < lis.length; j++) {
+        var li = lis[j];
+        if (!vis(li)) continue;
+        var p = li.querySelector(".answer_p") || li;
+        var otext = txt(p).replace(/^[A-ZＡ-Ｚa-z]\s*[.、．]?\s*/, "");
+        // 选项字母
+        var letter = "";
+        var lm = txt(p).match(/^([A-ZＡ-Ｚa-z])\s*[.、．]?/);
+        if (lm) letter = lm[1].toUpperCase();
+        if (type === "judge") {
+          if (/对|正确/.test(otext)) letter = "对";
+          else if (/错|错误/.test(otext)) letter = "错";
+        }
+        if (otext) options.push({ letter: letter, text: otext, el: li });
+      }
+      // 填空：数输入框
+      var blanks = q.querySelectorAll("ul.Zy_ulTk input, ul.Zy_ulTk textarea, input.tkInput, textarea.tkInput");
+      out.push({
+        num: num || String(i + 1),
+        type: type,
+        stem: stem || headText,
+        options: options.map(function (o) { return { letter: o.letter, text: o.text }; }),
+        blankCount: blanks.length,
+        strategy: "TiMu"
+      });
+    }
+    return out;
+  }
+
+  // ---------- 结构策略 B：.questionLi（考试/新版测验页） ----------
+  function stratQuestionLi(doc) {
+    var out = [];
+    var items = doc.querySelectorAll(".questionLi");
+    for (var i = 0; i < items.length; i++) {
+      var q = items[i];
+      if (!vis(q)) continue;
+      var headText = txt(q.querySelector(".questionTitle, .mark_name, h3, .qTitle"));
+      var m = headText.match(/(\d+)\s*[.、．)]/);
+      var num = m ? m[1] : String(i + 1);
+      var stemEl = q.querySelector(".questionContent, .qContent, .stem");
+      var stem = stemEl ? txt(stemEl) : headText.replace(/^\d+\s*[.、．)]?\s*/, "");
+      var type = detectType(headText, q);
+      var options = [];
+      var lis = q.querySelectorAll("li");
+      for (var j = 0; j < lis.length; j++) {
+        var otext = txt(lis[j]).replace(/^[A-ZＡ-Ｚa-z]\s*[.、．]?\s*/, "");
+        if (!otext) continue;
+        var letter = "";
+        var lm = txt(lis[j]).match(/^([A-ZＡ-Ｚa-z])\s*[.、．]?/);
+        if (lm) letter = lm[1].toUpperCase();
+        if (type === "judge") {
+          if (/对|正确/.test(otext)) letter = "对";
+          else if (/错|错误/.test(otext)) letter = "错";
+        }
+        options.push({ letter: letter, text: otext, el: lis[j] });
+      }
+      out.push({ num: num, type: type, stem: stem, options: options.map(function (o) { return { letter: o.letter, text: o.text }; }), blankCount: q.querySelectorAll("input[type=text], textarea").length, strategy: "questionLi" });
+    }
+    return out;
+  }
+
+  // ---------- 汇总：一套文档里两个策略都跑，取命中多的 ----------
+  function extract(doc) {
+    doc = doc || document;
+    var a = stratTiMu(doc), b = stratQuestionLi(doc);
+    var qs = a.length >= b.length ? a : b;
+    // 题号兜底：抓不到编号的按顺序补；题干开头的「1.」也剥掉（复制给 AI 不用重复两次）
+    for (var i = 0; i < qs.length; i++) {
+      if (!qs[i].num || !/^\d+$/.test(qs[i].num)) qs[i].num = String(i + 1);
+      qs[i].stem = String(qs[i].stem || "").replace(/^\s*\d{1,3}\s*[.、．:：)）]\s*/, "").trim();
+    }
+    return { count: qs.length, questions: qs, url: (doc.location && doc.location.href || "").slice(0, 160), title: doc.title || "" };
+  }
+
+  // ---------- 跨 iframe 抓：学习通章节测验常嵌在 iframe 里 ----------
+  function extractDeep(win, seen, depth) {
+    win = win || window; seen = seen || []; depth = depth || 0;
+    if (depth > 4) return { count: 0, questions: [] };
+    var acc = [];
+    try {
+      var r = extract(win.document);
+      if (r.count) acc = acc.concat(r.questions);
+      seen.push(win);
+    } catch (e) {}
+    try {
+      var frames = win.frames;
+      for (var i = 0; i < frames.length; i++) {
+        var f = frames[i];
+        if (seen.indexOf(f) >= 0) continue;
+        try {
+          if (!f.document) continue;
+        } catch (e) { continue; }   // 跨域，进不去
+        var sub = extractDeep(f, seen, depth + 1);
+        if (sub.count) acc = acc.concat(sub.questions);
+      }
+    } catch (e) {}
+    // 按题干去重（父页和 iframe 可能重复渲染）
+    var seenStem = {}, uniq = [];
+    for (var k = 0; k < acc.length; k++) {
+      var key = (acc[k].num + "|" + acc[k].stem).slice(0, 120);
+      if (seenStem[key]) continue;
+      seenStem[key] = 1;
+      uniq.push(acc[k]);
+    }
+    // 重新顺号
+    for (var n = 0; n < uniq.length; n++) uniq[n].num = String(n + 1);
+    return { count: uniq.length, questions: uniq, url: location.href.slice(0, 160), title: document.title };
+  }
+
+  // ---------- 格式化：复制给 DeepSeek 的纯文本 ----------
+  var TYPE_CN = { single: "单选", multi: "多选", judge: "判断", blank: "填空", essay: "简答" };
+  function format(res) {
+    var lines = [];
+    for (var i = 0; i < res.questions.length; i++) {
+      var q = res.questions[i];
+      var head = q.num + ". [" + (TYPE_CN[q.type] || q.type) + "] " + q.stem;
+      lines.push(head);
+      for (var j = 0; j < q.options.length; j++) {
+        var o = q.options[j];
+        lines.push("   " + (o.letter ? o.letter + ". " : "") + o.text);
+      }
+      if (q.type === "blank" && q.blankCount > 1) lines.push("   （共 " + q.blankCount + " 个空）");
+      lines.push("");
+    }
+    return lines.join("\n");
+  }
+
+  // ---------- 填答案 ----------
+  // answers: 字符串（"1.B 2.ACD 3.对"）或对象 {"1":"B","2":"ACD"}
+  // 返回每题 {num, ok, msg}
+  function parseAnswers(input) {
+    var map = {};
+    if (input && typeof input === "object") {
+      for (var k in input) map[String(k).replace(/\D/g, "")] = String(input[k]).trim();
+      return map;
+    }
+    var s = String(input || "");
+    var lines = s.split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i].trim();
+      if (!ln) continue;
+      // 一行里可能挤了多题（"1.B 2.ACD 3.对"），按「题号+分隔符」切段再逐题取。
+      // 原来按行只 match 一次，引导语给的正是同一行格式 → 只填到第 1 题（2026-10-27 修）。
+      var marks = [], m, re = /(^|[\s,，;；、|])(\d{1,3})\s*[.、．:：)）]\s*/g;
+      while ((m = re.exec(ln))) {
+        marks.push({ num: m[2], start: m.index + m[1].length, body: re.lastIndex });
+      }
+      for (var k = 0; k < marks.length; k++) {
+        var seg = ln.slice(marks[k].body,
+          k + 1 < marks.length ? marks[k + 1].start : ln.length);
+        var v = cleanAns(seg);
+        if (v) map[marks[k].num] = v;
+      }
+    }
+    return map;
+  }
+
+  // 答案清洗：纯字母（B / ACD / "B C"）→ 全角转半角、大写、去空格；
+  // 其余（中文填空、判断题「对/错」）保留原文，只去掉「答案：」前缀和结尾句号。
+  function cleanAns(seg) {
+    var v = String(seg || "").trim()
+      .replace(/^(答案|答|选)\s*[:：]\s*/, "")
+      .replace(/[。.]$/, "")
+      .trim();
+    if (!v) return "";
+    v = v.replace(/[Ａ-Ｚａ-ｚ]/g, function (c) {
+      return String.fromCharCode(c.charCodeAt(0) - 0xFEE0);
+    });
+    if (/^[A-Za-z\s,，、]+$/.test(v)) return v.replace(/[\s,，、]+/g, "").toUpperCase();
+    return v;
+  }
+
+  function letterOf(o) { return (o.letter || "").toUpperCase(); }
+
+  function fill(input) {
+    var map = parseAnswers(input);
+    var res = extractDeep();
+    var results = [];
+    for (var i = 0; i < res.questions.length; i++) {
+      var q = res.questions[i];
+      var ans = map[q.num];
+      if (ans === undefined) { results.push({ num: q.num, ok: false, msg: "没有这道题的答案" }); continue; }
+      var r = fillOne(q, ans);
+      results.push(r);
+    }
+    return { count: results.length, filled: results.filter(function (r) { return r.ok; }).length, results: results };
+  }
+
+  // 在整棵窗口树里按题干文本找题容器（extractDeep 去重重编过号，题号对不上 DOM 顺序，
+  // 题干文本才是稳定锚点）
+  // 归一化要抹掉两边不一样的「包装」：抓出来的 stem 是「1. 下列…」，
+  // 容器全文本是「1.（单选题）下列… A. …」。不归一化就一条都对不上（2026-10-27 修）。
+  function norm(s) {
+    return String(s || "")
+      .replace(/[（(]\s*(单选题|多选题|判断题|填空题|简答题|论述题|计算题)[^）)]*[）)]/g, "")
+      .replace(/[（(]\s*\d+(\.\d+)?\s*分\s*[）)]/g, "")
+      .replace(/^\s*\d{1,3}\s*[.、．:：)）]\s*/, "")
+      .replace(/[\s\u00a0]+/g, "")
+      .slice(0, 60);
+  }
+  function findQByStem(win, stem, seen, depth) {
+    win = win || window; seen = seen || []; depth = depth || 0;
+    if (depth > 4) return null;
+    var want = norm(stem);
+    if (!want) return null;
+    try {
+      var sels = ["div.TiMu", ".questionLi"];
+      for (var s = 0; s < sels.length; s++) {
+        var items = win.document.querySelectorAll(sels[s]);
+        for (var i = 0; i < items.length; i++) {
+          if (!vis(items[i])) continue;
+          var got = norm(txt(items[i]));
+          if (got.indexOf(want) >= 0 || got.indexOf(want.slice(0, 20)) >= 0) {
+            return { win: win, el: items[i] };
+          }
+        }
+      }
+      seen.push(win);
+    } catch (e) {}
+    try {
+      for (var f = 0; f < win.frames.length; f++) {
+        var fr = win.frames[f];
+        if (seen.indexOf(fr) >= 0) continue;
+        try { if (!fr.document) continue; } catch (e) { continue; }
+        var sub = findQByStem(fr, stem, seen, depth + 1);
+        if (sub) return sub;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function fillOne(q, ans) {
+    var loc = findQByStem(window, q.stem, [], 0);
+    if (!loc) return { num: q.num, ok: false, msg: "页面上找不到这道题（可能跨域 iframe）" };
+
+    if (q.type === "blank") {
+      // 填空：答案用 | 或 ； 或 ; 分隔多空；不拆就整段填第一个空
+      var parts = ans.split(/[|｜;；]/);
+      var inputs = loc.el.querySelectorAll("ul.Zy_ulTk input, ul.Zy_ulTk textarea, input.tkInput, textarea.tkInput, input[type=text], textarea");
+      var filled = 0;
+      for (var i = 0; i < inputs.length; i++) {
+        var v = parts.length > 1 ? (parts[i] || "") : (i === 0 ? ans : "");
+        if (!v && parts.length > 1) continue;
+        try {
+          inputs[i].value = v;
+          inputs[i].dispatchEvent(new loc.win.Event("input", { bubbles: true }));
+          inputs[i].dispatchEvent(new loc.win.Event("change", { bubbles: true }));
+          inputs[i].dispatchEvent(new loc.win.Event("blur", { bubbles: true }));
+          filled++;
+        } catch (e) {}
+      }
+      return { num: q.num, ok: filled > 0, msg: filled ? "已填 " + filled + " 个空，请核对" : "没找到输入框" };
+    }
+
+    if (q.type === "judge") {
+      // 先认「错」再认「对」：原来正则在前面，「不正确 / 不对」会被当成「对」。
+      var want = (/错|不正确|不对|×|✗|F/i.test(ans)) ? "错"
+        : (/对|正确|√|T/i.test(ans)) ? "对" : "";
+      if (!want) return { num: q.num, ok: false, msg: "判断题答案认不出：" + ans };
+      var lis = loc.el.querySelectorAll("ul.Zy_ulTop li, ul.Zy_ulBottom li, li");
+      for (var j = 0; j < lis.length; j++) {
+        var t = txt(lis[j]);
+        if ((want === "对" && /^(对|正确|√|T)/i.test(t.replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, ""))) ||
+            (want === "错" && /^(错|错误|×|F)/i.test(t.replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, "")))) {
+          lis[j].click();
+          return { num: q.num, ok: true, msg: "已选「" + want + "」" };
+        }
+      }
+      return { num: q.num, ok: false, msg: "找不到「" + want + "」选项" };
+    }
+
+    // 单选/多选：按字母点选项
+    var letters = ans.toUpperCase().split("").filter(function (c) { return /[A-Z]/.test(c); });
+    if (!letters.length) return { num: q.num, ok: false, msg: "答案里没有选项字母：" + ans };
+    var opts = loc.el.querySelectorAll("ul.Zy_ulTop li, ul.Zy_ulBottom li, li");
+    var clicked = [];
+    for (var k = 0; k < opts.length; k++) {
+      var ot = txt(opts[k]);
+      var lm = ot.match(/^([A-ZＡ-Ｚ])\s*[.、．]?/);
+      var lt = lm ? lm[1].toUpperCase() : "";
+      if (lt && letters.indexOf(lt) >= 0) {
+        // 已选中就不重复点（多选会取消）
+        if (!/check_answer|answerBg|active|selected/i.test(opts[k].className)) {
+          opts[k].click();
+        }
+        clicked.push(lt);
+      }
+    }
+    var missing = letters.filter(function (c) { return clicked.indexOf(c) < 0; });
+    return { num: q.num, ok: clicked.length > 0, msg: clicked.length ? "已选 " + clicked.join("") + (missing.length ? "，缺 " + missing.join("") : "") : "一个选项都没点上" };
+  }
+
+  window.__CX_QUIZ = { extract: extract, extractDeep: extractDeep, format: format, fill: fill, parseAnswers: parseAnswers };
+  L("quiz core ready");
+})();
+
+
+var out = [], fails = 0;
+function check(name, ok, detail) {
+  if (!ok) fails++;
+  out.push((ok ? "PASS  " : "FAIL  ") + name + (detail === undefined ? "" : "  -> " + JSON.stringify(detail)));
+  document.getElementById("out").textContent = out.join("\n");
+}
+window.__clicks = [];
+window.__submitted = 0;
+document.getElementById("submitBtn").addEventListener("click", function(){ window.__submitted++; });
+function hookClicks(win) {
+  [].slice.call(win.document.querySelectorAll("li")).forEach(function (li) {
+    li.addEventListener("click", function () { window.__clicks.push(li.getAttribute("data-k") || "?"); });
+  });
+}
+document.getElementById("fr").addEventListener("load", function () {
+  try { hookClicks(document.getElementById("fr").contentWindow); } catch (e) {}
+  run();
+});
+hookClicks(window);
+
+function run() {
+  var Q = window.__CX_QUIZ;
+  check("quiz_core 已加载并暴露 API",
+        !!Q && ["extract", "extractDeep", "format", "fill", "parseAnswers"].every(function (k) { return typeof Q[k] === "function"; }),
+        Q && Object.keys(Q));
+
+  /* ---------- 1. 填答案文本解析 ---------- */
+  var p1 = Q.parseAnswers("1.B 2.ACD 3.对");
+  check("一行多题：1.B 2.ACD 3.对 → 三题都解析出来",
+        p1["1"] === "B" && p1["2"] === "ACD" && p1["3"] === "对", p1);
+  var p2 = Q.parseAnswers("1.B\n2.ACD\n3.错");
+  check("换行分题", p2["1"] === "B" && p2["2"] === "ACD" && p2["3"] === "错", p2);
+  var p3 = Q.parseAnswers("1.Ｂ 2.ＡＣ");
+  check("全角字母转半角", p3["1"] === "B" && p3["2"] === "AC", p3);
+  var p4 = Q.parseAnswers("1. 答案：B\n2. 答案：ABCD");
+  check("去掉「答案：」前缀", p4["1"] === "B" && p4["2"] === "ABCD", p4);
+  var p5 = Q.parseAnswers("1.B\n2.光合作用");
+  check("中文填空答案不被丢", p5["2"] === "光合作用", p5);
+
+  /* ---------- 2. 抓题 ---------- */
+  var r = Q.extractDeep();
+  check("跨 iframe 抓到 6 题（4 主文档 + 2 iframe）", r.count === 6, r.count);
+  var byNum = {};
+  (r.questions || []).forEach(function (q) { byNum[q.num] = q; });
+  check("第1题识别为单选", byNum["1"] && byNum["1"].type === "single", byNum["1"] && byNum["1"].type);
+  check("第1题 3 个选项且字母 A/B/C",
+        byNum["1"] && byNum["1"].options.map(function (o) { return o.letter; }).join("") === "ABC",
+        byNum["1"] && byNum["1"].options);
+  check("第2题识别为多选", byNum["2"] && byNum["2"].type === "multi", byNum["2"] && byNum["2"].type);
+  check("第3题识别为判断", byNum["3"] && byNum["3"].type === "judge", byNum["3"] && byNum["3"].type);
+  check("第4题识别为填空且 2 个空",
+        byNum["4"] && byNum["4"].type === "blank" && byNum["4"].blankCount === 2,
+        byNum["4"] && [byNum["4"].type, byNum["4"].blankCount]);
+  check("题干不含题型标签", byNum["1"] && byNum["1"].stem.indexOf("单选题") < 0, byNum["1"] && byNum["1"].stem);
+
+  /* ---------- 3. 格式化文本 ---------- */
+  var txt = Q.format(r);
+  check("格式化带题型与选项", /1\. \[单选\]/.test(txt) && /B\. 鲸鱼/.test(txt), txt.slice(0, 60));
+  check("多空填空有提示", /共 2 个空/.test(txt));
+
+  /* ---------- 4. 填入 ---------- */
+  var f = Q.fill("1.B 2.ACD 3.错 4.线粒体|细胞质 5.A 6.B");
+  check("6 题全部填入", f.filled === 6, { filled: f.filled, count: f.count, results: f.results });
+  var got = window.__clicks.slice().sort().join(",");
+  check("点中的选项正确（1B 2A2C2D 3错 + iframe 两道）",
+        got === ["1B", "2A", "2C", "2D", "3错", "5甲", "6乙"].sort().join(","), got);
+  var blanks = [].slice.call(document.querySelectorAll("ul.Zy_ulTk input")).map(function (i) { return i.value; });
+  check("填空题按 | 分空写入", blanks[0] === "线粒体" && blanks[1] === "细胞质", blanks);
+  check("没有点提交按钮", window.__submitted === 0, window.__submitted);
+
+  /* ---------- 5. 判断题误判回归 ---------- */
+  var f2 = Q.fill("1.B 2.AC 3.不正确");
+  var j3 = (f2.results || []).filter(function (x) { return x.num === "3"; })[0];
+  check("「不正确」判成错，不判成对", j3 && /错/.test(j3.msg || ""), j3);
+
+  out.push("DONE");
+  document.getElementById("out").textContent = out.join("\n");
+}
+</script>
+</body></html>

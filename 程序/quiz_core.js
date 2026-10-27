@@ -34,7 +34,7 @@
     // 无文字线索时按结构猜：有 textarea/输入框 → 填空；选项里含 对/错 → 判断；否则看选项数
     if (q && q.querySelector("textarea, input.tkInput, ul.Zy_ulTk")) return "blank";
     var opts = q ? q.querySelectorAll("li") : [];
-    if (opts.length === 2 && /^(对|正确|错|错误)$/.test(txt(opts[0]).replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, ""))) return "judge";
+    if (opts.length === 2 && /^(对|正确|错|错误|√|×|T|F)$/i.test(txt(opts[0]).replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, ""))) return "judge";
     return "single";
   }
 
@@ -130,9 +130,10 @@
     doc = doc || document;
     var a = stratTiMu(doc), b = stratQuestionLi(doc);
     var qs = a.length >= b.length ? a : b;
-    // 题号兜底：抓不到编号的按顺序补
+    // 题号兜底：抓不到编号的按顺序补；题干开头的「1.」也剥掉（复制给 AI 不用重复两次）
     for (var i = 0; i < qs.length; i++) {
       if (!qs[i].num || !/^\d+$/.test(qs[i].num)) qs[i].num = String(i + 1);
+      qs[i].stem = String(qs[i].stem || "").replace(/^\s*\d{1,3}\s*[.、．:：)）]\s*/, "").trim();
     }
     return { count: qs.length, questions: qs, url: (doc.location && doc.location.href || "").slice(0, 160), title: doc.title || "" };
   }
@@ -204,10 +205,35 @@
     for (var i = 0; i < lines.length; i++) {
       var ln = lines[i].trim();
       if (!ln) continue;
-      var m = ln.match(/(\d+)\s*[.、．:：]?\s*([A-Za-zＡ-Ｚａ-ｚ对错题]+)/);
-      if (m) map[m[1]] = m[2].toUpperCase().replace(/ /g, "");
+      // 一行里可能挤了多题（"1.B 2.ACD 3.对"），按「题号+分隔符」切段再逐题取。
+      // 原来按行只 match 一次，引导语给的正是同一行格式 → 只填到第 1 题（2026-10-27 修）。
+      var marks = [], m, re = /(^|[\s,，;；、|])(\d{1,3})\s*[.、．:：)）]\s*/g;
+      while ((m = re.exec(ln))) {
+        marks.push({ num: m[2], start: m.index + m[1].length, body: re.lastIndex });
+      }
+      for (var k = 0; k < marks.length; k++) {
+        var seg = ln.slice(marks[k].body,
+          k + 1 < marks.length ? marks[k + 1].start : ln.length);
+        var v = cleanAns(seg);
+        if (v) map[marks[k].num] = v;
+      }
     }
     return map;
+  }
+
+  // 答案清洗：纯字母（B / ACD / "B C"）→ 全角转半角、大写、去空格；
+  // 其余（中文填空、判断题「对/错」）保留原文，只去掉「答案：」前缀和结尾句号。
+  function cleanAns(seg) {
+    var v = String(seg || "").trim()
+      .replace(/^(答案|答|选)\s*[:：]\s*/, "")
+      .replace(/[。.]$/, "")
+      .trim();
+    if (!v) return "";
+    v = v.replace(/[Ａ-Ｚａ-ｚ]/g, function (c) {
+      return String.fromCharCode(c.charCodeAt(0) - 0xFEE0);
+    });
+    if (/^[A-Za-z\s,，、]+$/.test(v)) return v.replace(/[\s,，、]+/g, "").toUpperCase();
+    return v;
   }
 
   function letterOf(o) { return (o.letter || "").toUpperCase(); }
@@ -228,18 +254,29 @@
 
   // 在整棵窗口树里按题干文本找题容器（extractDeep 去重重编过号，题号对不上 DOM 顺序，
   // 题干文本才是稳定锚点）
-  function norm(s) { return String(s || "").replace(/\s+/g, "").slice(0, 60); }
+  // 归一化要抹掉两边不一样的「包装」：抓出来的 stem 是「1. 下列…」，
+  // 容器全文本是「1.（单选题）下列… A. …」。不归一化就一条都对不上（2026-10-27 修）。
+  function norm(s) {
+    return String(s || "")
+      .replace(/[（(]\s*(单选题|多选题|判断题|填空题|简答题|论述题|计算题)[^）)]*[）)]/g, "")
+      .replace(/[（(]\s*\d+(\.\d+)?\s*分\s*[）)]/g, "")
+      .replace(/^\s*\d{1,3}\s*[.、．:：)）]\s*/, "")
+      .replace(/[\s\u00a0]+/g, "")
+      .slice(0, 60);
+  }
   function findQByStem(win, stem, seen, depth) {
     win = win || window; seen = seen || []; depth = depth || 0;
     if (depth > 4) return null;
     var want = norm(stem);
+    if (!want) return null;
     try {
       var sels = ["div.TiMu", ".questionLi"];
       for (var s = 0; s < sels.length; s++) {
         var items = win.document.querySelectorAll(sels[s]);
         for (var i = 0; i < items.length; i++) {
           if (!vis(items[i])) continue;
-          if (norm(txt(items[i])).indexOf(want) >= 0 || (want && txt(items[i]).replace(/\s+/g, "").indexOf(want.slice(0, 30)) >= 0)) {
+          var got = norm(txt(items[i]));
+          if (got.indexOf(want) >= 0 || got.indexOf(want.slice(0, 20)) >= 0) {
             return { win: win, el: items[i] };
           }
         }
@@ -282,13 +319,15 @@
     }
 
     if (q.type === "judge") {
-      var want = /对|正确|T|√/.test(ans) ? "对" : (/错|错误|F|×/.test(ans) ? "错" : "");
+      // 先认「错」再认「对」：原来正则在前面，「不正确 / 不对」会被当成「对」。
+      var want = (/错|不正确|不对|×|✗|F/i.test(ans)) ? "错"
+        : (/对|正确|√|T/i.test(ans)) ? "对" : "";
       if (!want) return { num: q.num, ok: false, msg: "判断题答案认不出：" + ans };
       var lis = loc.el.querySelectorAll("ul.Zy_ulTop li, ul.Zy_ulBottom li, li");
       for (var j = 0; j < lis.length; j++) {
         var t = txt(lis[j]);
-        if ((want === "对" && /^(对|正确)/.test(t.replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, ""))) ||
-            (want === "错" && /^(错|错误)/.test(t.replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, "")))) {
+        if ((want === "对" && /^(对|正确|√|T)/i.test(t.replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, ""))) ||
+            (want === "错" && /^(错|错误|×|F)/i.test(t.replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, "")))) {
           lis[j].click();
           return { num: q.num, ok: true, msg: "已选「" + want + "」" };
         }

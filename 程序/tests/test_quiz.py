@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""答题助手（quiz_core.js）离线验证。
+
+思路同 test_chaoxing.py：本地 http 托管一个模拟学习通测验页（含同源 iframe），
+headless Edge 打开 → 页面里直接跑 quiz_core.js → 抓题 / 解析答案 / 填入逐条断言
+→ --dump-dom 取回结果。
+
+覆盖 2026-10-27 修的三处：
+  · parseAnswers 一行多题（"1.B 2.ACD 3.对"）之前只认第一题
+  · 中文填空答案之前被正则丢掉（只认字母 / 对错）
+  · 判断题「不正确」之前被当成「对」
+
+注意：选择器是按公开 DOM 结构写的模拟页，真实测验页命中率仍需实测一次。
+
+用法：python3 tests/test_quiz.py
+"""
+import http.server
+import json
+import os
+import re
+import socketserver
+import subprocess
+import sys
+import threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+FIXTURE = os.path.join(HERE, "fixture")
+sys.path.insert(0, ROOT)
+
+import sysplat  # noqa: E402
+
+EDGE = (sysplat.find_edge()
+        or "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")
+
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>quiz-test</title>
+<style>body{font:13px/1.5 -apple-system,monospace}li{display:block;padding:2px 0}</style>
+</head><body>
+<pre id="out">running…</pre>
+
+<!-- 题干：.Zy_TItle 里带 .fontLabel 题型标签（学习通 mooc-ans 的写法） -->
+<div class="TiMu" data-q="1">
+  <div class="Zy_TItle"><div class="clearfix"><i class="fl">1.</i>
+    <span class="fontLabel">（单选题）</span><span>下列哪个是哺乳动物？</span></div></div>
+  <ul class="Zy_ulTop">
+    <li data-k="1A"><span class="answer_p">A. 鲨鱼</span></li>
+    <li data-k="1B"><span class="answer_p">B. 鲸鱼</span></li>
+    <li data-k="1C"><span class="answer_p">C. 鳄鱼</span></li>
+  </ul>
+</div>
+
+<div class="TiMu" data-q="2">
+  <div class="Zy_TItle"><div class="clearfix"><i class="fl">2.</i>
+    <span class="fontLabel">（多选题）</span><span>下列哪些属于爬行动物？</span></div></div>
+  <ul class="Zy_ulTop">
+    <li data-k="2A"><span class="answer_p">A. 蜥蜴</span></li>
+    <li data-k="2B"><span class="answer_p">B. 青蛙</span></li>
+    <li data-k="2C"><span class="answer_p">C. 蛇</span></li>
+    <li data-k="2D"><span class="answer_p">D. 龟</span></li>
+  </ul>
+</div>
+
+<div class="TiMu" data-q="3">
+  <div class="Zy_TItle"><div class="clearfix"><i class="fl">3.</i>
+    <span class="fontLabel">（判断题）</span><span>鲸鱼是鱼。</span></div></div>
+  <ul class="Zy_ulTop">
+    <li data-k="3对"><span class="answer_p">对</span></li>
+    <li data-k="3错"><span class="answer_p">错</span></li>
+  </ul>
+</div>
+
+<div class="TiMu" data-q="4">
+  <div class="Zy_TItle"><div class="clearfix"><i class="fl">4.</i>
+    <span class="fontLabel">（填空题）</span><span>细胞进行呼吸作用的主要场所是____。</span></div></div>
+  <ul class="Zy_ulTk">
+    <li><input type="text" data-k="4a"></li>
+    <li><input type="text" data-k="4b"></li>
+  </ul>
+</div>
+
+<button id="submitBtn">提交</button>
+<iframe id="fr" src="quiz-frame.html" style="width:760px;height:260px"></iframe>
+
+<script>
+var out = [], fails = 0;
+function check(name, ok, detail) {
+  if (!ok) fails++;
+  out.push((ok ? "PASS  " : "FAIL  ") + name + (detail === undefined ? "" : "  -> " + JSON.stringify(detail)));
+  document.getElementById("out").textContent = out.join("\n");
+}
+window.__clicks = [];
+window.__submitted = 0;
+document.getElementById("submitBtn").addEventListener("click", function(){ window.__submitted++; });
+function hookClicks(win) {
+  [].slice.call(win.document.querySelectorAll("li")).forEach(function (li) {
+    li.addEventListener("click", function () { window.__clicks.push(li.getAttribute("data-k") || "?"); });
+  });
+}
+document.getElementById("fr").addEventListener("load", function () {
+  try { hookClicks(document.getElementById("fr").contentWindow); } catch (e) {}
+  run();
+});
+hookClicks(window);
+
+function run() {
+  var Q = window.__CX_QUIZ;
+  check("quiz_core 已加载并暴露 API",
+        !!Q && ["extract", "extractDeep", "format", "fill", "parseAnswers"].every(function (k) { return typeof Q[k] === "function"; }),
+        Q && Object.keys(Q));
+
+  /* ---------- 1. 填答案文本解析 ---------- */
+  var p1 = Q.parseAnswers("1.B 2.ACD 3.对");
+  check("一行多题：1.B 2.ACD 3.对 → 三题都解析出来",
+        p1["1"] === "B" && p1["2"] === "ACD" && p1["3"] === "对", p1);
+  var p2 = Q.parseAnswers("1.B\n2.ACD\n3.错");
+  check("换行分题", p2["1"] === "B" && p2["2"] === "ACD" && p2["3"] === "错", p2);
+  var p3 = Q.parseAnswers("1.Ｂ 2.ＡＣ");
+  check("全角字母转半角", p3["1"] === "B" && p3["2"] === "AC", p3);
+  var p4 = Q.parseAnswers("1. 答案：B\n2. 答案：ABCD");
+  check("去掉「答案：」前缀", p4["1"] === "B" && p4["2"] === "ABCD", p4);
+  var p5 = Q.parseAnswers("1.B\n2.光合作用");
+  check("中文填空答案不被丢", p5["2"] === "光合作用", p5);
+
+  /* ---------- 2. 抓题 ---------- */
+  var r = Q.extractDeep();
+  check("跨 iframe 抓到 6 题（4 主文档 + 2 iframe）", r.count === 6, r.count);
+  var byNum = {};
+  (r.questions || []).forEach(function (q) { byNum[q.num] = q; });
+  check("第1题识别为单选", byNum["1"] && byNum["1"].type === "single", byNum["1"] && byNum["1"].type);
+  check("第1题 3 个选项且字母 A/B/C",
+        byNum["1"] && byNum["1"].options.map(function (o) { return o.letter; }).join("") === "ABC",
+        byNum["1"] && byNum["1"].options);
+  check("第2题识别为多选", byNum["2"] && byNum["2"].type === "multi", byNum["2"] && byNum["2"].type);
+  check("第3题识别为判断", byNum["3"] && byNum["3"].type === "judge", byNum["3"] && byNum["3"].type);
+  check("第4题识别为填空且 2 个空",
+        byNum["4"] && byNum["4"].type === "blank" && byNum["4"].blankCount === 2,
+        byNum["4"] && [byNum["4"].type, byNum["4"].blankCount]);
+  check("题干不含题型标签", byNum["1"] && byNum["1"].stem.indexOf("单选题") < 0, byNum["1"] && byNum["1"].stem);
+
+  /* ---------- 3. 格式化文本 ---------- */
+  var txt = Q.format(r);
+  check("格式化带题型与选项", /1\. \[单选\]/.test(txt) && /B\. 鲸鱼/.test(txt), txt.slice(0, 60));
+  check("多空填空有提示", /共 2 个空/.test(txt));
+
+  /* ---------- 4. 填入 ---------- */
+  var f = Q.fill("1.B 2.ACD 3.错 4.线粒体|细胞质 5.A 6.B");
+  check("6 题全部填入", f.filled === 6, { filled: f.filled, count: f.count, results: f.results });
+  var got = window.__clicks.slice().sort().join(",");
+  check("点中的选项正确（1B 2A2C2D 3错 + iframe 两道）",
+        got === ["1B", "2A", "2C", "2D", "3错", "5甲", "6乙"].sort().join(","), got);
+  var blanks = [].slice.call(document.querySelectorAll("ul.Zy_ulTk input")).map(function (i) { return i.value; });
+  check("填空题按 | 分空写入", blanks[0] === "线粒体" && blanks[1] === "细胞质", blanks);
+  check("没有点提交按钮", window.__submitted === 0, window.__submitted);
+
+  /* ---------- 5. 判断题误判回归 ---------- */
+  var f2 = Q.fill("1.B 2.AC 3.不正确");
+  var j3 = (f2.results || []).filter(function (x) { return x.num === "3"; })[0];
+  check("「不正确」判成错，不判成对", j3 && /错/.test(j3.msg || ""), j3);
+
+  out.push("DONE");
+  document.getElementById("out").textContent = out.join("\n");
+}
+</script>
+</body></html>
+"""
+
+FRAME = r"""<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div class="questionLi">
+  <h3 class="mark_name">5.（单选题）iframe 里的第一题</h3>
+  <div class="questionContent">iframe 里的第一题</div>
+  <ul><li data-k="5甲">A. 甲</li><li data-k="5乙">B. 乙</li></ul>
+</div>
+<div class="questionLi">
+  <h3 class="mark_name">6.（单选题）iframe 里的第二题</h3>
+  <div class="questionContent">iframe 里的第二题</div>
+  <ul><li data-k="6甲">A. 甲</li><li data-k="6乙">B. 乙</li></ul>
+</div>
+</body></html>
+"""
+
+
+def serve():
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=FIXTURE, **kw)
+
+        def log_message(self, *a):
+            pass
+
+    srv = socketserver.TCPServer(("127.0.0.1", 0), Quiet)
+    srv.daemon_threads = True
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, port
+
+
+def main():
+    core = open(os.path.join(ROOT, "quiz_core.js"), encoding="utf-8").read()
+    with open(os.path.join(FIXTURE, "quiz-frame.html"), "w", encoding="utf-8") as f:
+        f.write(FRAME)
+    html = PAGE.replace("<script>", "<script>" + core + "\n", 1)
+    with open(os.path.join(FIXTURE, "quiz.html"), "w", encoding="utf-8") as f:
+        f.write(html)
+
+    srv, port = serve()
+    url = "http://127.0.0.1:%d/quiz.html" % port
+    try:
+        proc = subprocess.run(
+            [EDGE, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
+             "--virtual-time-budget=12000", "--dump-dom", url],
+            capture_output=True, text=True, timeout=90)
+    finally:
+        srv.shutdown()
+
+    dom = proc.stdout or ""
+    m = re.search(r'<pre id="out">(.*?)</pre>', dom, re.S)
+    text = (m.group(1) if m else dom).replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&")
+    print(text)
+    fails = len(re.findall(r"^FAIL", text, re.M))
+    if "DONE" not in text:
+        print("\n!! harness 没跑完（页面或 iframe 没加载出来）")
+        if proc.stderr:
+            print(proc.stderr[:300])
+        return 2
+    print("\n结果：%s" % ("全部通过" if fails == 0 else "失败 %d 项" % fails))
+    return 0 if fails == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
