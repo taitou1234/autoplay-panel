@@ -578,6 +578,9 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .rbox:empty{display:none}
 
 /* —— 答题助手页签 —— */
+/* 面板只有三步内容，撑不满 600+ 高度时下面会空一大片：让卡吃掉整块高度，
+   多出来的空间给答案输入框（textarea 自己 flex:1）。 */
+#quizPane>.rbox{height:100%}
 .qbox .qstep{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:18px;color:var(--fg-2)}
 .qbox .qstep .n{flex:none;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;
   background:var(--line-strong);color:var(--fg);font-size:11px;font-weight:600;font-style:normal;margin-top:1px}
@@ -595,7 +598,7 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
   border:1px solid var(--line);border-radius:8px;background:var(--card);
   font:12px/18px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg-2);white-space:pre-wrap;word-break:break-all}
 .qpreview[hidden]{display:none}
-.qans{width:100%;box-sizing:border-box;resize:vertical;padding:10px 12px;border:1px solid var(--line-strong);
+.qans{width:100%;box-sizing:border-box;resize:vertical;flex:1;min-height:90px;padding:10px 12px;border:1px solid var(--line-strong);
   border-radius:8px;background:var(--card);color:var(--fg);
   font:13px/19px ui-monospace,SFMono-Regular,Menlo,monospace;outline:none}
 .qans:focus{border-color:var(--fg-3)}
@@ -1224,7 +1227,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.1</span>
+    <span class="ver" id="verTag" title="版本">v1.9.2</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -3655,7 +3658,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.1';
+const VER = '1.9.2';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
