@@ -84,7 +84,13 @@ def main():
         sysplat.launch_browser("https://example.com/", port=9222, exe="/bin/echo")
     finally:
         sysplat.subprocess.Popen = real_popen
-    joined = " ".join(calls2[0]) if calls2 else ""
+    # 取最后一次 Popen：launch_browser 里会先跑一遍 quit_browser_gracefully
+    # （内部是 pgrep -f xxx），第一个调用不是浏览器本身。
+    # 以前固定取 calls2[0]，抓到的是 pgrep，四项断言永远红 —— 不是功能回归，
+    # 是这条测试自己看错了地方（2026-10-27 修）。
+    joined = " ".join(calls2[-1]) if calls2 else ""
+    check("拿到了浏览器自己的启动参数（不是 pgrep）",
+          "--remote-debugging-port" in joined, joined[:80])
     check("启动参数含 WebContentsOcclusion(macOS 遮挡判定)",
           "WebContentsOcclusion" in joined, joined[-160:])
     check("启动参数含 CalculateNativeWinOcclusion(Windows 同款)",
