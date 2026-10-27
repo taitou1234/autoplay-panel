@@ -522,6 +522,121 @@ def course_progress_tick(force=False):
             "stale": stale, "scanning": running, "err": err, "note": note}
 
 
+# ---------------- 答题助手：抓题复制 / 识别填答案 ----------------
+# 思路见 文档/抓题填答案-思路备忘.md：不配 API，抓题 → 复制给网页版 DeepSeek →
+# 答案粘回来 → 程序填入 → 用户检查后提交。核心 JS 在 quiz_core.js（多策略 DOM，
+# 实测校准过再收窄）。
+_QUIZ_JS_CACHE = {"v": ""}
+QUIZ_HINT = "chaoxing.com"
+
+
+def _quiz_js():
+    if not _QUIZ_JS_CACHE["v"]:
+        _QUIZ_JS_CACHE["v"] = read("quiz_core.js")
+    if not _QUIZ_JS_CACHE["v"]:
+        raise RuntimeError("quiz_core.js 不存在")
+    return _QUIZ_JS_CACHE["v"]
+
+
+def _copy_to_clipboard(text):
+    """写系统剪贴板。macOS 用 pbcopy，Windows 用 clip。成功返回 True。"""
+    import subprocess
+    try:
+        if sys.platform == "darwin":
+            p = subprocess.Popen(["pbcopy"], stdin=subprocess.PIPE)
+        elif sys.platform.startswith("win"):
+            p = subprocess.Popen(["clip"], stdin=subprocess.PIPE)
+        else:
+            return False
+        p.communicate(text.encode("utf-8"))
+        return p.returncode == 0
+    except Exception:
+        return False
+
+
+def _quiz_eval(expression, timeout=20):
+    """在学习通标签页里执行一段 JS（自动带上 quiz_core.js），返回 (页签url, 结果串)。
+
+    多个学习通标签时逐个试：答题页（work/exam/mooc-ans）优先，其余按可见性排。
+    expression 里可用 __CX_QUIZ。
+    """
+    import re
+    import cdp
+    port = _cdp_port()
+    tabs = []
+    for t in cdp.list_targets(port):
+        if t.get("type") != "page":
+            continue
+        u = (t.get("url") or "").lower()
+        if QUIZ_HINT in u:
+            tabs.append(t)
+    if not tabs:
+        raise RuntimeError("没找到学习通标签页，先在浏览器里打开测验/作业页")
+    # 像测验页的排前面；再问可见性（可见的通常是用户正在看的那个）
+    def _quizish(u):
+        return bool(re.search(r"work|exam|tiku|mooc-ans|paper", u or "", re.I))
+    tabs.sort(key=lambda t: (0 if _quizish(t.get("url")) else 1,
+                             0 if (t.get("url") or "").startswith("http") else 1,
+                             t.get("url") or ""))
+    last_err = ""
+    core = _quiz_js()
+    for t in tabs:
+        c = None
+        try:
+            c = cdp.connect(t["webSocketDebuggerUrl"])
+            r = c.call("Runtime.evaluate",
+                       {"expression": core + "\n;" + expression,
+                        "returnByValue": True},
+                       timeout=timeout)
+            val = ((r or {}).get("result") or {}).get("value")
+            if val is None:
+                ex = ((r or {}).get("exceptionDetails") or {}).get("text") or "脚本没返回"
+                last_err = str(ex)[:160]
+                continue
+            return t.get("url") or "", val
+        except Exception as e:
+            last_err = str(e)[:160]
+        finally:
+            if c:
+                try:
+                    c.ws.close()
+                except Exception:
+                    pass
+    raise RuntimeError("学习通标签页都试过了，没拿到结果：" + (last_err or "未知原因"))
+
+
+def quiz_extract():
+    """抓题 → 格式化 → 复制剪贴板。返回 dict。"""
+    url, raw = _quiz_eval("JSON.stringify(__CX_QUIZ.extractDeep())")
+    res = json.loads(raw)
+    if not res.get("count"):
+        return {"ok": False, "msg": "这个页面没抓到题（要停在测验/作业题目页）",
+                "url": url, "questions": []}
+    _, fmt = _quiz_eval("JSON.stringify(__CX_QUIZ.format(__CX_QUIZ.extractDeep()))")
+    text = json.loads(fmt)
+    guide = ("以下是我的测验题，请只回答题号+答案，不要解释，如：1.B 2.ACD 3.对\n\n")
+    full = guide + text
+    clipped = _copy_to_clipboard(full)
+    types = {}
+    for q in res.get("questions") or []:
+        types[q.get("type") or "?"] = types.get(q.get("type") or "?") + 1
+    return {"ok": True, "url": url, "count": res.get("count"),
+            "questions": res.get("questions"), "text": full,
+            "clipped": clipped, "types": types}
+
+
+def quiz_fill(answers):
+    """把「1.B 2.ACD 3.对」这种文本填进页面。返回每题结果。"""
+    if not isinstance(answers, str) or not answers.strip():
+        return {"ok": False, "msg": "答案内容是空的"}
+    url, raw = _quiz_eval(
+        "JSON.stringify(__CX_QUIZ.fill(" + json.dumps(answers) + "))")
+    res = json.loads(raw)
+    res["ok"] = True
+    res["url"] = url
+    return res
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     # HTTP/1.0 每条请求都新建 TCP 连接（看板 1 秒一轮、每轮 2~3 个请求），
     # 日志里全是 accept/close。开 keep-alive 让浏览器复用连接（2026-10-25）。
@@ -729,6 +844,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ok = write_control("switch:" + plat)
                 return self._json({"ok": ok, "msg": "切换到 " + plat, "platform": plat})
             return self._json({"ok": False, "msg": "未知命令"}, 400)
+        if p == "/quiz/extract":
+            # 答题助手：抓当前测验页的题 → 复制到剪贴板（GET，有副作用但只读页面+
+            # 写本机剪贴板；过 _origin_ok 门，别的网页发不过来）
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            try:
+                return self._json(quiz_extract())
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
         return self._send("not found", "text/plain; charset=utf-8", 404)
 
     def do_POST(self):
@@ -742,6 +866,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._origin_ok():
             self._drain()
             return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+        if parsed.path == "/quiz/fill":
+            # 答题助手：把用户粘回来的答案填进页面（绝不碰提交按钮）
+            try:
+                body = self._read_body()
+                return self._json(quiz_fill(str(body.get("answers") or "")))
+            except ValueError as e:
+                return self._json({"ok": False, "msg": str(e)}, 400)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
         if parsed.path == "/cleanup/delete":
             # 旧版清理（提醒制）：面板把人勾选的名字发来，
             # 只允许删最近一次 /cleanup/scan 记账里的同名条目，路径不外传不接收。
