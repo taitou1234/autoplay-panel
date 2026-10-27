@@ -1879,6 +1879,34 @@ def setup(cdp, contexts):
     return on_ctx, on_destroyed
 
 
+def _resync_contexts(cdp, contexts):
+    """让浏览器把当前所有执行上下文重放一遍（自愈用）。
+
+    长跑进程里 CDP 会话会漏掉 executionContextCreated（重连、整页重载之后最典型）：
+    驱动手里全是已经销毁的 contextId，STATUS_JS 逐个抛 "Cannot find context" 又都被
+    内层 except 吞掉 → st 永远是 None，日志只剩「没有课程目录 / 连续无视频」，可浏览器
+    里视频好好挂着（2026-10-27 现场：20:30 重连后 1 小时 45 分钟一次都没认出视频，
+    重启进程立刻恢复）。
+    Runtime.disable + Runtime.enable 会让 Chrome 重新发一遍全部上下文（实测 40 个全回来；
+    只发 enable 不重放）。
+    """
+    try:
+        cdp.call("Runtime.disable")
+    except Exception:
+        pass
+    try:
+        contexts.clear()
+    except Exception:
+        pass
+    out = None
+    try:
+        out = cdp.call("Runtime.enable")
+    except Exception:
+        pass
+    _LOOP["vid_ctx"] = None
+    return out
+
+
 def _page_tabs():
     """调试实例里所有可接管的网页标签（排除看板自身的 127.0.0.1 页面）。"""
     try:
@@ -3248,6 +3276,40 @@ def main():
                 except Exception:
                     pass
             if (not st) and (not _LOOP.get("needs_login")) and (not _CTL["paused"]):
+                # —— 标签页跑偏自检（2026-10-27）——
+                # 驱动抱着一个 target 就不再核对了：用户在浏览器里点回目录、或平台把学习页
+                # 换到别的标签之后，evaluate 还是通的，但问到的是个人空间/平台首页 ——
+                # 没 chapterId、没课程目录、没视频，日志只剩「没有课程目录 / 连续无视频」，
+                # 一直卡到重启（2026-10-27 现场：22:15 之后 1 小时一次视频都没认出）。
+                # 这里每 30 秒核一次"我连的还是不是能刷的页"，不是就抛出去走重连、重新挑标签。
+                if time.time() - (_LOOP.get("_url_check_ts") or 0) > 30:
+                    _LOOP["_url_check_ts"] = time.time()
+                    try:
+                        _hu = cdp.call("Runtime.evaluate", {"expression": "(location.href||'')",
+                                                            "returnByValue": True})
+                        _hu = (_hu or {}).get("result", {}).get("value") or ""
+                    except Exception:
+                        _hu = ""
+                    _brush = (getattr(ADP, "brush_re", "") or "")
+                    if _hu and _brush and not re.search(_brush, _hu, re.I):
+                        raise ConnectionError("当前标签已不是课程页(%s),重新挑标签" % _hu[:70])
+                # —— 上下文自愈（2026-10-27）——
+                # 页面里明明挂着视频 iframe，却一个视频都认不出来 → 多半是执行上下文列表
+                # 废了（见 _resync_contexts 的注释）。每 60 秒最多重放一次。
+                if time.time() - (_LOOP.get("_ctx_heal_ts") or 0) > 60:
+                    try:
+                        _vi = cdp.call("Runtime.evaluate", {"expression":
+                            "document.querySelectorAll('iframe[src*=\"/ananas/modules/video\"],"
+                            "iframe[src*=\"video\"]').length", "returnByValue": True})
+                        _vi_n = int((_vi or {}).get("result", {}).get("value") or 0)
+                    except Exception:
+                        _vi_n = 0
+                    if _vi_n > 0:
+                        _LOOP["_ctx_heal_ts"] = time.time()
+                        _n_old = len(contexts)
+                        _resync_contexts(cdp, contexts)
+                        log("[自愈] 页面上有视频帧但认不出视频，已重放页面上下文(原 %d 个)" % _n_old)
+                        time.sleep(0.5)
                 if not _LOOP.get("no_video_since"):
                     _LOOP["no_video_since"] = time.time()
                 elif time.time() - _LOOP["no_video_since"] > 40:
