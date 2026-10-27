@@ -538,6 +538,41 @@ def _quiz_js():
     return _QUIZ_JS_CACHE["v"]
 
 
+# Typr（纯 JS 的 TTF 解析）+ 字形映射表，注入页面后解学习通的字体反爬。
+# 映射表来自开源项目 Chaoxing-Exam-Extractor 的 Table.json（2026-10-27 抓取）。
+_FONT_LIB = {"js": ""}
+
+
+def _font_lib_js():
+    if _FONT_LIB["js"] is None:
+        return ""
+    if not _FONT_LIB["js"]:
+        typr = read("fonts/TyprMd5.js")
+        table = read("fonts/cx_table.json")
+        if not typr or not table:
+            _FONT_LIB["js"] = None
+            return ""
+        # 包一层：Typr/md5 放在闭包里，用完把 window.md5 还回去，
+        # 免得污染学习通页面自己的 md5。
+        _FONT_LIB["js"] = (
+            "(function(){var __pmMd5=window.md5;\n" + typr +
+            "\nwindow.__CX_TYPR=Typr;window.__CX_MD5=window.md5;"
+            "window.__CX_TABLE=" + table + ";window.md5=__pmMd5;})();")
+    return _FONT_LIB["js"]
+
+
+def _ensure_font_lib(conn):
+    """同一标签页只注入一次字体库（400KB，别每次抓题都重发）。"""
+    r = conn.call("Runtime.evaluate",
+                  {"expression": "typeof window.__CX_TABLE!=='undefined'",
+                   "returnByValue": True}, timeout=10)
+    if ((r or {}).get("result") or {}).get("value") is True:
+        return
+    lib = _font_lib_js()
+    if lib:
+        conn.call("Runtime.evaluate", {"expression": lib, "returnByValue": True}, timeout=25)
+
+
 def _copy_to_clipboard(text):
     """写系统剪贴板。macOS 用 pbcopy，Windows 用 clip。成功返回 True。"""
     import subprocess
@@ -602,6 +637,7 @@ def _quiz_eval(expression, timeout=20, skip_empty=False):
         c = None
         try:
             c = cdp.connect(t["webSocketDebuggerUrl"])
+            _ensure_font_lib(c)
             # 先删掉页面里可能残留的旧 __CX_QUIZ：quiz_core.js 开头是
             # 「已存在就 return」，不删的话改了 core 也要用户手动刷新页面才生效。
             r = c.call("Runtime.evaluate",
@@ -638,33 +674,14 @@ def _quiz_eval(expression, timeout=20, skip_empty=False):
     raise RuntimeError("学习通标签页都试过了，没拿到结果：" + (last_err or "未知原因"))
 
 
-def _quiz_font_cmap(font_css):
-    """字体 CSS → {码位: 轮廓哈希}。解不出来就返回 {}（不影响抓题）。"""
-    try:
-        import base64
-        import cxfont
-        b64 = cxfont.extract_font_b64(font_css)
-        if not b64:
-            return {}, {}
-        cmap = cxfont.parse(base64.b64decode(b64))
-        db = cxfont.load_db()
-        dec = {}
-        for c, h in cmap.items():
-            ch = db.get(h)
-            if ch:
-                dec["%04X" % c] = ch
-        return cmap, dec
-    except Exception:
-        return {}, {}
-
-
 def quiz_extract():
     """抓题 → 解字体反爬 → 格式化 → 复制剪贴板。返回 dict。"""
     # 一次 evaluate 同时拿结构化结果、格式化文本和字体 CSS：多次抓题会多扫一遍 DOM，
     # 动态加载时两边还可能对不上（2026-10-27）。
     url, raw = _quiz_eval(
-        "(function(){var r=__CX_QUIZ.extractDeep();"
-        "return JSON.stringify({res:r,text:__CX_QUIZ.format(r),font:__CX_QUIZ.fontCSS()});})()",
+        "(function(){var f=__CX_QUIZ.fontCSS();var r=__CX_QUIZ.extractDeep();"
+        "return JSON.stringify({res:r,text:__CX_QUIZ.format(r),"
+        "fm:__CX_QUIZ.fontMap(f)});})()",
         skip_empty=True)
     data = json.loads(raw)
     res = data.get("res") or {}
@@ -673,21 +690,19 @@ def quiz_extract():
         return {"ok": False, "msg": "这个页面没抓到题（要停在测验/作业题目页）",
                 "url": url, "questions": []}
 
-    # 学习通用 font-cxsecret 把题干画成生僻字（DOM 里是错的字），按字形指纹还原。
-    font_miss = 0
-    cmap, dec = _quiz_font_cmap(data.get("font") or "")
-    if cmap:
-        try:
-            import cxfont
-            hit, total = cxfont.coverage(text, cmap)
-            font_miss = total - hit
-            for q in res.get("questions") or []:
-                q["stem"] = cxfont.decode(q.get("stem") or "", cmap)
-                for o in q.get("options") or []:
-                    o["text"] = cxfont.decode(o.get("text") or "", cmap)
-            text = cxfont.decode(text, cmap)
-        except Exception:
-            font_miss = 0
+    # 学习通用 font-cxsecret 把题干画成生僻字（DOM 里是错的字）。Typr 算字形路径
+    # 指纹（md5 取后 8 位）查内置映射表还原，对字形的微小位移不敏感。
+    fm = data.get("fm") or {}
+    fmap = fm.get("m") or {}
+    font_miss = int(fm.get("miss") or 0)
+    if fmap:
+        def _dec(s):
+            return "".join(fmap.get("%04X" % ord(c), c) for c in (s or ""))
+        for q in res.get("questions") or []:
+            q["stem"] = _dec(q.get("stem"))
+            for o in q.get("options") or []:
+                o["text"] = _dec(o.get("text"))
+        text = _dec(text)
 
     guide = ("以下是我的测验题，请只回答题号+答案，不要解释，"
              "如：1.B 2.ACD 3.对 4.光合作用\n\n")
@@ -702,7 +717,7 @@ def quiz_extract():
     return {"ok": True, "url": url, "count": res.get("count"),
             "questions": res.get("questions"), "text": full,
             "clipped": clipped, "types": types,
-            "font_fixed": bool(cmap), "font_miss": font_miss}
+            "font_fixed": bool(fmap), "font_miss": font_miss}
 
 
 def quiz_fill(answers):
@@ -712,8 +727,8 @@ def quiz_fill(answers):
     # 选项文字可能是混淆字（判断题的「对/错」也会），把码位→真字表一起带进去，
     # 否则点不到选项。找 DOM 元素仍用页面原文。
     try:
-        _, css_raw = _quiz_eval("JSON.stringify(__CX_QUIZ.fontCSS())")
-        _, dec = _quiz_font_cmap(json.loads(css_raw) if css_raw else "")
+        _, raw = _quiz_eval("JSON.stringify(__CX_QUIZ.fontMap(__CX_QUIZ.fontCSS()))")
+        dec = (json.loads(raw) or {}).get("m") or {}
     except Exception:
         dec = {}
     url, raw = _quiz_eval(

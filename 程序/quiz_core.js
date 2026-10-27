@@ -228,6 +228,46 @@
     return best;
   }
 
+  // ---------- 用 Typr + 映射表解码 font-cxsecret ----------
+  // 学习通这字体就是思源黑体、只把字形名换成了生僻字码位。把字形转成路径算 md5
+  // 取后 8 位，查内置映射表即可还原（算法照搬 Chaoxing-Exam-Extractor v4.5，
+  // 本机实测 131/131 全中，而且原始轮廓哈希对位移敏感、这套不敏感）。
+  // Typr 与映射表由 Python 端注入：window.__CX_TYPR / window.__CX_TABLE / window.__CX_MD5
+  function fontMap(css) {
+    var out = {}, miss = 0;
+    try {
+      var T = window.__CX_TYPR, md5f = window.__CX_MD5, table = window.__CX_TABLE;
+      if (!T || !md5f || !table) return { m: out, miss: 0 };
+      var s = String(css || "");
+      var i = s.indexOf("base64,");
+      if (i < 0) return { m: out, miss: 0 };
+      var b64 = s.slice(i + 7).split('"')[0].replace(/\s+/g, "");
+      var bin = atob(b64);
+      var buf = new Uint8Array(bin.length);
+      for (var j = 0; j < bin.length; j++) buf[j] = bin.charCodeAt(j);
+      var font = T.parse(buf)[0];
+      var codes = [], tabs = (font.cmap && font.cmap.tables) || [];
+      for (var t = 0; t < tabs.length; t++) {
+        if (tabs[t].format !== 4) continue;
+        for (var k = 0; k < tabs[t].startCount.length; k++) {
+          var en = tabs[t].endCount[k];
+          if (en >= 0xFFFF) en = 0xFFFE;
+          for (var c = tabs[t].startCount[k]; c <= en; c++) codes.push(c);
+        }
+      }
+      for (var m = 0; m < codes.length; m++) {
+        var gid = T.U.codeToGlyph(font, codes[m]);
+        if (!gid) continue;
+        var p = T.U.glyphToPath(font, gid);
+        var h = md5f(JSON.stringify(p)).slice(24);
+        var u = table[h];
+        if (u) out[("000" + codes[m].toString(16).toUpperCase()).slice(-4)] = String.fromCharCode(u);
+        else miss++;
+      }
+    } catch (e) {}
+    return { m: out, miss: miss };
+  }
+
   // ---------- 格式化：复制给 DeepSeek 的纯文本 ----------
   var TYPE_CN = { single: "单选", multi: "多选", judge: "判断", blank: "填空", essay: "简答" };
   function format(res) {
@@ -413,6 +453,7 @@
   }
 
   window.__CX_QUIZ = { extract: extract, extractDeep: extractDeep, format: format,
-                       fill: fill, parseAnswers: parseAnswers, fontCSS: fontCSS };
+                       fill: fill, parseAnswers: parseAnswers, fontCSS: fontCSS,
+                       fontMap: fontMap };
   L("quiz core ready");
 })();
