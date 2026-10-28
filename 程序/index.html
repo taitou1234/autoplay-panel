@@ -1274,7 +1274,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.16</span>
+    <span class="ver" id="verTag" title="版本">v1.9.17</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -3368,7 +3368,9 @@ async function openQuizItem(name, btn){
           + (r.clipped ? ' · 已复制' : ' · 复制失败，手动选下面文本'),
           r.clipped && !miss ? 'ok' : 'err');
       }
-      preview.textContent = r.text || '';
+      // 预览只显示题目本身：显示带格式说明的全文时，用户看到一屏「请按题号逐条
+      // 回答」会以为抓错了（2026-10-28 P0）。
+      preview.textContent = r.body || r.text || '';
       preview.hidden = false;
       preview.scrollTop = 0;       // 显出来之后再归零（hidden 时设无效）
     }catch(e){
@@ -3390,15 +3392,20 @@ async function openQuizItem(name, btn){
     try{
       const r = await fetchT('/quiz/wrap', null, 25000).then(x=>x.json());
       if (!r.ok){ setStat(grabStat, r.msg || '没读到剪贴板', 'err'); return; }
-      preview.textContent = r.text || '';
+      const body = r.body || r.text || '';
+      preview.textContent = body;
       preview.hidden = false;
       preview.scrollTop = 0;
       const d = new Date();
       const hm = [d.getHours(), d.getMinutes()].map(n=>('0'+n).slice(-2)).join(':');
       setStep('qs1', 'done', '手动模式 · ' + hm);
       setStep('qs2', 'active');
-      setStat(grabStat, (r.msg || '已加上格式要求') + (r.clipped ? ' · 已复制' : ''),
-        r.clipped ? 'ok' : 'err');
+      // 剪贴板里可能不是题目（比如刚复制过 AI 的答案）：题号一个都没有就提醒
+      const looksQuiz = /(^|\n)\s*\d{1,3}\s*[.、．]/.test(body);
+      setStat(grabStat,
+        (looksQuiz ? (r.msg || '已加上格式要求') : '已包好，但没看到题号 —— 确认剪贴板里是题目')
+          + (r.clipped ? ' · 已复制' : ''),
+        looksQuiz && r.clipped ? 'ok' : 'err');
     }catch(e){
       setStat(grabStat, errText(e), 'err');
     }finally{
@@ -3877,7 +3884,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.16';
+const VER = '1.9.17';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

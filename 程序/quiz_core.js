@@ -278,7 +278,14 @@
       lines.push(head);
       for (var j = 0; j < q.options.length; j++) {
         var o = q.options[j];
-        lines.push("   " + (o.letter ? o.letter + ". " : "") + o.text);
+        // 判断题页面上选项就是「对」「错」两个字，没有字母，原来会输出
+        // 「对. 对」「错. 错」。这里统一补 A/B 前缀，AI 回 A/B 也能被填答案认出来。
+        if (q.type === "judge") {
+          lines.push("   " + ("ABCDEFGH".charAt(j) || (j + 1)) + ". " + o.text);
+          continue;
+        }
+        var L = String(o.letter || "").trim();
+        lines.push("   " + (/^[A-ZＡ-Ｚ]$/.test(L) ? L + ". " : "") + o.text);
       }
       if (q.type === "blank" && q.blankCount > 1) lines.push("   （共 " + q.blankCount + " 个空）");
       lines.push("");

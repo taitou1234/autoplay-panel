@@ -868,17 +868,44 @@ def _quiz_guide():
             "一行一题，格式如：5.（答案正文）\n\n")
 
 
+def _strip_guide(text):
+    """剥掉开头叠加的格式说明，让「手动粘题目」变成幂等操作。
+
+    踩过的坑（2026-10-28 P0）：这个按钮原来无脑「引导语 + 剪贴板」，用户点第二次
+    就把上一次的结果再包一层，连点几次剪贴板里只剩一堆重复的格式说明、题目全被
+    挤到后面，粘给 AI 的是一屏「请按题号逐条回答」。
+    """
+    t = text or ""
+    head = _quiz_guide().strip()
+    for _ in range(50):          # 防御性上限，别在异常数据上转死
+        s = t.lstrip()
+        if head and s.startswith(head):
+            t = s[len(head):].lstrip("\n")
+            continue
+        # 兜底：老版本引导语文字不同，凡是以这句开头的整段都算引导语
+        if s.startswith("下面是我的测验题"):
+            k = s.find("\n\n")
+            if k > 0:
+                t = s[k:].lstrip("\n")
+                continue
+        break
+    return t
+
+
 def quiz_wrap_clip():
     """手动模式：剪贴板里已经是用户自己复制的题目 → 加上格式要求再写回剪贴板。
     抓题失败（选择器没命中、页面特殊）时靠这个兜底，流程不用断。"""
     raw = _read_clipboard().strip()
     if not raw:
         return {"ok": False, "msg": "剪贴板是空的：先在浏览器里选中题目复制，再点这个"}
-    if len(raw) > 40000:
-        raw = raw[:40000]
-    full = _quiz_guide() + raw
+    body = _strip_guide(raw)
+    if not body.strip():
+        return {"ok": False, "msg": "剪贴板里只有格式说明、没有题目 —— 先去浏览器复制题目"}
+    if len(body) > 40000:
+        body = body[:40000]
+    full = _quiz_guide() + body
     clipped = _copy_to_clipboard(full)
-    return {"ok": True, "text": full, "clipped": clipped,
+    return {"ok": True, "text": full, "body": body, "clipped": clipped,
             "msg": "已加上格式要求" if clipped else "写剪贴板失败，手动复制下面文本"}
 
 
@@ -927,6 +954,9 @@ def quiz_extract():
         types[k] = types.get(k, 0) + 1
     return {"ok": True, "url": url, "count": res.get("count"),
             "questions": res.get("questions"), "text": full,
+            # body = 只有题目（不含格式说明）。看板预览区显示这个，用户一眼看到
+            # 的是题，而不是一屏「请按题号逐条回答」（2026-10-28）。
+            "body": text,
             "clipped": clipped, "types": types,
             "font_fixed": bool(fmap), "font_miss": font_miss,
             "font_broken": font_broken}
