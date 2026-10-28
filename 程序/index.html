@@ -610,6 +610,9 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 /* kept = 已经做完但还要把内容留在屏幕上（逐题结果） */
 .qs[data-state=kept] .n{background:rgba(63,185,80,.16);color:var(--ok)}
 .qs[data-state=kept] .qs-t{color:var(--fg-2)}
+/* 已经填完了就别再挂着「粘给 DeepSeek」的说明和题目原文：两句话互相打脸，
+   用户会以为流程还没走完（2026-10-28 反馈“奇怪、不直观”）。 */
+.qs[data-state=kept] .qhint,.qs[data-state=kept] .qpreview{display:none}
 .qhint{margin:0;font-size:12.5px;line-height:18px;color:var(--fg-2)}
 .qhint b{color:var(--fg);font-weight:600}
 .qhint.warn{color:var(--warn)}
@@ -1275,7 +1278,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.26</span>
+    <span class="ver" id="verTag" title="版本">v1.9.27</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -3374,10 +3377,14 @@ async function openQuizItem(name, btn){
       if (broken){
         setStat(grabStat, '字形表没加载，题目是乱码', 'err');
       }else{
-        // 和上次一字不差 = 很可能没换到新题。这是「抓的全是上一套」的现场，
-        // 必须显眼（橙）并给出下一步，别再看成一堆小灰字（2026-10-28）。
-        const dup = r.stale ? '还是上次那套题（等了 3 秒没换过来）· 确认已切到新题再点一次'
-          : (r.same_as_last ? '和上次抓的一字不差 · 如果是新一套，等两秒再点' : '');
+        // ① 抓到的题不属于这一页（切节残留的旧 iframe）：题数看着合理，但根本不是
+        //    用户眼前那套。必须最显眼，绝不能悄悄复制出去（2026-10-28 实测 18 题 vs 25 题）。
+        // ② 和上次一字不差 = 很可能没换到新题。
+        const wrong = !!r.mismatch;
+        const dup = wrong
+          ? '抓到的不是这一页的题（还挂在上一节）· 等两秒再点一次'
+          : (r.stale ? '还是上次那套题（等了 3 秒没换过来）· 确认已切到新题再点一次'
+            : (r.same_as_last ? '和上次抓的一字不差 · 如果是新一套，等两秒再点' : ''));
         setStat(grabStat,
           (dup || (parts.join(' · ') + (miss ? ' · 还有 ' + miss + ' 字没解' : '')
             + (r.clipped ? ' · 已复制' : ' · 复制失败，手动选下面文本')
@@ -3385,9 +3392,9 @@ async function openQuizItem(name, btn){
             + (r.dropped ? ' · 页面上还挂着旧题区，已忽略' : '')))
           + (hadAns ? ' · 旧答案已清空' : '')
           + (r.driver_paused ? ' · 已暂停刷课' : ''),
-          (r.clipped && !miss) ? (dup ? 'warn' : 'ok') : 'err');
+          wrong ? 'err' : ((r.clipped && !miss) ? (dup ? 'warn' : 'ok') : 'err'));
         grabStat.title = dup
-          ? '和上一次抓到的题目完全一样。学习通切章节后题目要过一两秒才换过来；'
+          ? '和这一页该有的题对不上。学习通切章节后题目要过一两秒才换过来；'
             + '抓到的还是旧题就再点一次「抓题并复制」，别直接把答案交上去'
           : '';
       }
@@ -3491,6 +3498,16 @@ async function openQuizItem(name, btn){
     setStep('qs3', 'idle');        // 第 3 步是「填完自己检查」，答案清了它就别再亮着
     setStat(fillStat, '已清空（页面上的选择没动）');
   };
+  /* 填完之后又动了答案框：标题还挂着「已填 25/25」会让人以为已经填好了
+     （2026-10-28 用户反馈：标题 25/25、框里只有 3 条，看着对不上）。 */
+  ansEl.addEventListener('input', ()=>{
+    const w = document.getElementById('qs2');
+    if (w && w.dataset.state === 'kept'){
+      setStep('qs2', 'active', '答案改过了，再点一次填入');
+      setStep('qs3', 'idle');
+      setStat(fillStat, '');
+    }
+  });
   fillBtn.onclick = async ()=>{
     const answers = ansEl.value.trim();
     if (!answers){ setStat(fillStat, '先粘答案再点', 'err'); return; }
@@ -3931,7 +3948,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.26';
+const VER = '1.9.27';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

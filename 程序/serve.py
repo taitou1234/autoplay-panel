@@ -1042,6 +1042,13 @@ def _quiz_extract_once():
         and (now - prev_ts) < 300
     gap = (now - prev_ts) if prev_ts else 0.0
     _LAST_EXTRACT.update(hash=h, ts=now, src=src)
+    # 抓到的题目属于哪一节：题目 iframe 的 knowledgeid 必须等于页面 URL 的
+    # chapterId。不相等 = 抓到的是别节残留的旧 iframe，用户眼前根本不是这套
+    # （2026-10-28 实测：页面显示 18 题，程序抓到上一节的 25 题，用户直接懵）。
+    import re as _re2
+    page_ch = (_re2.search(r"chapterId=(\d+)", url or "") or [None, ""])[1]
+    q_know = (_re2.search(r"knowledgeid=(\d+)", src) or [None, ""])[1]
+    mismatch = bool(page_ch and q_know and page_ch != q_know)
     return {"ok": True, "url": url, "count": res.get("count"),
             "questions": res.get("questions"), "text": full,
             # body = 只有题目（不含格式说明）。看板预览区显示这个，用户一眼看到
@@ -1052,6 +1059,7 @@ def _quiz_extract_once():
             "font_broken": font_broken, "driver_paused": paused,
             # src = 题目所在 iframe 的 URL，切节后它才会变；gap = 距上次抓题的秒数
             "same_as_last": same, "src": src, "prev_src": prev_src, "gap": gap,
+            "mismatch": mismatch, "page_ch": page_ch, "quiz_know": q_know,
             # dropped = 页面上同时挂着的旧题区数量（切节残留），已忽略不抓
             "dropped": int(res.get("dropped") or 0)}
 
@@ -1067,7 +1075,24 @@ def quiz_extract():
       · 隔了一会儿才点（用户去做下一套了）→ 最多等 3 秒，内容一变立刻返回
     """
     first = _quiz_extract_once()
-    if not first.get("ok") or not first.get("same_as_last"):
+    if not first.get("ok"):
+        return first
+    # ① 抓到的题属于别的章节：切节瞬间旧 iframe 还在，用户眼前已经是新那套。
+    #    这是最坑的一种 —— 题数、内容全对，但不是这一页的。等它换过来。
+    if first.get("mismatch"):
+        best = first
+        for _ in range(5):
+            time.sleep(0.7)
+            again = _quiz_extract_once()
+            if again.get("ok") and not again.get("mismatch"):
+                again["waited"] = True
+                return again
+            if again.get("ok"):
+                best = again
+        best["stale"] = True
+        return best
+    # ② 内容跟上次一字不差：同一套题重抓就立刻返回，隔了一会儿才点就等它换
+    if not first.get("same_as_last"):
         return first
     quick = first.get("gap", 0) < 15 and (first.get("src") or "") == (first.get("prev_src") or "")
     if quick:
