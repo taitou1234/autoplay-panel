@@ -577,6 +577,13 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
   border:1px solid var(--line);border-radius:var(--r-md);background:var(--row)}
 .rbox:empty{display:none}
 
+/* —— 任务行里的「打开」：要人工的测验点一下直接在浏览器打开（2026-10-28）—— */
+.topen{flex:none;height:23px;padding:0 9px;border-radius:6px;border:1px solid var(--line-strong);
+  background:transparent;color:var(--fg-2);font-size:11.5px;font-family:inherit;cursor:pointer;
+  transition:color var(--mo),border-color var(--mo)}
+.topen:hover{color:var(--fg);border-color:var(--fg-3)}
+.topen:disabled{opacity:.55;cursor:default}
+
 /* —— 答题助手页签 —— */
 /* 三步向导：只展开当前这步，做完/没轮到的收成一行灰字。
    原来三段说明全铺平、答案框 flex:1 空占半屏，一屏读不完（2026-10-28 重做）。 */
@@ -1254,7 +1261,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.7</span>
+    <span class="ver" id="verTag" title="版本">v1.9.8</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2986,14 +2993,20 @@ function renderDetail(){
             li.classList.add('now-row');
             if (!['done','manual','failed'].includes(x.state)) w = ['执行中','running'];
           }
+          /* 要人工的测验/作业，右侧给一个「打开」：点了直接在浏览器里点开那一节 */
+          const canOpen = x.state === 'manual' && /测验|作业|考试/.test(x.name || '');
           li.innerHTML =
             '<div class="ico">'+svgOf(x.state==='done'?'done':(x.state==='in_progress'?'prog':'pend'))+'</div>' +
             '<div class="txt"><div class="t1"></div>' + (x.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
-            '<div class="side"><span class="st"></span></div>';
+            '<div class="side">' + (canOpen?'<button class="topen" type="button">打开</button>':'') + '<span class="st"></span></div>';
           li.querySelector('.t1').textContent = x.name;
           if (x.reason) li.querySelector('.tval').textContent = x.reason;
           li.querySelector('.st').textContent = w[0];
           li.querySelector('.st').className = 'st ' + w[1];
+          if (canOpen){
+            const ob = li.querySelector('.topen');
+            ob.onclick = (ev)=>{ ev.stopPropagation(); openQuizItem(x.name, ob); };
+          }
           ul.appendChild(li);
         });
       });
@@ -3240,6 +3253,32 @@ $('#dtabs').addEventListener('click',e=>{
   }
   setDT(b.dataset.dt);
 });
+
+/* 任务页点「打开」：让浏览器自己点开那一节，然后切到答题页签 */
+async function openQuizItem(name, btn){
+  if (!btn) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '打开中';
+  try{
+    const r = await fetch('/quiz/open', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name})}).then(x=>x.json());
+    if (!r.ok){
+      btn.textContent = '没找到';
+      setTimeout(()=>{ btn.textContent = old; btn.disabled = false; }, 1800);
+      return;
+    }
+    setDT('quiz');
+    const s = document.getElementById('quizGrabStat');
+    if (s){ s.textContent = '已打开 ' + (r.hit || name) + ' · 点抓题'; s.className = 'qstat'; }
+    btn.textContent = '已打开';
+    setTimeout(()=>{ btn.textContent = old; btn.disabled = false; }, 1500);
+  }catch(e){
+    btn.textContent = '失败';
+    setTimeout(()=>{ btn.textContent = old; btn.disabled = false; }, 1800);
+  }
+}
 
 /* ---------- 答题助手：抓题复制 / 粘答案填入 ---------- */
 (function(){
@@ -3721,7 +3760,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.7';
+const VER = '1.9.8';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

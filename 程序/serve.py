@@ -674,6 +674,156 @@ def _quiz_eval(expression, timeout=20, skip_empty=False):
     raise RuntimeError("学习通标签页都试过了，没拿到结果：" + (last_err or "未知原因"))
 
 
+def _open_section_js(name):
+    """在课程目录里找到目标那一节，返回它的屏幕坐标（学习通目录不认 el.click()，
+    必须像驱动那样发真实鼠标事件，2026-10-28 实测）。
+
+    两个坑：① 目标可能在折叠的章里，得先把章标题点开；
+    ② scrollIntoView 之后页面还在动，立刻取坐标会点到隔壁（实测点 1.3 落到 1.2），
+    所以等 250ms 再取，并用 elementFromPoint 校验这一点确实压在目标上。
+    """
+    helper = ""
+    try:
+        from platforms import chaoxing as cx
+        helper = cx.CATALOG_HELPER
+    except Exception:
+        helper = ""
+    return ("new Promise(function(resolve){\n" + helper + "\n"
+            "  var want = " + json.dumps(name, ensure_ascii=False) + ";\n"
+            "  /* 学习通会弹「还有任务点未完成」的透明遮罩，盖住整个目录，\n"
+            "     导致坐标点击全落在遮罩上（实测点不动任何节，2026-10-28）。先关掉。*/\n"
+            "  var masks = document.querySelectorAll('.maskDiv, .mask, .layui-layer-shade');\n"
+            "  for (var mi = 0; mi < masks.length; mi++) {\n"
+            "    try { masks[mi].style.display = 'none'; } catch (e) {}\n"
+            "  }\n"
+            "  try { document.body.style.overflow = ''; } catch (e) {}\n"
+            "  function box(e){ var r = e.getBoundingClientRect(); "
+            "return (r.width > 2 && r.height > 2) ? r : null; }\n"
+            "  var nodes = cNodes() || [], target = null, hit = '';\n"
+            "  for (var i = 0; i < nodes.length; i++) {\n"
+            "    var n = cName(nodes[i]);\n"
+            "    if (!n) continue;\n"
+            "    if (n.indexOf(want) < 0 && want.indexOf(n) < 0) continue;\n"
+            "    target = nodes[i]; hit = n; break;\n"
+            "  }\n"
+            "  if (!target) { resolve(null); return; }\n"
+            "  if (!box(target)) {\n"
+            "    var hs = document.querySelectorAll('.posCatalog_level, .firstLayer, "
+            ".catalog_level, h3.posCatalog_title');\n"
+            "    for (var k = 0; k < hs.length; k++) { try { hs[k].click(); } catch (e) {} }\n"
+            "  }\n"
+            "  try { target.scrollIntoView({block: 'center'}); } catch (e) {}\n"
+            "  setTimeout(function(){\n"
+            "    /* 点节点中心的空白不触发跳转：要落在里面的 <a> 上（驱动也这么点）*/\n"
+            "    var a = target.querySelector('a[href*=\"getTeacherAjax\"]')"
+            " || target.querySelector('a[aria-label]')"
+            " || target.querySelector('a') || target;\n"
+            "    var r = box(a) || box(target);\n"
+            "    if (!r) { resolve(null); return; }\n"
+            "    var cx = r.left + r.width / 2, cy = r.top + r.height / 2;\n"
+            "    var offs = [0, -6, 6, -12, 12], pick = null;\n"
+            "    for (var j = 0; j < offs.length; j++) {\n"
+            "      var el = document.elementFromPoint(cx, cy + offs[j]);\n"
+            "      if (el && (el === a || a.contains(el) || el === target || target.contains(el))) {\n"
+            "        pick = {x: Math.round(cx), y: Math.round(cy + offs[j])}; break;\n"
+            "      }\n"
+            "    }\n"
+            "    if (!pick) pick = {x: Math.round(cx), y: Math.round(cy)};\n"
+            "    pick.name = hit;\n"
+            "    pick.nodeId = (target.id || '');\n"
+            "    resolve(pick);\n"
+            "  }, 420);\n"
+            "})")
+
+
+def _click_at(conn, x, y):
+    """按驱动的做法发一整套鼠标事件：先 move 再 press/release。
+    只发 press/release 时学习通目录不响应（实测点了原地不动，2026-10-28）。"""
+    x, y = int(x), int(y)
+    conn.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y},
+              timeout=10)
+    time.sleep(0.06)
+    conn.call("Input.dispatchMouseEvent",
+              {"type": "mousePressed", "x": x, "y": y, "button": "left",
+               "buttons": 1, "clickCount": 1}, timeout=10)
+    time.sleep(0.07)
+    conn.call("Input.dispatchMouseEvent",
+              {"type": "mouseReleased", "x": x, "y": y, "button": "left",
+               "buttons": 0, "clickCount": 1}, timeout=10)
+
+
+def _refind_section(conn, tab, name):
+    """重新算一次目标坐标（点过一轮后目录可能滚动了，旧坐标不能再用）。"""
+    try:
+        r = conn.call("Runtime.evaluate",
+                      {"expression": _open_section_js(name),
+                       "awaitPromise": True, "returnByValue": True}, timeout=25)
+        return ((r or {}).get("result") or {}).get("value") or None
+    except Exception:
+        return None
+
+
+def quiz_open(name):
+    """看板上点「打开」：在浏览器里点开那一节（章节测验/作业），省得自己去翻目录。"""
+    name = str(name or "").strip()
+    if not name:
+        return {"ok": False, "msg": "缺任务名"}
+    import cdp
+    port = _cdp_port()
+    tabs = [t for t in cdp.list_targets(port)
+            if t.get("type") == "page" and QUIZ_HINT in (t.get("url") or "").lower()]
+    if not tabs:
+        return {"ok": False, "msg": "没找到学习通标签页，先打开课程目录页"}
+    tabs.sort(key=lambda t: (0 if "studentstudy" in (t.get("url") or "") else 1,
+                             t.get("url") or ""))
+    js = _open_section_js(name)
+    last = ""
+    for t in tabs:
+        c = None
+        try:
+            c = cdp.connect(t["webSocketDebuggerUrl"])
+            try:
+                c.call("Page.bringToFront", {}, timeout=10)
+            except Exception:
+                pass
+            r = c.call("Runtime.evaluate",
+                       {"expression": js, "awaitPromise": True,
+                        "returnByValue": True}, timeout=25)
+            v = ((r or {}).get("result") or {}).get("value")
+            if not v:
+                last = "这页目录里没有「%s」" % name
+                continue
+            p = v
+            want_id = str(p.get("nodeId") or "").replace("cur", "")
+            # 点完必须核对真的跳过去了：目录是长列表，坐标偏一点就点到隔壁
+            # （实测点 5.3 落到 3.3）。不对就重取坐标再点一次，还不对就如实报错。
+            for attempt in (1, 2):
+                _click_at(c, p["x"], p["y"])
+                time.sleep(1.3)
+                if not want_id:
+                    break
+                r2 = c.call("Runtime.evaluate",
+                            {"expression": "location.href", "returnByValue": True},
+                            timeout=10)
+                cur = ((r2 or {}).get("result") or {}).get("value") or ""
+                if want_id in cur:
+                    return {"ok": True, "msg": "已打开 " + p["name"],
+                            "hit": p["name"], "url": cur}
+                if attempt == 1:
+                    p = _refind_section(c, t, name) or p
+            return {"ok": False,
+                    "msg": "点到了别的节（%s 没跳过去），你在浏览器里手动点一下更稳" % name}
+        except Exception as e:
+            last = str(e)[:120]
+        finally:
+            if c:
+                try:
+                    c.ws.close()
+                except Exception:
+                    pass
+    return {"ok": False, "msg": last or "没找到那一节"}
+
+
 def quiz_extract():
     """抓题 → 解字体反爬 → 格式化 → 复制剪贴板。返回 dict。"""
     # 一次 evaluate 同时拿结构化结果、格式化文本和字体 CSS：多次抓题会多扫一遍 DOM，
@@ -979,6 +1129,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 body = self._read_body()
                 return self._json(quiz_fill(str(body.get("answers") or "")))
+            except ValueError as e:
+                return self._json({"ok": False, "msg": str(e)}, 400)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if parsed.path == "/quiz/open":
+            # 答题助手：在浏览器里点开指定那一节（章节测验/作业），省得自己去翻目录
+            try:
+                body = self._read_body()
+                return self._json(quiz_open(str(body.get("name") or "")))
             except ValueError as e:
                 return self._json({"ok": False, "msg": str(e)}, 400)
             except Exception as e:
