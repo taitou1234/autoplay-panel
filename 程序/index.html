@@ -578,35 +578,62 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .rbox:empty{display:none}
 
 /* —— 答题助手页签 —— */
-/* 面板只有三步内容，撑不满 600+ 高度时下面会空一大片：让卡吃掉整块高度，
-   多出来的空间给答案输入框（textarea 自己 flex:1）。 */
-#quizPane>.rbox{height:100%}
-.qbox .qstep{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:18px;color:var(--fg-2)}
-.qbox .qstep .n{flex:none;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;
-  background:var(--line-strong);color:var(--fg);font-size:11px;font-weight:600;font-style:normal;margin-top:1px}
-.qbox .qstep b{color:var(--fg);font-weight:600}
-.qbox .qstep.warn{color:var(--warn)}
+/* 三步向导：只展开当前这步，做完/没轮到的收成一行灰字。
+   原来三段说明全铺平、答案框 flex:1 空占半屏，一屏读不完（2026-10-28 重做）。 */
+.qbox{gap:6px;padding:8px;min-height:100%;box-sizing:border-box}
+/* 三步内容撑不满整个面板时，把「检查后提交」这行沉到最底下，
+   留白落在卡片内部（同色）而不是卡片外面一块黑（2026-10-28）。 */
+.qbox #qs3{margin-top:auto}
+.qs{display:flex;flex-direction:column;gap:8px;min-width:0;
+  border:1px solid transparent;border-radius:var(--r-md);padding:8px 10px}
+.qs-h{display:flex;align-items:center;gap:8px;min-width:0}
+.qs-h .n{flex:none;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;
+  background:var(--line-strong);color:var(--fg-2);font-size:11px;font-weight:600;
+  font-style:normal;font-variant-numeric:tabular-nums}
+.qs-t{font-size:13px;font-weight:500;color:var(--fg);min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qs-b{display:flex;flex-direction:column;gap:8px;min-width:0}
+.qs[data-state=active]{border-color:var(--line-strong);background:var(--card)}
+.qs[data-state=active] .n{background:var(--cta-bg);color:var(--cta-fg)}
+.qs[data-state=done],.qs[data-state=idle]{padding:6px 10px}
+.qs[data-state=done] .n{background:rgba(63,185,80,.16);color:var(--ok)}
+.qs[data-state=done] .qs-t{color:var(--fg-2)}
+.qs[data-state=idle]{opacity:.55}
+.qs[data-state=done] .qs-b,.qs[data-state=idle] .qs-b{display:none}
+/* kept = 已经做完但还要把内容留在屏幕上（逐题结果） */
+.qs[data-state=kept] .n{background:rgba(63,185,80,.16);color:var(--ok)}
+.qs[data-state=kept] .qs-t{color:var(--fg-2)}
+.qhint{margin:0;font-size:12.5px;line-height:18px;color:var(--fg-2)}
+.qhint b{color:var(--fg);font-weight:600}
+.qhint.warn{color:var(--warn)}
+.qlabel{font-size:12px;color:var(--fg-3)}
 .qrow{display:flex;gap:10px;align-items:center}
-.qbtn{flex:none;height:34px;padding:0 16px;border-radius:8px;border:1px solid var(--line-strong);
-  background:var(--card);color:var(--fg);font-size:13px;font-weight:500;cursor:pointer}
+.qbtn{flex:none;height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--line-strong);
+  background:transparent;color:var(--fg);font-size:13px;font-weight:500;cursor:pointer;
+  transition:border-color var(--mo),opacity var(--mo)}
 .qbtn:hover{border-color:var(--fg-3)}
 .qbtn:disabled{opacity:.5;cursor:default}
-.qstat{flex:1;min-width:0;font-size:12px;color:var(--fg-2)}
+.qbtn-main{background:var(--cta-bg);color:var(--cta-fg);border-color:var(--cta-bg)}
+.qbtn-main:hover{opacity:.88;border-color:var(--cta-bg)}
+.qstat{flex:1;min-width:0;font-size:12px;color:var(--fg-2);text-align:right;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .qstat.ok{color:var(--ok)}
 .qstat.err{color:var(--err)}
-.qpreview{flex:none;max-height:180px;overflow:auto;margin:0;padding:10px 12px;
-  border:1px solid var(--line);border-radius:8px;background:var(--card);
-  font:12px/18px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg-2);white-space:pre-wrap;word-break:break-all}
+.qpreview{flex:none;max-height:120px;overflow:auto;margin:0;padding:10px 12px;
+  border:1px solid var(--line);border-radius:8px;background:var(--bg);
+  font:12px/18px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg-2);
+  white-space:pre-wrap;word-break:break-all}
 .qpreview[hidden]{display:none}
-.qans{width:100%;box-sizing:border-box;resize:vertical;flex:1;min-height:90px;padding:10px 12px;border:1px solid var(--line-strong);
-  border-radius:8px;background:var(--card);color:var(--fg);
+.qans{width:100%;box-sizing:border-box;resize:vertical;min-height:78px;max-height:220px;
+  padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;
+  background:var(--bg);color:var(--fg);
   font:13px/19px ui-monospace,SFMono-Regular,Menlo,monospace;outline:none}
 .qans:focus{border-color:var(--fg-3)}
 .qresult{flex:none;margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;
-  max-height:200px;overflow-y:auto}
+  max-height:140px;overflow-y:auto}
 .qresult[hidden]{display:none}
 .qresult li{display:flex;gap:8px;align-items:baseline;font-size:12px;line-height:17px;
-  padding:5px 10px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--fg-2)}
+  padding:5px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--fg-2)}
 .qresult li b{flex:none;font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums}
 .qresult li.ok b{color:var(--ok)}
 .qresult li.err b{color:var(--err)}
@@ -1227,7 +1254,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.6</span>
+    <span class="ver" id="verTag" title="版本">v1.9.7</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -1329,24 +1356,36 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
       <div class="riskpane" id="riskPane" hidden>
         <div class="rbox" id="riskBox"></div>
       </div>
-      <!-- 答题助手页签：抓题 → 复制给 DeepSeek → 答案粘回 → 填入（不碰提交） -->
+      <!-- 答题助手页签：抓题 → 复制给 DeepSeek → 答案贴回 → 填入（不碰提交） -->
       <div class="riskpane" id="quizPane" hidden>
         <div class="rbox qbox">
-          <div class="qstep"><i class="n">1</i><span>在浏览器里打开学习通<b>测验/作业的题目页</b>（就是你自己答题那个页面），回到这里点「抓题并复制」</span></div>
-          <div class="qrow">
-            <button class="qbtn" id="quizGrab">抓题并复制</button>
-            <span class="qstat" id="quizGrabStat"></span>
+          <div class="qs" id="qs1" data-state="active">
+            <div class="qs-h"><i class="n">1</i><span class="qs-t">抓题并复制</span>
+              <span class="qstat" id="quizGrabStat"></span></div>
+            <div class="qs-b">
+              <p class="qhint">浏览器里先停在<b>测验 / 作业的题目页</b>（你自己答题那个页面），再点下面这个</p>
+              <div class="qrow"><button class="qbtn qbtn-main" id="quizGrab">抓题并复制</button></div>
+            </div>
           </div>
-          <pre class="qpreview" id="quizPreview" hidden></pre>
-          <div class="qstep"><i class="n">2</i><span>把剪贴板<b>粘贴给网页版 DeepSeek</b>，它只回题号+答案；把答案整段粘到下面</span></div>
-          <textarea class="qans" id="quizAnswers" rows="4"
-            placeholder="例如：1.B 2.ACD 3.对  空格或换行分开都行，程序只认「题号+答案」"></textarea>
-          <div class="qrow">
-            <button class="qbtn" id="quizFill">填入答案</button>
-            <span class="qstat" id="quizFillStat"></span>
+          <div class="qs" id="qs2" data-state="idle">
+            <div class="qs-h"><i class="n">2</i><span class="qs-t">把答案贴回来</span>
+              <span class="qstat" id="quizFillStat"></span></div>
+            <div class="qs-b">
+              <p class="qhint">题目已复制到剪贴板。粘给网页版 DeepSeek，它只回「题号+答案」</p>
+              <pre class="qpreview" id="quizPreview" hidden></pre>
+              <label class="qlabel" for="quizAnswers">DeepSeek 回的答案</label>
+              <textarea class="qans" id="quizAnswers" rows="4"
+                placeholder="1.B 2.ACD 3.对"></textarea>
+              <div class="qrow"><button class="qbtn" id="quizFill">填入答案</button></div>
+              <ul class="qresult" id="quizResult" hidden></ul>
+            </div>
           </div>
-          <ul class="qresult" id="quizResult" hidden></ul>
-          <div class="qstep warn"><i class="n">3</i><span>填完<b>自己检查一遍再提交</b>。程序只负责点选项 / 写填空，永远不碰提交按钮；填空答案会写进输入框，格式不一致时要手动改</span></div>
+          <div class="qs" id="qs3" data-state="idle">
+            <div class="qs-h"><i class="n">3</i><span class="qs-t">自己检查后提交</span></div>
+            <div class="qs-b">
+              <p class="qhint warn">程序只点选项 / 写填空，不碰提交按钮；填空答案格式不一致时要手动改。</p>
+            </div>
+          </div>
         </div>
       </div>
       <div class="dfoot" id="dFoot" hidden><button class="ctaGhost" id="btnLog">查看运行日志</button></div>
@@ -3212,6 +3251,15 @@ $('#dtabs').addEventListener('click',e=>{
   const setStat = (el, txt, cls)=>{
     el.textContent = txt; el.className = 'qstat' + (cls ? ' ' + cls : '');
   };
+  const setStep = (id, state, title)=>{
+    const e = document.getElementById(id);
+    if (!e) return;
+    e.dataset.state = state;
+    if (title){
+      const t = e.querySelector('.qs-t');
+      if (t) t.textContent = title;
+    }
+  };
   grabBtn.onclick = async ()=>{
     grabBtn.disabled = true;
     setStat(grabStat, '正在抓题…');
@@ -3226,12 +3274,15 @@ $('#dtabs').addEventListener('click',e=>{
       const parts = Object.entries(r.types || {}).map(([k,v])=>(tnames[k]||k)+' '+v);
       const miss = r.font_miss || 0;
       const broken = !!r.font_broken;
-      setStat(grabStat, broken
-        ? '抓到 ' + r.count + ' 题，但字形表没加载，题目还是乱码 —— 重新装一次程序再试'
-        : '抓到 ' + r.count + ' 题（' + parts.join(' · ') + '）'
-          + (miss ? '，字体还有 ' + miss + ' 个字没解出来' : '')
-          + '，已复制到剪贴板' + (r.clipped ? '' : '（复制失败，手动全选下面文本复制）'),
-        broken ? 'err' : (r.clipped && !miss ? 'ok' : ''));
+      setStep('qs1', 'done', '已抓到 ' + r.count + ' 题');
+      setStep('qs2', 'active');
+      if (broken){
+        setStat(grabStat, '字形表没加载，题目是乱码', 'err');
+      }else{
+        setStat(grabStat, parts.join(' · ') + (miss ? ' · 还有 ' + miss + ' 字没解' : '')
+          + (r.clipped ? ' · 已复制' : ' · 复制失败，手动选下面文本'),
+          r.clipped && !miss ? 'ok' : 'err');
+      }
       preview.textContent = r.text || '';
       preview.hidden = false;
     }catch(e){
@@ -3261,8 +3312,14 @@ $('#dtabs').addEventListener('click',e=>{
         result.appendChild(li);
       });
       result.hidden = false;
-      setStat(fillStat, '填了 ' + (r.filled||0) + ' / ' + (r.count||0) + ' 题，检查无误后自己提交',
-        (r.filled||0) >= (r.count||0) ? 'ok' : '');
+      preview.hidden = true;   // 答案已进来，题目原文先收起，把位置让给逐题结果
+      const filled = r.filled || 0, count = r.count || 0;
+      // 填完保留逐题结果，所以用 kept（绿勾 + 不折叠），不用 done
+      setStep('qs2', 'kept', '已填 ' + filled + ' / ' + count + ' 题');
+      setStep('qs3', 'active');
+      setStat(fillStat, filled >= count ? '全部点上，核对后自己提交'
+        : '有 ' + (count - filled) + ' 题没填上，看下面',
+        filled >= count ? 'ok' : 'err');
     }catch(e){
       setStat(fillStat, '请求失败：' + (e && e.message || e), 'err');
     }finally{
@@ -3664,7 +3721,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.6';
+const VER = '1.9.7';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
