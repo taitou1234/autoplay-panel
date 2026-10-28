@@ -1119,8 +1119,11 @@ def quiz_fill(answers):
             if max(nums) > page_n:
                 warn = ("答案里有第 %d 题，这页只有 %d 题 —— 可能粘的是上一套题的答案"
                         % (max(nums), page_n))
-            elif len(nums) != page_n:
-                warn = "这页 %d 题，答案里 %d 条，数量对不上" % (page_n, len(nums))
+            elif page_n - len(nums) > 2:
+                # 少一两条通常是用户故意只补几题（比如只剩第 16 题没填），别报红字。
+                # 差得多才是漏了整套答案的一部分。
+                warn = "这页 %d 题，答案里只有 %d 条，还有 %d 题没答案" % (
+                    page_n, len(nums), page_n - len(nums))
         res["warn"] = warn
     except Exception:
         res["warn"] = ""
