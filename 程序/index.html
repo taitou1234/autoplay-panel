@@ -638,6 +638,7 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .qstat{flex:1;min-width:0;font-size:12px;color:var(--fg-2);text-align:right;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .qstat.ok{color:var(--ok)}
+.qstat.warn{color:var(--warn)}
 .qstat.err{color:var(--err)}
 .qpreview{flex:none;max-height:120px;overflow:auto;margin:0;padding:10px 12px;
   border:1px solid var(--line);border-radius:8px;background:var(--bg);
@@ -1274,7 +1275,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.23</span>
+    <span class="ver" id="verTag" title="版本">v1.9.24</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -3373,15 +3374,21 @@ async function openQuizItem(name, btn){
       if (broken){
         setStat(grabStat, '字形表没加载，题目是乱码', 'err');
       }else{
-        setStat(grabStat, parts.join(' · ') + (miss ? ' · 还有 ' + miss + ' 字没解' : '')
-          + (r.clipped ? ' · 已复制' : ' · 复制失败，手动选下面文本')
+        // 和上次一字不差 = 很可能没换到新题。这是「抓的全是上一套」的现场，
+        // 必须显眼（橙）并给出下一步，别再看成一堆小灰字（2026-10-28）。
+        const dup = r.stale ? '还是上次那套题（等了 3 秒没换过来）· 确认已切到新题再点一次'
+          : (r.same_as_last ? '和上次抓的一字不差 · 如果是新一套，等两秒再点' : '');
+        setStat(grabStat,
+          (dup || (parts.join(' · ') + (miss ? ' · 还有 ' + miss + ' 字没解' : '')
+            + (r.clipped ? ' · 已复制' : ' · 复制失败，手动选下面文本')
+            + (r.waited ? ' · 等页面切换后重抓' : '')
+            + (r.dropped ? ' · 页面上还挂着旧题区，已忽略' : '')))
           + (hadAns ? ' · 旧答案已清空' : '')
-          + (r.driver_paused ? ' · 已暂停刷课' : '')
-          + (r.same_as_last ? ' · 与上次完全相同' : ''),
-          r.clipped && !miss ? 'ok' : 'err');
-        // 内容跟上次一字不差：多半是学习通还没把新章节的题目换过来
-        grabStat.title = r.same_as_last
-          ? '和上一次抓到的内容完全一样。如果你刚切到下一套题，说明页面还没加载完，等两秒再点一次'
+          + (r.driver_paused ? ' · 已暂停刷课' : ''),
+          (r.clipped && !miss) ? (dup ? 'warn' : 'ok') : 'err');
+        grabStat.title = dup
+          ? '和上一次抓到的题目完全一样。学习通切章节后题目要过一两秒才换过来；'
+            + '抓到的还是旧题就再点一次「抓题并复制」，别直接把答案交上去'
           : '';
       }
       // 预览只显示题目本身：显示带格式说明的全文时，用户看到一屏「请按题号逐条
@@ -3924,7 +3931,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.23';
+const VER = '1.9.24';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

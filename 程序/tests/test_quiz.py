@@ -80,7 +80,11 @@ PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>quiz-test</ti
 </div>
 
 <button id="submitBtn">提交</button>
-<iframe id="fr" src="quiz-frame.html" style="width:760px;height:260px"></iframe>
+<iframe id="fr" src="quiz-frame.html?workId=222" style="width:760px;height:260px"></iframe>
+<!-- 切节残留的旧测验区：学习通留着旧 iframe，用负位移藏起来（宽高都还在，
+     看宽高分不出来）。它有自己的 workId，抓题时必须整片丢掉，不能跟新题合并。 -->
+<iframe id="frOld" src="quiz-frame-old.html?workId=111"
+        style="position:absolute;left:-3000px;top:0;width:760px;height:260px"></iframe>
 
 <script>
 var out = [], fails = 0;
@@ -113,10 +117,20 @@ function hookClicks(win) {
     });
   });
 }
-document.getElementById("fr").addEventListener("load", function () {
-  try { hookClicks(document.getElementById("fr").contentWindow); } catch (e) {}
-  run();
+// 两个 iframe（新题区 + 残留的旧题区）都加载完再跑，否则旧题区还没解析出来，
+// 「旧题不能混进来」那条断言等于没测。
+var pending = 2, started = false;
+function ready() {
+  if (--pending > 0) return;
+  if (!started) { started = true; run(); }
+}
+var frEl = document.getElementById("fr");
+frEl.addEventListener("load", function () {
+  try { hookClicks(frEl.contentWindow); } catch (e) {}
+  ready();
 });
+document.getElementById("frOld").addEventListener("load", ready);
+setTimeout(function () { if (!started) { started = true; run(); } }, 4000);
 hookClicks(window);
 
 function run() {
@@ -141,6 +155,13 @@ function run() {
   /* ---------- 2. 抓题 ---------- */
   var r = Q.extractDeep();
   check("跨 iframe 抓到 6 题（4 主文档 + 2 iframe）", r.count === 6, r.count);
+  // 旧题区（负位移藏起来的上一套）不能混进来：混进来就会变成 8 题，
+  // 而用户拿去问 AI 得到的就是「上一套的答案」。
+  var hasOld = (r.questions || []).some(function (q) {
+    return String(q.stem || "").indexOf("旧题") >= 0;
+  });
+  check("旧题区（残留的上一套 iframe）没有混进来", !hasOld && r.count === 6,
+        { count: r.count, dropped: r.dropped });
   var byNum = {};
   (r.questions || []).forEach(function (q) { byNum[q.num] = q; });
   check("第1题识别为单选", byNum["1"] && byNum["1"].type === "single", byNum["1"] && byNum["1"].type);
@@ -230,6 +251,21 @@ FRAME = r"""<!doctype html><html><head><meta charset="utf-8"></head><body>
 </body></html>
 """
 
+# 上一套题（切节残留的旧 iframe）。题目文字带「旧题」两字，方便断言有没有混进来。
+FRAME_OLD = r"""<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div class="questionLi">
+  <h3 class="mark_name">1.（单选题）旧题：上一套的第一题</h3>
+  <div class="questionContent">旧题：上一套的第一题</div>
+  <ul><li data-k="旧1A">A. 甲</li><li data-k="旧1B">B. 乙</li></ul>
+</div>
+<div class="questionLi">
+  <h3 class="mark_name">2.（单选题）旧题：上一套的第二题</h3>
+  <div class="questionContent">旧题：上一套的第二题</div>
+  <ul><li data-k="旧2A">A. 甲</li><li data-k="旧2B">B. 乙</li></ul>
+</div>
+</body></html>
+"""
+
 
 def serve():
     class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -250,6 +286,8 @@ def main():
     core = open(os.path.join(ROOT, "quiz_core.js"), encoding="utf-8").read()
     with open(os.path.join(FIXTURE, "quiz-frame.html"), "w", encoding="utf-8") as f:
         f.write(FRAME)
+    with open(os.path.join(FIXTURE, "quiz-frame-old.html"), "w", encoding="utf-8") as f:
+        f.write(FRAME_OLD)
     html = PAGE.replace("<script>", "<script>" + core + "\n", 1)
     with open(os.path.join(FIXTURE, "quiz.html"), "w", encoding="utf-8") as f:
         f.write(html)

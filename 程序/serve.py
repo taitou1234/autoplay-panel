@@ -536,7 +536,7 @@ _QUIZ_LOCK = threading.Lock()
 
 # 上次抓到的题目指纹：切章节后学习通的 iframe 要几百毫秒才换过来，用户手快
 # 一点抓题，抓到的还是上一套。连续两次内容完全一样就提示（2026-10-28）。
-_LAST_EXTRACT = {"hash": "", "ts": 0.0}
+_LAST_EXTRACT = {"hash": "", "ts": 0.0, "src": ""}
 
 
 def _quiz_serialized(fn):
@@ -614,6 +614,31 @@ def _copy_to_clipboard(text):
         return False
 
 
+def _tab_visible(ws_url):
+    """这个标签页是不是用户眼前那个。True / False / None（探不出来）。
+
+    后台标签的 document.visibilityState 一律是 hidden —— 这是唯一可靠的
+    「用户在看哪一页」判据，比按 URL 猜准得多。
+    """
+    import cdp
+    c = None
+    try:
+        c = cdp.connect(ws_url)
+        r = c.call("Runtime.evaluate",
+                   {"expression": "document.visibilityState", "returnByValue": True},
+                   timeout=3)
+        v = ((r or {}).get("result") or {}).get("value")
+        return v == "visible" if isinstance(v, str) else None
+    except Exception:
+        return None
+    finally:
+        if c:
+            try:
+                c.ws.close()
+            except Exception:
+                pass
+
+
 def _quiz_eval(expression, timeout=8, skip_empty=False):
     """在学习通标签页里执行一段 JS（自动带上 quiz_core.js），返回 (页签url, 结果串)。
 
@@ -648,8 +673,17 @@ def _quiz_eval(expression, timeout=8, skip_empty=False):
     tabs.sort(key=lambda t: (_score(t.get("url")),
                              0 if (t.get("url") or "").startswith("http") else 1,
                              t.get("url") or ""))
-    # 只试最像的 3 个：每个卡住要等满 timeout，试太多会让用户干等半分钟。
-    tabs = tabs[:3]
+    # 只试最像的 4 个：每个卡住要等满 timeout，试太多会让用户干等半分钟。
+    tabs = tabs[:4]
+    # 用户眼前那个标签才是他现在做的题。学习通多开两个章节页（甚至两个课程）
+    # 太常见，光按 URL 挑会抓到另一个标签里那套 —— 表现就是「抓的全是上一套」
+    # （2026-10-28）。先探可见性，可见的排最前；探不出来的按原顺序。
+    vis = {}
+    for t in tabs:
+        w = t.get("webSocketDebuggerUrl")
+        if w and w not in vis:
+            vis[w] = _tab_visible(w)
+    tabs.sort(key=lambda t: 0 if vis.get(t.get("webSocketDebuggerUrl")) is True else 1)
     last_err = ""
     tried = []          # 试过哪些标签页：失败时告诉用户在看哪，比自己猜快
     core = _quiz_js()
@@ -988,9 +1022,14 @@ def _quiz_extract_once():
     # 不拦着用户，只如实告诉他，否则他会以为程序坏了。
     import hashlib
     h = hashlib.md5((text or "").encode("utf-8")).hexdigest()
-    same = bool(_LAST_EXTRACT["hash"]) and _LAST_EXTRACT["hash"] == h \
-        and (time.time() - _LAST_EXTRACT["ts"]) < 300
-    _LAST_EXTRACT["hash"], _LAST_EXTRACT["ts"] = h, time.time()
+    now = time.time()
+    prev_ts = float(_LAST_EXTRACT.get("ts") or 0)
+    prev_src = _LAST_EXTRACT.get("src") or ""
+    src = res.get("src") or ""
+    same = bool(_LAST_EXTRACT.get("hash")) and _LAST_EXTRACT.get("hash") == h \
+        and (now - prev_ts) < 300
+    gap = (now - prev_ts) if prev_ts else 0.0
+    _LAST_EXTRACT.update(hash=h, ts=now, src=src)
     return {"ok": True, "url": url, "count": res.get("count"),
             "questions": res.get("questions"), "text": full,
             # body = 只有题目（不含格式说明）。看板预览区显示这个，用户一眼看到
@@ -999,7 +1038,10 @@ def _quiz_extract_once():
             "clipped": clipped, "types": types,
             "font_fixed": bool(fmap), "font_miss": font_miss,
             "font_broken": font_broken, "driver_paused": paused,
-            "same_as_last": same}
+            # src = 题目所在 iframe 的 URL，切节后它才会变；gap = 距上次抓题的秒数
+            "same_as_last": same, "src": src, "prev_src": prev_src, "gap": gap,
+            # dropped = 页面上同时挂着的旧题区数量（切节残留），已忽略不抓
+            "dropped": int(res.get("dropped") or 0)}
 
 
 @_quiz_serialized
@@ -1007,14 +1049,29 @@ def quiz_extract():
     """抓题 → 解字体反爬 → 格式化 → 复制剪贴板。
 
     学习通切章节后 iframe 要缓一下才换成新题，用户手快就抓到上一套。
-    发现这次和上一套一字不差时，等 1.2 秒再抓一次 —— 变了就用新的，
-    省得用户自己反复点。"""
+    发现这次和上一套一字不差时，等一会儿再抓 —— 变了就用新的，省得用户
+    自己反复点。但「本来就是同一套题重抓」不该陪着白等，用两个信号区分：
+      · gap 很小（刚抓过又点）且题目 iframe 的 URL 没变 → 就是同一套，直接返回
+      · 隔了一会儿才点（用户去做下一套了）→ 最多等 3 秒，内容一变立刻返回
+    """
     first = _quiz_extract_once()
     if not first.get("ok") or not first.get("same_as_last"):
         return first
-    time.sleep(1.2)
-    again = _quiz_extract_once()
-    return again if again.get("ok") else first
+    quick = first.get("gap", 0) < 15 and (first.get("src") or "") == (first.get("prev_src") or "")
+    if quick:
+        return first
+    best = first
+    for _ in range(4):
+        time.sleep(0.7)
+        again = _quiz_extract_once()
+        if again.get("ok"):
+            best = again
+            if not again.get("same_as_last"):
+                again["waited"] = True
+                return again
+    # 等了 3 秒还是老一套：页面没换过来，或者用户就在重看同一套。
+    best["stale"] = True
+    return best
 
 
 @_quiz_serialized

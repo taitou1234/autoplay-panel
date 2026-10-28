@@ -155,14 +155,47 @@
   }
 
   // ---------- 跨 iframe 抓：学习通章节测验常嵌在 iframe 里 ----------
+  // iframe 在视口里的可见面积（被祖先隐藏 / 被别的东西盖住时返回 0）。
+  // 切节瞬间新旧两个测验 iframe 会同时挂在页面上，两个都「有宽高」，
+  // 光看宽高>10 分不出来，会把两套题拼成一份（2026-10-28 实测 25 题 = 18 + 7）。
+  function frameArea(fe) {
+    try {
+      var r = fe.getBoundingClientRect();
+      if (r.width < 50 || r.height < 50) return 0;
+      if (fe.offsetParent === null) return 0;          // 祖先 display:none
+      var w = fe.ownerDocument.defaultView;
+      var cs = w.getComputedStyle(fe);
+      if (cs.display === "none" || cs.visibility === "hidden" ||
+          parseFloat(cs.opacity) === 0) return 0;
+      // 中心点在视口里却被别的元素盖住 → 是被后加载的题目区压在下面那套
+      try {
+        var cxp = (r.left + r.right) / 2, cyp = (r.top + r.bottom) / 2;
+        if (cxp >= 0 && cyp >= 0 && cxp <= w.innerWidth && cyp <= w.innerHeight) {
+          var hit = fe.ownerDocument.elementFromPoint(cxp, cyp);
+          if (hit && hit !== fe && !fe.contains(hit)) return 0;
+        }
+      } catch (e2) {}
+      return r.width * r.height;
+    } catch (e) { return 0; }
+  }
+
+  // 题目文档的身份：workId / examId。同一页面上挂着两套不同测验时（切节残留的
+  // 旧 iframe），这两个值不同 —— 靠它区分「两套题」和「父页+iframe 的同一套题」。
+  function qkey(u) {
+    var m = String(u || "").match(/(?:workId|examId|paperId|tikuId)=(\d+)/i);
+    return m ? m[1] : "";
+  }
+
   function extractDeep(win, seen, depth, vis) {
     win = win || window; seen = seen || []; depth = depth || 0;
     if (vis === undefined) vis = true;
     if (depth > 4) return { count: 0, questions: [], groups: 0, used: 0 };
-    var groups = [];        // 每个「题目区」一组，带它所在 iframe 是否可见
+    var groups = [];        // 每个「题目区」一组，带它所在 iframe 是否可见 + 来源 URL
     try {
       var r = extract(win.document);
-      if (r.count) groups.push({ vis: vis, questions: r.questions });
+      // 顶层文档的 area 给 1：父页和 iframe 里都有题时，iframe 里的才是用户在看的那套
+      if (r.count) groups.push({ vis: vis, questions: r.questions, url: r.url,
+                                 area: 1, key: qkey(r.url) });
       seen.push(win);
     } catch (e) {}
     try {
@@ -173,17 +206,16 @@
         try {
           if (!f.document) continue;
         } catch (e) { continue; }   // 跨域，进不去
-        // 切章节后学习通常把旧测验 iframe 留在 DOM 里（display:none 或 0 高度），
-        // 全抓就会把上一套题混进来 —— 这就是「做下一套就抓不好」（2026-10-28）。
-        var fvis = vis;
+        var fvis = vis, area = 0;
         try {
           var fe = f.frameElement;
           if (fe) {
-            var rect = fe.getBoundingClientRect();
             var cs = null;
             try { cs = fe.ownerDocument.defaultView.getComputedStyle(fe); } catch (e2) {}
-            fvis = vis && rect.width > 10 && rect.height > 10 &&
-                   (!cs || (cs.display !== "none" && cs.visibility !== "hidden"));
+            var hidden = cs && (cs.display === "none" || cs.visibility === "hidden" ||
+                                parseFloat(cs.opacity) === 0);
+            if (!hidden) area = frameArea(fe);
+            fvis = vis && area > 0;
           }
         } catch (e3) {}
         var sub = extractDeep(f, seen, depth + 1, fvis);
@@ -192,7 +224,23 @@
     } catch (e) {}
     // 只取可见的那批：全都不可见（页面整体在后台）时才退回全收
     var visGroups = groups.filter(function (g) { return g.vis; });
-    var use = visGroups.length ? visGroups : groups;
+    var use;
+    if (visGroups.length) {
+      // 页面上同时挂着两套不同测验（切节残留的旧 iframe）时，只留可见面积最大的
+      // 那一套，否则两套拼成一份（实测 25 题 = 18 + 7）。
+      // 父页 + iframe 属于同一套题（没有 workId 或者同一个），照旧合并。
+      var bestKey = "", bestArea = -1;
+      for (var gi = 0; gi < visGroups.length; gi++) {
+        var gk = visGroups[gi];
+        if (!gk.key) continue;
+        var ga = gk.area || 0;
+        if (ga > bestArea) { bestArea = ga; bestKey = gk.key; }
+      }
+      use = visGroups.filter(function (g) { return !g.key || g.key === bestKey; });
+      if (!use.length) use = visGroups;
+    } else {
+      use = groups;
+    }
     var acc = [];
     for (var gi = 0; gi < use.length; gi++) acc = acc.concat(use[gi].questions);
     // 按题干去重（父页和 iframe 可能重复渲染）
@@ -207,6 +255,12 @@
     for (var n = 0; n < uniq.length; n++) uniq[n].num = String(n + 1);
     return { count: uniq.length, questions: uniq,
              url: location.href.slice(0, 160), title: document.title,
+             // src = 题目所在文档的 URL（多半是 work/doHomeWorkNew?...）。切节后
+             // 学习通要过一会儿才把 iframe 换成新题，靠它判断「抓到的是不是新那套」。
+             src: (use.length && use[0].url) || "",
+             // dropped = 页面上还有几个题目区被丢掉了（切节残留的旧 iframe）。
+             // 有值说明刚才页面上确实同时挂着两套题 —— 不丢就会混着抓。
+             dropped: groups.length - use.length,
              groupList: groups, groups: groups.length, used: use.length };
   }
 
