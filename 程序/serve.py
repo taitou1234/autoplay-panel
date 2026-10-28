@@ -526,7 +526,7 @@ def course_progress_tick(force=False):
 # 思路见 文档/抓题填答案-思路备忘.md：不配 API，抓题 → 复制给网页版 DeepSeek →
 # 答案粘回来 → 程序填入 → 用户检查后提交。核心 JS 在 quiz_core.js（多策略 DOM，
 # 实测校准过再收窄）。
-_QUIZ_JS_CACHE = {"v": ""}
+_QUIZ_JS_CACHE = {"v": "", "mtime": 0.0}
 QUIZ_HINT = "chaoxing.com"
 
 # 看板服务是多线程的（ThreadingTCPServer），两个答题请求同时进来会互相踩：
@@ -548,11 +548,23 @@ def _quiz_serialized(fn):
 
 
 def _quiz_js():
-    if not _QUIZ_JS_CACHE["v"]:
-        _QUIZ_JS_CACHE["v"] = read("quiz_core.js")
-    if not _QUIZ_JS_CACHE["v"]:
+    """读 quiz_core.js，按文件修改时间失效。
+
+    以前只在进程里缓存一次：改完 quiz_core.js 不重启看板就还是跑旧脚本，
+    表现成「改了没反应 / 时好时坏」（2026-10-28 踩到）。
+    """
+    path = os.path.join(APP_DIR, "quiz_core.js")
+    try:
+        mt = os.path.getmtime(path)
+    except Exception:
+        mt = 0.0
+    if _QUIZ_JS_CACHE["v"] and _QUIZ_JS_CACHE.get("mtime") == mt:
+        return _QUIZ_JS_CACHE["v"]
+    v = read("quiz_core.js")
+    if not v:
         raise RuntimeError("quiz_core.js 不存在")
-    return _QUIZ_JS_CACHE["v"]
+    _QUIZ_JS_CACHE["v"], _QUIZ_JS_CACHE["mtime"] = v, mt
+    return v
 
 
 # Typr（纯 JS 的 TTF 解析）+ 字形映射表，注入页面后解学习通的字体反爬。

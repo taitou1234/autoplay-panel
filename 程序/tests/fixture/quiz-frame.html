@@ -9,4 +9,41 @@
   <div class="questionContent">iframe 里的第二题</div>
   <ul><li data-k="6甲">A. 甲</li><li data-k="6乙">B. 乙</li></ul>
 </div>
+
+<!-- 填空用 UEditor 富文本的题（学习通新版就是这么写的，第 16 题实测）：
+     内容藏在 iframe 里，页面上只有一个 display:none 的 textarea，
+     外加两个存答案 / 题型的 hidden input（不能当「空」数）。 -->
+<div class="questionLi" data-q="7">
+  <h3 class="mark_name">7.（填空题）富文本填空的题。</h3>
+  <div class="questionContent">富文本填空的题。</div>
+  <ul class="Zy_ulTk">
+    <div class="blankItemDiv" data-k="7blank">
+      <span class="font14 tiankong">第1空：</span>
+      <div class="edui-editor"><iframe id="ued_1"></iframe></div>
+      <textarea id="answerEditor777" style="display:none"></textarea>
+      <input type="hidden" name="tiankongsize777" value="标准答案">
+      <input type="hidden" name="answertype777" value="2">
+    </div>
+  </ul>
+</div>
+<script>
+// UEditor 的最小替身：页面靠它拿内容，直接改 iframe body 是不算的
+window.__eds = {};
+window.__edWrite = null;
+window.__edFired = 0;
+window.UE = { getEditor: function (id) {
+  if (!window.__eds[id]) {
+    window.__eds[id] = {
+      _h: "",
+      setContent: function (h) {
+        this._h = h; window.__edWrite = h;
+        var t = document.getElementById(id); if (t) t.value = h;
+      },
+      getContent: function () { return this._h; },
+      fireEvent: function () { window.__edFired++; }
+    };
+  }
+  return window.__eds[id];
+} };
+</script>
 </body></html>

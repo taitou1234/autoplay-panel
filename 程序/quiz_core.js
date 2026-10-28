@@ -50,6 +50,20 @@
     return "single";
   }
 
+  // 数一道填空题有几个空：只认真实能输入的地方。新版学习通每个空是一个
+  // .blankItemDiv（里面可能是普通 input，也可能是 UEditor 富文本）。
+  // 原来的选择器把 ul.Zy_ulTk 里存答案的 hidden input 也算成空，
+  // 一道 1 空的题报「共 2 个空」→ AI 按 2 段回 → 填的时候对不上（2026-10-28）。
+  function blankCountOf(q, strat) {
+    var n = q.querySelectorAll(".blankItemDiv").length;
+    if (n) return n;
+    var sel = strat === "questionLi"
+      ? "input[type=text], input.tkInput, textarea[id^='answerEditor'], [contenteditable=true]"
+      : "ul.Zy_ulTk input[type=text], ul.Zy_ulTk input.tkInput, input.tkInput[type=text], " +
+        "ul.Zy_ulTk textarea[id^='answerEditor'], ul.Zy_ulTk [contenteditable=true]";
+    return q.querySelectorAll(sel).length;
+  }
+
   // ---------- 结构策略 A：div.TiMu（mooc-ans 作业/测验页常见） ----------
   function stratTiMu(doc) {
     var out = [];
@@ -91,14 +105,14 @@
         }
         if (otext) options.push({ letter: letter, text: otext, el: li });
       }
-      // 填空：数输入框
-      var blanks = q.querySelectorAll("ul.Zy_ulTk input, ul.Zy_ulTk textarea, input.tkInput, textarea.tkInput");
+      // 填空：数「真正的空」（见 blankCountOf 的注释）
+      var blanks = blankCountOf(q, "TiMu");
       out.push({
         num: num || String(i + 1),
         type: type,
         stem: stem || headText,
         options: options.map(function (o) { return { letter: o.letter, text: o.text }; }),
-        blankCount: blanks.length,
+        blankCount: blanks,
         strategy: "TiMu"
       });
     }
@@ -132,7 +146,7 @@
         }
         options.push({ letter: letter, text: otext, el: lis[j] });
       }
-      out.push({ num: num, type: type, stem: stem, options: options.map(function (o) { return { letter: o.letter, text: o.text }; }), blankCount: q.querySelectorAll("input[type=text], textarea").length, strategy: "questionLi" });
+      out.push({ num: num, type: type, stem: stem, options: options.map(function (o) { return { letter: o.letter, text: o.text }; }), blankCount: blankCountOf(q, "questionLi"), strategy: "questionLi" });
     }
     return out;
   }
@@ -489,58 +503,132 @@
     return !!(box && box.checked);
   }
 
+  function escHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function fireAll(win, el) {
+    try {
+      var names = ["input", "change", "blur"];
+      for (var i = 0; i < names.length; i++) {
+        el.dispatchEvent(new win.Event(names[i], { bubbles: true }));
+      }
+    } catch (e) {}
+  }
+
+  // 写「富文本」那一类框。学习通有两条路子：
+  //   ① UEditor：页面上只剩一个 display:none 的 textarea#answerEditorXXX，真正内容
+  //      在它的 iframe 里。必须走 UE.getEditor(id).setContent() —— 直接改 iframe body
+  //      页面不认，提交时是空的（第 16 题填空就是这种，2026-10-28 实测）。
+  //   ② contenteditable div / 普通编辑 iframe。
+  function writeRich(win, unit, v) {
+    var ta = unit.querySelector("textarea[id^='answerEditor']");
+    if (ta && ta.id) {
+      try {
+        var ed = (win.UE && win.UE.getEditor) ? win.UE.getEditor(ta.id) : null;
+        if (ed && ed.setContent) {
+          ed.setContent("<p>" + escHtml(v) + "</p>");
+          try { if (ed.fireEvent) ed.fireEvent("contentChange"); } catch (e2) {}
+          return true;
+        }
+      } catch (e) {}
+    }
+    var ce = unit.querySelector("[contenteditable=true]");
+    if (ce) {
+      ce.innerHTML = "<p>" + escHtml(v) + "</p>";
+      fireAll(win, ce);
+      return true;
+    }
+    var ifs = unit.querySelectorAll("iframe");
+    for (var i = 0; i < ifs.length; i++) {
+      try {
+        var bd = ifs[i].contentDocument && ifs[i].contentDocument.body;
+        if (bd && (bd.isContentEditable || bd.getAttribute("contenteditable") === "true")) {
+          bd.innerHTML = "<p>" + escHtml(v) + "</p>";
+          fireAll(win, bd);
+          return true;
+        }
+      } catch (e3) {}
+    }
+    return false;
+  }
+
+  // 往「一个空」里写。先富文本，再普通输入框（跳过 hidden 和 UEditor 的壳 textarea）。
+  function writeBlank(win, unit, v) {
+    if (unit.querySelector("textarea[id^='answerEditor'], .edui-editor, [contenteditable=true]")) {
+      if (writeRich(win, unit, v)) return true;
+    }
+    var ins = unit.querySelectorAll("input, textarea");
+    for (var i = 0; i < ins.length; i++) {
+      var el = ins[i];
+      if (el.type === "hidden" || el.readOnly || el.disabled) continue;
+      if (el.tagName === "TEXTAREA" && /^answerEditor/.test(el.id || "")) continue;
+      try {
+        el.value = v;
+        fireAll(win, el);
+        return true;
+      } catch (e) {}
+    }
+    return false;
+  }
+
   function fillOne(q, ans) {
     var loc = findQByStem(window, q.stem, [], 0);
     if (!loc) return { num: q.num, ok: false, msg: "页面上找不到这道题（可能跨域 iframe）" };
 
     if (q.type === "blank") {
-      // 填空：答案用 | 或 ； 或 ; 分隔多空；不拆就整段填第一个空
-      var parts = ans.split(/[|｜;；]/);
-      var inputs = loc.el.querySelectorAll("ul.Zy_ulTk input, ul.Zy_ulTk textarea, input.tkInput, textarea.tkInput, input[type=text], textarea");
-      var filled = 0;
-      for (var i = 0; i < inputs.length; i++) {
-        var v = parts.length > 1 ? (parts[i] || "") : (i === 0 ? ans : "");
-        if (!v && parts.length > 1) continue;
-        try {
-          inputs[i].value = v;
-          inputs[i].dispatchEvent(new loc.win.Event("input", { bubbles: true }));
-          inputs[i].dispatchEvent(new loc.win.Event("change", { bubbles: true }));
-          inputs[i].dispatchEvent(new loc.win.Event("blur", { bubbles: true }));
-          filled++;
-        } catch (e) {}
+      // 填空：答案用 | 或 ； 或 ; 分隔多空。填空的写法有三种（普通 input /
+      // UEditor 富文本 / contenteditable），原来只认 input+textarea，
+      // 第 16 题那种 UEditor 的填空直接报「没找到输入框」（2026-10-28 实测）。
+      var parts = String(ans || "").split(/[|｜;；]/);
+      var units = loc.el.querySelectorAll(".blankItemDiv");
+      if (!units.length) units = loc.el.querySelectorAll("ul.Zy_ulTk li, ul.Zy_ulTk td");
+      if (!units.length) units = [loc.el];
+      var n = units.length, want = parts.length;
+      // 答案段数比空多：多出来的并进最后一个空，别悄悄丢掉
+      if (n > 0 && parts.length > n) {
+        parts = parts.slice(0, n - 1).concat([parts.slice(n - 1).join(" ")]);
       }
-      return { num: q.num, ok: filled > 0, msg: filled ? "已填 " + filled + " 个空，请核对" : "没找到输入框" };
+      var filled = 0;
+      for (var i = 0; i < n; i++) {
+        var v = String((parts.length > 1 ? parts[i] : (i === 0 ? ans : "")) || "").trim();
+        if (!v) continue;
+        if (writeBlank(loc.win, units[i], v)) filled++;
+      }
+      var extra = want > n ? "（答案 " + want + " 段、页面 " + n + " 个空，已并成一段）" : "";
+      return { num: q.num, ok: filled > 0,
+               msg: filled ? "已填 " + filled + "/" + n + " 个空，请核对" + extra
+                           : "没找到可写入的填空框（可能是图片题），请手填" };
     }
 
     if (q.type === "essay") {
-      // 简答题：学习通是 UEditor（iframe 里的 contenteditable），次选普通 textarea。
+      // 简答：学习通也是 UEditor（内容在 iframe 里，textarea 是 display:none 的壳）。
+      // 必须走 UE.setContent，直接改 iframe body 提交时会是空的（同填空题）。
       // 写入后务必让用户核对 —— 富文本编辑器的内部状态未必跟 DOM 同步。
-      var ifs = loc.el.querySelectorAll("iframe");
-      for (var ei = 0; ei < ifs.length; ei++) {
-        try {
-          var idoc = ifs[ei].contentDocument;
-          var bd = idoc && idoc.body;
-          if (bd && (bd.isContentEditable || bd.getAttribute("contenteditable") === "true")) {
-            // 里面已经有字（用户手改过）时覆盖要说明，否则他不知道自己改的被冲掉了
-            var hadText = (bd.innerText || "").trim().length > 0;
-            bd.focus();
-            bd.innerHTML = "<p>" + String(ans).replace(/&/g, "&amp;")
-              .replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</p>";
+      var hadText = false;
+      try {
+        var ta0 = loc.el.querySelector("textarea[id^='answerEditor']");
+        var ed0 = (ta0 && ta0.id && loc.win.UE && loc.win.UE.getEditor)
+          ? loc.win.UE.getEditor(ta0.id) : null;
+        if (ed0 && ed0.getContent) {
+          hadText = String(ed0.getContent() || "").replace(/<[^>]*>/g, "").trim().length > 0;
+        } else {
+          var ifs0 = loc.el.querySelectorAll("iframe");
+          for (var i0 = 0; i0 < ifs0.length; i0++) {
             try {
-              bd.dispatchEvent(new ifs[ei].contentWindow.Event("input", { bubbles: true }));
-            } catch (e2) {}
-            return { num: q.num, ok: true,
-                     msg: "已写入简答（富文本），务必核对" + (hadText ? "；覆盖了原来的内容" : "") };
+              var bd0 = ifs0[i0].contentDocument && ifs0[i0].contentDocument.body;
+              if (bd0 && (bd0.innerText || "").trim()) { hadText = true; break; }
+            } catch (e0) {}
           }
-        } catch (e3) {}
+        }
+      } catch (e1) {}
+      if (writeRich(loc.win, loc.el, ans)) {
+        return { num: q.num, ok: true,
+                 msg: "已写入简答，务必核对" + (hadText ? "；覆盖了原来的内容" : "") };
       }
       var eta = loc.el.querySelector("textarea");
       if (eta) {
         eta.value = ans;
-        try {
-          eta.dispatchEvent(new loc.win.Event("input", { bubbles: true }));
-          eta.dispatchEvent(new loc.win.Event("change", { bubbles: true }));
-        } catch (e4) {}
+        fireAll(loc.win, eta);
         return { num: q.num, ok: true, msg: "已写入简答，务必核对" };
       }
       return { num: q.num, ok: false, msg: "简答没找到输入框，请手动写" };

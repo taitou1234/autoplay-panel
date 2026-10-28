@@ -154,14 +154,20 @@ function run() {
 
   /* ---------- 2. 抓题 ---------- */
   var r = Q.extractDeep();
-  check("跨 iframe 抓到 6 题（4 主文档 + 2 iframe）", r.count === 6, r.count);
-  // 旧题区（负位移藏起来的上一套）不能混进来：混进来就会变成 8 题，
+  check("跨 iframe 抓到 7 题（4 主文档 + iframe 3 题）", r.count === 7, r.count);
+  // 旧题区（负位移藏起来的上一套）不能混进来：混进来就会变成 9 题，
   // 而用户拿去问 AI 得到的就是「上一套的答案」。
   var hasOld = (r.questions || []).some(function (q) {
     return String(q.stem || "").indexOf("旧题") >= 0;
   });
-  check("旧题区（残留的上一套 iframe）没有混进来", !hasOld && r.count === 6,
+  check("旧题区（残留的上一套 iframe）没有混进来", !hasOld && r.count === 7,
         { count: r.count, dropped: r.dropped });
+  // 填空的空数只能数真的空：UEditor 那道题页面上有 2 个 hidden input，
+  // 原来会报「共 2 个空」，AI 按 2 段回，填的时候对不上（第 16 题实测）。
+  var q7 = (r.questions || []).filter(function (q) { return q.num === "7"; })[0];
+  check("UEditor 填空题只算 1 个空（hidden input 不算）",
+        q7 && q7.type === "blank" && q7.blankCount === 1,
+        q7 && [q7.type, q7.blankCount]);
   var byNum = {};
   (r.questions || []).forEach(function (q) { byNum[q.num] = q; });
   check("第1题识别为单选", byNum["1"] && byNum["1"].type === "single", byNum["1"] && byNum["1"].type);
@@ -181,8 +187,12 @@ function run() {
   check("多空填空有提示", /共 2 个空/.test(txt));
 
   /* ---------- 4. 填入 ---------- */
-  var f = Q.fill("1.B 2.ACD 3.错 4.线粒体|细胞质 5.A 6.B");
-  check("6 题全部填入", f.filled === 6, { filled: f.filled, count: f.count, results: f.results });
+  var f = Q.fill("1.B 2.ACD 3.错 4.线粒体|细胞质 5.A 6.B 7.甲");
+  check("7 题全部填入", f.filled === 7, { filled: f.filled, count: f.count, results: f.results });
+  // UEditor 那道：必须走 UE.setContent 写进去（直接改 iframe body 页面不认）
+  var fw = document.getElementById("fr").contentWindow;
+  check("UEditor 填空题写进了编辑器", /甲/.test(String(fw.__edWrite || "")),
+        { write: fw.__edWrite, fired: fw.__edFired });
   var got = window.__clicks.slice().sort().join(",");
   check("点中的选项正确（1B 2A2C2D 3错 + iframe 两道）",
         got === ["1B", "2A", "2C", "2D", "3错", "5甲", "6乙"].sort().join(","), got);
@@ -248,6 +258,43 @@ FRAME = r"""<!doctype html><html><head><meta charset="utf-8"></head><body>
   <div class="questionContent">iframe 里的第二题</div>
   <ul><li data-k="6甲">A. 甲</li><li data-k="6乙">B. 乙</li></ul>
 </div>
+
+<!-- 填空用 UEditor 富文本的题（学习通新版就是这么写的，第 16 题实测）：
+     内容藏在 iframe 里，页面上只有一个 display:none 的 textarea，
+     外加两个存答案 / 题型的 hidden input（不能当「空」数）。 -->
+<div class="questionLi" data-q="7">
+  <h3 class="mark_name">7.（填空题）富文本填空的题。</h3>
+  <div class="questionContent">富文本填空的题。</div>
+  <ul class="Zy_ulTk">
+    <div class="blankItemDiv" data-k="7blank">
+      <span class="font14 tiankong">第1空：</span>
+      <div class="edui-editor"><iframe id="ued_1"></iframe></div>
+      <textarea id="answerEditor777" style="display:none"></textarea>
+      <input type="hidden" name="tiankongsize777" value="标准答案">
+      <input type="hidden" name="answertype777" value="2">
+    </div>
+  </ul>
+</div>
+<script>
+// UEditor 的最小替身：页面靠它拿内容，直接改 iframe body 是不算的
+window.__eds = {};
+window.__edWrite = null;
+window.__edFired = 0;
+window.UE = { getEditor: function (id) {
+  if (!window.__eds[id]) {
+    window.__eds[id] = {
+      _h: "",
+      setContent: function (h) {
+        this._h = h; window.__edWrite = h;
+        var t = document.getElementById(id); if (t) t.value = h;
+      },
+      getContent: function () { return this._h; },
+      fireEvent: function () { window.__edFired++; }
+    };
+  }
+  return window.__eds[id];
+} };
+</script>
 </body></html>
 """
 
