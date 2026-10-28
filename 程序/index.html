@@ -1278,7 +1278,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.27</span>
+    <span class="ver" id="verTag" title="版本">v1.9.28</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -3364,7 +3364,7 @@ async function openQuizItem(name, btn){
       const d = new Date();
       const hhmm = [d.getHours(), d.getMinutes()].map(n=>('0'+n).slice(-2)).join(':');
       setStep('qs1', 'done', '已抓到 ' + r.count + ' 题 · ' + hhmm);
-      setStep('qs2', 'active');
+      setStep('qs2', 'active', '把答案贴回来');   // 标题要改回来，别留着上次的「已填 18/18」
       setStep('qs3', 'idle');      // 新一套题，第 3 步的提醒不该还亮着
       // 连续做下一套题：上一套的答案和逐题结果必须清掉。留着的话，新题的题号
       // 会跟旧答案对上号，一点「填入答案」就把上一套的答案填进这一套（2026-10-28）。
@@ -3416,6 +3416,9 @@ async function openQuizItem(name, btn){
     const btn = (ev && ev.currentTarget) || manualBtn;
     if (btn) btn.disabled = true;
     setStat(grabStat, '正在读剪贴板…');
+    // 先清空预览：被拒（剪贴板里是答案）时不能还留着上一套的题目，看着像成功
+    preview.textContent = '';
+    preview.hidden = true;
     const slow = setTimeout(()=>{
       if (btn && btn.disabled) setStat(grabStat, '还在读…剪贴板内容太大时会慢一点');
     }, 3000);
@@ -3429,7 +3432,7 @@ async function openQuizItem(name, btn){
       const d = new Date();
       const hm = [d.getHours(), d.getMinutes()].map(n=>('0'+n).slice(-2)).join(':');
       setStep('qs1', 'done', '手动模式 · ' + hm);
-      setStep('qs2', 'active');
+      setStep('qs2', 'active', '把答案贴回来');   // 标题要改回来，别留着上次的「已填 18/18」
       setStep('qs3', 'idle');
       // 换下一套题时，上一套的答案与逐题结果一并清掉（否则会填串题）
       const hadAns = (ansEl.value || '').trim().length > 0;
@@ -3458,7 +3461,7 @@ async function openQuizItem(name, btn){
     qs2Head.style.cursor = 'pointer';
     qs2Head.onclick = ()=>{
       const e = document.getElementById('qs2');
-      if (e && e.dataset.state === 'idle') setStep('qs2', 'active');
+      if (e && e.dataset.state === 'idle') setStep('qs2', 'active', '把答案贴回来');
     };
   }
   /* 手动粘贴：把系统剪贴板里的内容直接灌进答案框（省得先点框再按 Cmd+V） */
@@ -3948,7 +3951,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.27';
+const VER = '1.9.28';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

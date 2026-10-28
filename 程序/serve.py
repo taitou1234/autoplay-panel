@@ -956,6 +956,24 @@ def _strip_guide(text):
     return t
 
 
+def _looks_like_answer_text(text):
+    """剪贴板里装的到底是题目还是答案。
+
+    抓题和复制答案共用剪贴板，用户换下一套时手一抖就把上一套的答案当题目包一遍，
+    结果发给 AI 的是「下面是测验题：1.B 2.A 3.B」—— AI 只能胡答（2026-10-28 实测）。
+    判据：有多行「题号 + 纯字母 / 对错」且没有题干文字。
+    """
+    import re
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    numbered = [ln for ln in lines if re.match(r"^\d{1,3}\s*[.、．:：)）]", ln)]
+    if len(numbered) < 2:
+        return False
+    pat = re.compile(r"^\d{1,3}\s*[.、．:：)）]\s*"
+                     r"([A-Za-z]{1,6}|对|错|正确|错误|√|×|T|F)\s*$")
+    hit = sum(1 for ln in numbered if pat.match(ln))
+    return hit >= len(numbered) * 0.6
+
+
 @_quiz_serialized
 def quiz_wrap_clip():
     """手动模式：剪贴板里已经是用户自己复制的题目 → 加上格式要求再写回剪贴板。
@@ -966,6 +984,10 @@ def quiz_wrap_clip():
     body = _strip_guide(raw)
     if not body.strip():
         return {"ok": False, "msg": "剪贴板里只有格式说明、没有题目 —— 先去浏览器复制题目"}
+    # 是答案就不是题目：不能包，更不能写回剪贴板（会把用户下一步要粘的答案冲掉）
+    if _looks_like_answer_text(body):
+        return {"ok": False, "is_answer": True,
+                "msg": "剪贴板里是答案（1.B 2.A 这种），不是题目 —— 先回浏览器复制题目，或直接用「抓题并复制」"}
     if len(body) > 40000:
         body = body[:40000]
     full = _quiz_guide() + body
