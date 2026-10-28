@@ -1278,7 +1278,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.28</span>
+    <span class="ver" id="verTag" title="版本">v1.9.29</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -1386,7 +1386,10 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
           <div class="qs" id="qs1" data-state="active">
             <div class="qs-h"><i class="n">1</i><span class="qs-t">抓题并复制</span>
               <span class="qstat" id="quizGrabStat"></span>
-              <!-- 抓完题这一步会折叠起来，手动入口不能跟着消失，所以在标题行留一个 -->
+              <!-- 抓完题（或用手动模式）这一步会折叠，主体按钮跟着消失，用户以为
+                   「压根没有抓题按钮」（2026-10-28 反馈）。所以标题行常驻一个「抓题」，
+                   「手动粘题目」只在它旁边兜底。 -->
+              <button class="qmini qs-act" id="quizGrabTop" type="button">抓题</button>
               <button class="qmini qs-act" id="quizManualTop" type="button">手动粘题目</button></div>
             <div class="qs-b">
               <p class="qhint">浏览器停在<b>题目页</b>点「抓题并复制」；抓不到就自己选中题目复制，再点「手动粘题目」</p>
@@ -3313,7 +3316,7 @@ async function openQuizItem(name, btn){
 
 /* ---------- 答题助手：抓题复制 / 粘答案填入 ---------- */
 (function(){
-  const grabBtn = $('#quizGrab'), grabStat = $('#quizGrabStat'),
+  const grabBtn = $('#quizGrab'), grabTop = $('#quizGrabTop'), grabStat = $('#quizGrabStat'),
         preview = $('#quizPreview'), ansEl = $('#quizAnswers'),
         fillBtn = $('#quizFill'), fillStat = $('#quizFillStat'),
         pasteBtn = $('#quizPaste'), clearBtn = $('#quizClear'),
@@ -3342,8 +3345,9 @@ async function openQuizItem(name, btn){
       if (t) t.textContent = title;
     }
   };
-  grabBtn.onclick = async ()=>{
+  const doGrab = async ()=>{
     grabBtn.disabled = true;
+    if (grabTop) grabTop.disabled = true;
     setStat(grabStat, '正在抓题…');
     preview.textContent = '';      // 先清空：否则内容没变时会以为抓的还是上一套
     preview.hidden = true;
@@ -3408,8 +3412,12 @@ async function openQuizItem(name, btn){
     }finally{
       clearTimeout(slow);
       grabBtn.disabled = false;
+      if (grabTop) grabTop.disabled = false;
     }
   };
+  grabBtn.onclick = doGrab;
+  // 折叠后主体按钮会消失，标题行这个「抓题」是常驻入口（同一段逻辑）
+  if (grabTop) grabTop.onclick = doGrab;
   /* 手动粘题目：抓不到题时，用户自己选中复制题目，这里给剪贴板加上格式要求。
      两个入口（展开态的大按钮 + 折叠态标题行的小按钮）走同一段逻辑。 */
   const doManual = async (ev)=>{
@@ -3951,7 +3959,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.28';
+const VER = '1.9.29';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
