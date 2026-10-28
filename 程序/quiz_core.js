@@ -398,6 +398,16 @@
     return null;
   }
 
+  // 选项是否已被选中：学习通给选中的 li 加 answerBg / check_answer 之类的类，
+  // 有的版本用内部 radio/checkbox。重复填答案时不能再点 —— 多选连点两次会取消。
+  function isPicked(el) {
+    if (!el) return false;
+    if (/check_answer|answerBg|checked|active|selected/i.test(el.className || "")) return true;
+    var box = null;
+    try { box = el.querySelector("input[type=radio],input[type=checkbox]"); } catch (e) {}
+    return !!(box && box.checked);
+  }
+
   function fillOne(q, ans) {
     var loc = findQByStem(window, q.stem, [], 0);
     if (!loc) return { num: q.num, ok: false, msg: "页面上找不到这道题（可能跨域 iframe）" };
@@ -465,8 +475,10 @@
         var t = dec(txt(lis[j]));
         if ((want === "对" && /^(对|正确|√|T)/i.test(t.replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, ""))) ||
             (want === "错" && /^(错|错误|×|F)/i.test(t.replace(/^[A-ZＡ-Ｚ]\s*[.、．]?\s*/, "")))) {
-          lis[j].click();
-          return { num: q.num, ok: true, msg: "已选「" + want + "」" };
+          // 已经选着就别再点：连点两次会把判断题的选中态取消掉
+          var already = isPicked(lis[j]);
+          if (!already) lis[j].click();
+          return { num: q.num, ok: true, msg: "已选「" + want + "」" + (already ? "（本来已选）" : "") };
         }
       }
       return { num: q.num, ok: false, msg: "找不到「" + want + "」选项" };
@@ -477,20 +489,27 @@
     if (!letters.length) return { num: q.num, ok: false, msg: "答案里没有选项字母：" + ans };
     var opts = loc.el.querySelectorAll("ul.Zy_ulTop li, ul.Zy_ulBottom li, li");
     var clicked = [];
+    var extra = [];     // 页面上已经选着、但这次答案里没有的选项
     for (var k = 0; k < opts.length; k++) {
       var ot = dec(txt(opts[k]));
       var lm = ot.match(/^([A-ZＡ-Ｚ])\s*[.、．]?/);
       var lt = lm ? lm[1].toUpperCase() : "";
-      if (lt && letters.indexOf(lt) >= 0) {
+      if (!lt) continue;
+      if (letters.indexOf(lt) >= 0) {
         // 已选中就不重复点（多选会取消）
-        if (!/check_answer|answerBg|active|selected/i.test(opts[k].className)) {
-          opts[k].click();
-        }
+        if (!isPicked(opts[k])) opts[k].click();
         clicked.push(lt);
+      } else if (isPicked(opts[k])) {
+        // 不自动取消：拿不准点击是不是 toggle，乱点可能全反。只提示，让用户自己改。
+        extra.push(lt);
       }
     }
     var missing = letters.filter(function (c) { return clicked.indexOf(c) < 0; });
-    return { num: q.num, ok: clicked.length > 0, msg: clicked.length ? "已选 " + clicked.join("") + (missing.length ? "，缺 " + missing.join("") : "") : "一个选项都没点上" };
+    var msg = clicked.length
+      ? ("已选 " + clicked.join("") + (missing.length ? "，缺 " + missing.join("") : "")
+         + (extra.length ? "；页面上还多选了 " + extra.join("") + "，请手动取消" : ""))
+      : "一个选项都没点上";
+    return { num: q.num, ok: clicked.length > 0, msg: msg };
   }
 
   window.__CX_QUIZ = { extract: extract, extractDeep: extractDeep, format: format,

@@ -529,6 +529,19 @@ def course_progress_tick(force=False):
 _QUIZ_JS_CACHE = {"v": ""}
 QUIZ_HINT = "chaoxing.com"
 
+# 看板服务是多线程的（ThreadingTCPServer），两个答题请求同时进来会互相踩：
+# 都要 delete 页面上的 __CX_QUIZ 再重新注入，先注入的会被后一个删掉。
+# 答题相关接口一律串行，反正用户不可能同时点两个按钮。
+_QUIZ_LOCK = threading.Lock()
+
+
+def _quiz_serialized(fn):
+    def wrap(*a, **kw):
+        with _QUIZ_LOCK:
+            return fn(*a, **kw)
+    wrap.__name__ = getattr(fn, "__name__", "quiz_fn")
+    return wrap
+
 
 def _quiz_js():
     if not _QUIZ_JS_CACHE["v"]:
@@ -769,6 +782,7 @@ def _refind_section(conn, tab, name):
         return None
 
 
+@_quiz_serialized
 def quiz_open(name):
     """看板上点「打开」：在浏览器里点开那一节（章节测验/作业），省得自己去翻目录。"""
     name = str(name or "").strip()
@@ -892,6 +906,7 @@ def _strip_guide(text):
     return t
 
 
+@_quiz_serialized
 def quiz_wrap_clip():
     """手动模式：剪贴板里已经是用户自己复制的题目 → 加上格式要求再写回剪贴板。
     抓题失败（选择器没命中、页面特殊）时靠这个兜底，流程不用断。"""
@@ -909,10 +924,24 @@ def quiz_wrap_clip():
             "msg": "已加上格式要求" if clipped else "写剪贴板失败，手动复制下面文本"}
 
 
+def _pause_driver_quietly():
+    """答题期间让自动刷课停下：驱动遇到测验会当成「无视频任务」标记失败并切到
+    下一节，直接把正在做的页面抢走。只有它真在干活时才写暂停，否则会把下次
+    启动也弄成暂停态。"""
+    try:
+        if _driver_running():
+            return bool(write_control("pause"))
+    except Exception:
+        pass
+    return False
+
+
+@_quiz_serialized
 def quiz_extract():
     """抓题 → 解字体反爬 → 格式化 → 复制剪贴板。返回 dict。"""
-    # 一次 evaluate 同时拿结构化结果、格式化文本和字体 CSS：多次抓题会多扫一遍 DOM，
-    # 动态加载时两边还可能对不上（2026-10-27）。
+    paused = _pause_driver_quietly()
+    # 一次 evaluate 同时拿结构化结果、格式化文本和字体 CSS：多次抓题会多扫一遍
+    # DOM，动态加载时两边还可能对不上（2026-10-27）。
     url, raw = _quiz_eval(
         "(function(){var f=__CX_QUIZ.fontCSS();var r=__CX_QUIZ.extractDeep();"
         "return JSON.stringify({res:r,text:__CX_QUIZ.format(r),hasf:!!f,"
@@ -959,13 +988,15 @@ def quiz_extract():
             "body": text,
             "clipped": clipped, "types": types,
             "font_fixed": bool(fmap), "font_miss": font_miss,
-            "font_broken": font_broken}
+            "font_broken": font_broken, "driver_paused": paused}
 
 
+@_quiz_serialized
 def quiz_fill(answers):
     """把「1.B 2.ACD 3.对」这种文本填进页面。返回每题结果。"""
     if not isinstance(answers, str) or not answers.strip():
         return {"ok": False, "msg": "答案内容是空的"}
+    paused = _pause_driver_quietly()
     # 选项文字可能是混淆字（判断题的「对/错」也会），把码位→真字表一起带进去，
     # 否则点不到选项。找 DOM 元素仍用页面原文。
     try:
@@ -980,6 +1011,7 @@ def quiz_fill(answers):
     res = json.loads(raw)
     res["ok"] = True
     res["url"] = url
+    res["driver_paused"] = paused
     return res
 
 

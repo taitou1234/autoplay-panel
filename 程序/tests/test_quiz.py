@@ -94,7 +94,23 @@ window.__submitted = 0;
 document.getElementById("submitBtn").addEventListener("click", function(){ window.__submitted++; });
 function hookClicks(win) {
   [].slice.call(win.document.querySelectorAll("li")).forEach(function (li) {
-    li.addEventListener("click", function () { window.__clicks.push(li.getAttribute("data-k") || "?"); });
+    li.addEventListener("click", function () {
+      window.__clicks.push(li.getAttribute("data-k") || "?");
+      // 模拟学习通：点一下选中（加 answerBg），再点一下取消。
+      // 单选 / 判断题同一组内互斥（选新的自动取消旧的），多选题可多选。
+      var box = li.closest(".TiMu,.questionLi");
+      var single = box && /判断|单选/.test(box.innerText || "");
+      if (single) {
+        [].slice.call(li.parentNode.children).forEach(function (sib) {
+          sib.className = String(sib.className || "").replace(/\s*answerBg/g, "");
+        });
+      }
+      if (/(^|\s)answerBg(\s|$)/.test(li.className)) {
+        li.className = li.className.replace(/\s*answerBg/g, "");
+      } else {
+        li.className = li.className + " answerBg";
+      }
+    });
   });
 }
 document.getElementById("fr").addEventListener("load", function () {
@@ -165,6 +181,33 @@ function run() {
   var f5 = Q.fill("1.B 2.AC 3.B");
   var j5 = (f5.results || []).filter(function (x) { return x.num === "3"; })[0];
   check("判断题回 B 认成「错」", j5 && j5.ok && /错/.test(j5.msg || ""), j5);
+
+  /* ---------- 7. 连续用：同一份答案填两次不能把选项点掉 ---------- */
+  // 用户会反复点「填入答案」，第二次若还去点已选中的 li，多选题会把选项取消、
+  // 判断题会把选中态点没（学习通点击是 toggle）。
+  Q.fill("1.B 2.AC 3.对");
+  var before = window.__clicks.length;
+  var again = Q.fill("1.B 2.AC 3.对");
+  var added = window.__clicks.length - before;
+  check("连填两次：第二次一次都不点", added === 0, {added: added});
+  // 页面有 6 题、这份答案只有 3 题，4-6 会报「没有这道题的答案」，只看前 3 题
+  var first3 = (again.results || []).filter(function (x) { return "123".indexOf(x.num) >= 0; });
+  check("连填两次：前 3 题仍报成功", first3.length === 3 && first3.every(function (x) { return x.ok; }),
+        first3);
+  var stillOn = [].slice.call(document.querySelectorAll("li.answerBg")).map(function (li) {
+    return li.getAttribute("data-k");
+  });
+  // 2D 是前面「2.ACD」那次留下的：多选不自动反选（见下一条断言），这里只要确认
+  // 这次填的 4 个没被第二次点击取消掉。
+  var keep = ["1B", "2A", "2C", "3对"].every(function (k) { return stillOn.indexOf(k) >= 0; });
+  check("连填两次：选中态没被点掉", keep, stillOn.sort());
+  check("没有点提交按钮（连填两次后）", window.__submitted === 0, window.__submitted);
+
+  /* ---------- 8. 多选：页面上多选的项要提示，不能悄悄留着 ---------- */
+  Q.fill("2.ABC");                       // 先多选 A B C
+  var f6 = Q.fill("2.A");                // 再把答案改成只有 A
+  var m2 = (f6.results || []).filter(function (x) { return x.num === "2"; })[0];
+  check("多选答案变少时提示「还多选了」", m2 && /多选/.test(m2.msg || ""), m2);
 
   out.push("DONE");
   document.getElementById("out").textContent = out.join("\n");
