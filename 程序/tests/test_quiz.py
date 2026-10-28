@@ -158,6 +158,14 @@ function run() {
   var j3 = (f2.results || []).filter(function (x) { return x.num === "3"; })[0];
   check("「不正确」判成错，不判成对", j3 && /错/.test(j3.msg || ""), j3);
 
+  /* ---------- 6. 判断题回字母（AI 常这么答） ---------- */
+  var f4 = Q.fill("1.B 2.AC 3.A");
+  var j4 = (f4.results || []).filter(function (x) { return x.num === "3"; })[0];
+  check("判断题回 A 认成「对」", j4 && j4.ok && /对/.test(j4.msg || ""), j4);
+  var f5 = Q.fill("1.B 2.AC 3.B");
+  var j5 = (f5.results || []).filter(function (x) { return x.num === "3"; })[0];
+  check("判断题回 B 认成「错」", j5 && j5.ok && /错/.test(j5.msg || ""), j5);
+
   out.push("DONE");
   document.getElementById("out").textContent = out.join("\n");
 }

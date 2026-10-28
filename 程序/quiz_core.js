@@ -416,8 +416,11 @@
 
     if (q.type === "judge") {
       // 先认「错」再认「对」：原来正则在前面，「不正确 / 不对」会被当成「对」。
-      var want = (/错|不正确|不对|×|✗|F/i.test(ans)) ? "错"
-        : (/对|正确|√|T/i.test(ans)) ? "对" : "";
+      // 另外 AI 常把判断题回成字母（11.A 12.B），学习通约定 A=对、B=错，也要认。
+      var js1 = String(ans || "").toUpperCase();
+      var want = (/错|不正确|不对|×|✗|F/i.test(js1)) ? "错"
+        : (/对|正确|√|T/i.test(js1)) ? "对" : "";
+      if (!want && /^[AB]$/.test(js1)) want = (js1 === "A") ? "对" : "错";
       if (!want) return { num: q.num, ok: false, msg: "判断题答案认不出：" + ans };
       var lis = loc.el.querySelectorAll("ul.Zy_ulTop li, ul.Zy_ulBottom li, li");
       for (var j = 0; j < lis.length; j++) {
