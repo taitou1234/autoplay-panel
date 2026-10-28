@@ -680,7 +680,7 @@ def quiz_extract():
     # 动态加载时两边还可能对不上（2026-10-27）。
     url, raw = _quiz_eval(
         "(function(){var f=__CX_QUIZ.fontCSS();var r=__CX_QUIZ.extractDeep();"
-        "return JSON.stringify({res:r,text:__CX_QUIZ.format(r),"
+        "return JSON.stringify({res:r,text:__CX_QUIZ.format(r),hasf:!!f,"
         "fm:__CX_QUIZ.fontMap(f)});})()",
         skip_empty=True)
     data = json.loads(raw)
@@ -695,6 +695,9 @@ def quiz_extract():
     fm = data.get("fm") or {}
     fmap = fm.get("m") or {}
     font_miss = int(fm.get("miss") or 0)
+    # 页面上有加密字体、却一个字都没解出来 → 多半是字体表没带上（打包漏文件），
+    # 这种情况必须明确告诉用户，不能把乱码当正常结果复制出去。
+    font_broken = bool(data.get("hasf")) and not fmap
     if fmap:
         def _dec(s):
             return "".join(fmap.get("%04X" % ord(c), c) for c in (s or ""))
@@ -717,7 +720,8 @@ def quiz_extract():
     return {"ok": True, "url": url, "count": res.get("count"),
             "questions": res.get("questions"), "text": full,
             "clipped": clipped, "types": types,
-            "font_fixed": bool(fmap), "font_miss": font_miss}
+            "font_fixed": bool(fmap), "font_miss": font_miss,
+            "font_broken": font_broken}
 
 
 def quiz_fill(answers):

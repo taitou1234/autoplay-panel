@@ -92,9 +92,16 @@ def git_commit(new, note):
         return
     sh(["git", "add", "-A"], check=False)
     msg = "v%s: %s" % (new, note or "更新")
-    r = sh(["git", "commit", "-m", msg], check=False)
-    if "nothing to commit" in (r or ""):
-        print("[bump] 没有文件变化，跳过提交")
+    # 原来只用 check=False 拿 stdout，提交真失败（索引锁、钩子报错…）会静默跳过，
+    # 结果版本号和 tag 都打了、文件却没提交。这里把失败明确打出来（2026-10-27）。
+    p = subprocess.run(["git", "commit", "-m", msg], cwd=ROOT,
+                       capture_output=True, text=True)
+    out = ((p.stdout or "") + (p.stderr or "")).strip()
+    if p.returncode != 0:
+        if "nothing to commit" in out:
+            print("[bump] 没有文件变化，跳过提交")
+        else:
+            print("[bump] 提交失败，改动还在工作区：%s" % out.splitlines()[-1][:160])
         return
     sh(["git", "tag", "-f", "v" + new], check=False)
     print("[bump] 已提交并打标签 v%s" % new)

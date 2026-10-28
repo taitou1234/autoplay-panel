@@ -9,6 +9,10 @@ a = Analysis(
         ('index.html', '.'),
         ('inject.js', '.'),
         ('inject_chx.js', '.'),
+        # 答题助手：抓题脚本 + 字形映射表。漏了这两个，exe 版答题功能直接哑火
+        # （源码跑没事，一打包就缺文件 —— 2026-10-28 补）。
+        ('quiz_core.js', '.'),
+        ('fonts', 'fonts'),
     ],
     hiddenimports=['driver', 'serve', 'sysplat', 'cdp', 'cleanup',
                    'platforms', 'platforms.uooc', 'platforms.chaoxing'],
