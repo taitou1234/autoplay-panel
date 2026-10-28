@@ -597,7 +597,7 @@ def _copy_to_clipboard(text):
         return False
 
 
-def _quiz_eval(expression, timeout=20, skip_empty=False):
+def _quiz_eval(expression, timeout=8, skip_empty=False):
     """在学习通标签页里执行一段 JS（自动带上 quiz_core.js），返回 (页签url, 结果串)。
 
     多个学习通标签时逐个试：答题页（work/exam/mooc-ans）优先，其余按可见性排。
@@ -631,9 +631,14 @@ def _quiz_eval(expression, timeout=20, skip_empty=False):
     tabs.sort(key=lambda t: (_score(t.get("url")),
                              0 if (t.get("url") or "").startswith("http") else 1,
                              t.get("url") or ""))
+    # 只试最像的 3 个：每个卡住要等满 timeout，试太多会让用户干等半分钟。
+    tabs = tabs[:3]
     last_err = ""
+    tried = []          # 试过哪些标签页：失败时告诉用户在看哪，比自己猜快
     core = _quiz_js()
     for t in tabs:
+        u_raw = t.get("url") or ""
+        tried.append(re.sub(r"^https?://", "", u_raw).split("?")[0][:46])
         c = None
         try:
             c = cdp.connect(t["webSocketDebuggerUrl"])
@@ -671,7 +676,8 @@ def _quiz_eval(expression, timeout=20, skip_empty=False):
                     c.ws.close()
                 except Exception:
                     pass
-    raise RuntimeError("学习通标签页都试过了，没拿到结果：" + (last_err or "未知原因"))
+    detail = ("；试过：" + " / ".join(tried[:4])) if tried else ""
+    raise RuntimeError("学习通标签页都试过了，没拿到结果：" + (last_err or "未知原因") + detail)
 
 
 def _open_section_js(name):

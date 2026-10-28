@@ -1274,7 +1274,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.15</span>
+    <span class="ver" id="verTag" title="版本">v1.9.16</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -3315,6 +3315,17 @@ async function openQuizItem(name, btn){
         pasteBtn = $('#quizPaste'), clearBtn = $('#quizClear'),
         manualBtn = $('#quizManual'), result = $('#quizResult');
   if (!grabBtn) return;
+  // 学习通页面偶尔会卡住不回话，fetch 就一直挂着，界面停在「正在抓题…」像个死机。
+  // 统一加超时：到点主动中断并给明确提示，用户知道该刷新学习通页面而不是干等。
+  const fetchT = (url, opt, ms)=>{
+    const ctl = new AbortController();
+    const timer = setTimeout(()=>ctl.abort(), ms || 25000);
+    return fetch(url, Object.assign({}, opt || {}, {signal: ctl.signal}))
+      .finally(()=>clearTimeout(timer));
+  };
+  const errText = (e)=> (e && e.name === 'AbortError')
+    ? '超时了：学习通页面没响应，刷新一下那个页面再点'
+    : ('请求失败：' + (e && e.message || e));
   const setStat = (el, txt, cls)=>{
     el.textContent = txt; el.className = 'qstat' + (cls ? ' ' + cls : '');
   };
@@ -3332,8 +3343,12 @@ async function openQuizItem(name, btn){
     setStat(grabStat, '正在抓题…');
     preview.textContent = '';      // 先清空：否则内容没变时会以为抓的还是上一套
     preview.hidden = true;
+    // 页面卡住时前端会安静等好几秒，看着像死机 —— 3 秒后给一句「还在抓」。
+    const slow = setTimeout(()=>{
+      if (grabBtn.disabled) setStat(grabStat, '还在抓…学习通页面没响应的话最多等 25 秒');
+    }, 3000);
     try{
-      const r = await fetch('/quiz/extract').then(x=>x.json());
+      const r = await fetchT('/quiz/extract', null, 25000).then(x=>x.json());
       if (!r.ok){
         setStat(grabStat, r.msg || '没抓到题', 'err');
         return;
@@ -3357,8 +3372,9 @@ async function openQuizItem(name, btn){
       preview.hidden = false;
       preview.scrollTop = 0;       // 显出来之后再归零（hidden 时设无效）
     }catch(e){
-      setStat(grabStat, '请求失败：' + (e && e.message || e), 'err');
+      setStat(grabStat, errText(e), 'err');
     }finally{
+      clearTimeout(slow);
       grabBtn.disabled = false;
     }
   };
@@ -3368,8 +3384,11 @@ async function openQuizItem(name, btn){
     const btn = (ev && ev.currentTarget) || manualBtn;
     if (btn) btn.disabled = true;
     setStat(grabStat, '正在读剪贴板…');
+    const slow = setTimeout(()=>{
+      if (btn && btn.disabled) setStat(grabStat, '还在读…剪贴板内容太大时会慢一点');
+    }, 3000);
     try{
-      const r = await fetch('/quiz/wrap').then(x=>x.json());
+      const r = await fetchT('/quiz/wrap', null, 25000).then(x=>x.json());
       if (!r.ok){ setStat(grabStat, r.msg || '没读到剪贴板', 'err'); return; }
       preview.textContent = r.text || '';
       preview.hidden = false;
@@ -3381,8 +3400,9 @@ async function openQuizItem(name, btn){
       setStat(grabStat, (r.msg || '已加上格式要求') + (r.clipped ? ' · 已复制' : ''),
         r.clipped ? 'ok' : 'err');
     }catch(e){
-      setStat(grabStat, '失败：' + (e && e.message || e), 'err');
+      setStat(grabStat, errText(e), 'err');
     }finally{
+      clearTimeout(slow);
       if (btn) btn.disabled = false;
     }
   };
@@ -3400,14 +3420,14 @@ async function openQuizItem(name, btn){
   if (pasteBtn) pasteBtn.onclick = async ()=>{
     pasteBtn.disabled = true;
     try{
-      const r = await fetch('/clipboard').then(x=>x.json());
+      const r = await fetchT('/clipboard', null, 8000).then(x=>x.json());
       if (!r.ok){ setStat(fillStat, r.msg || '读不到剪贴板', 'err'); return; }
       if (!r.text){ setStat(fillStat, '剪贴板是空的', 'err'); return; }
       ansEl.value = r.text;
       ansEl.focus();
       setStat(fillStat, '已粘入 ' + r.len + ' 字');
     }catch(e){
-      setStat(fillStat, '读剪贴板失败：' + (e && e.message || e), 'err');
+      setStat(fillStat, errText(e), 'err');
     }finally{
       pasteBtn.disabled = false;
     }
@@ -3434,9 +3454,9 @@ async function openQuizItem(name, btn){
     setStat(fillStat, '正在填入…');
     result.hidden = true;
     try{
-      const r = await fetch('/quiz/fill', {method:'POST',
+      const r = await fetchT('/quiz/fill', {method:'POST',
         headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({answers})}).then(x=>x.json());
+        body: JSON.stringify({answers})}, 25000).then(x=>x.json());
       if (!r.ok){ setStat(fillStat, r.msg || '填入失败', 'err'); return; }
       result.innerHTML = '';
       (r.results || []).forEach(x=>{
@@ -3457,7 +3477,7 @@ async function openQuizItem(name, btn){
         : '有 ' + (count - filled) + ' 题没填上，看下面',
         filled >= count ? 'ok' : 'err');
     }catch(e){
-      setStat(fillStat, '请求失败：' + (e && e.message || e), 'err');
+      setStat(fillStat, errText(e), 'err');
     }finally{
       fillBtn.disabled = false;
     }
@@ -3857,7 +3877,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.15';
+const VER = '1.9.16';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
