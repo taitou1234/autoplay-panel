@@ -1261,7 +1261,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.9</span>
+    <span class="ver" id="verTag" title="版本">v1.9.10</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -3305,6 +3305,7 @@ async function openQuizItem(name, btn){
   grabBtn.onclick = async ()=>{
     grabBtn.disabled = true;
     setStat(grabStat, '正在抓题…');
+    preview.textContent = '';      // 先清空：否则内容没变时会以为抓的还是上一套
     preview.hidden = true;
     try{
       const r = await fetch('/quiz/extract').then(x=>x.json());
@@ -3316,7 +3317,9 @@ async function openQuizItem(name, btn){
       const parts = Object.entries(r.types || {}).map(([k,v])=>(tnames[k]||k)+' '+v);
       const miss = r.font_miss || 0;
       const broken = !!r.font_broken;
-      setStep('qs1', 'done', '已抓到 ' + r.count + ' 题');
+      const d = new Date();
+      const hhmm = [d.getHours(), d.getMinutes()].map(n=>('0'+n).slice(-2)).join(':');
+      setStep('qs1', 'done', '已抓到 ' + r.count + ' 题 · ' + hhmm);
       setStep('qs2', 'active');
       if (broken){
         setStat(grabStat, '字形表没加载，题目是乱码', 'err');
@@ -3327,6 +3330,7 @@ async function openQuizItem(name, btn){
       }
       preview.textContent = r.text || '';
       preview.hidden = false;
+      preview.scrollTop = 0;       // 显出来之后再归零（hidden 时设无效）
     }catch(e){
       setStat(grabStat, '请求失败：' + (e && e.message || e), 'err');
     }finally{
@@ -3763,7 +3767,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.9';
+const VER = '1.9.10';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
