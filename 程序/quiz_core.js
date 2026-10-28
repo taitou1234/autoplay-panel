@@ -414,6 +414,37 @@
       return { num: q.num, ok: filled > 0, msg: filled ? "已填 " + filled + " 个空，请核对" : "没找到输入框" };
     }
 
+    if (q.type === "essay") {
+      // 简答题：学习通是 UEditor（iframe 里的 contenteditable），次选普通 textarea。
+      // 写入后务必让用户核对 —— 富文本编辑器的内部状态未必跟 DOM 同步。
+      var ifs = loc.el.querySelectorAll("iframe");
+      for (var ei = 0; ei < ifs.length; ei++) {
+        try {
+          var idoc = ifs[ei].contentDocument;
+          var bd = idoc && idoc.body;
+          if (bd && (bd.isContentEditable || bd.getAttribute("contenteditable") === "true")) {
+            bd.focus();
+            bd.innerHTML = "<p>" + String(ans).replace(/&/g, "&amp;")
+              .replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</p>";
+            try {
+              bd.dispatchEvent(new ifs[ei].contentWindow.Event("input", { bubbles: true }));
+            } catch (e2) {}
+            return { num: q.num, ok: true, msg: "已写入简答（富文本），务必核对" };
+          }
+        } catch (e3) {}
+      }
+      var eta = loc.el.querySelector("textarea");
+      if (eta) {
+        eta.value = ans;
+        try {
+          eta.dispatchEvent(new loc.win.Event("input", { bubbles: true }));
+          eta.dispatchEvent(new loc.win.Event("change", { bubbles: true }));
+        } catch (e4) {}
+        return { num: q.num, ok: true, msg: "已写入简答，务必核对" };
+      }
+      return { num: q.num, ok: false, msg: "简答没找到输入框，请手动写" };
+    }
+
     if (q.type === "judge") {
       // 先认「错」再认「对」：原来正则在前面，「不正确 / 不对」会被当成「对」。
       // 另外 AI 常把判断题回成字母（11.A 12.B），学习通约定 A=对、B=错，也要认。

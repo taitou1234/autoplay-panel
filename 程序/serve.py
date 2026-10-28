@@ -851,6 +851,31 @@ def _read_clipboard():
         return ""
 
 
+def _quiz_guide():
+    """给 AI 的格式要求。按题型分开交代：只写「1.B 2.ACD」一个示例时，
+    模型对填空/简答会自由发挥，简答题经常只回三五个字（2026-10-28 改）。"""
+    return ("下面是我的测验题。请按题号逐条回答，不要解释、不要复述题目：\n"
+            "· 单选 / 判断：只给字母或对错，如 1.B  3.对\n"
+            "· 多选：字母连写，如 2.ACD\n"
+            "· 填空：按空的顺序用 | 分隔，如 4.线粒体|细胞质\n"
+            "· 简答：写一段能直接交上去的完整答案（分点、80 字以上），不要只给要点\n"
+            "一行一题，格式如：5.（答案正文）\n\n")
+
+
+def quiz_wrap_clip():
+    """手动模式：剪贴板里已经是用户自己复制的题目 → 加上格式要求再写回剪贴板。
+    抓题失败（选择器没命中、页面特殊）时靠这个兜底，流程不用断。"""
+    raw = _read_clipboard().strip()
+    if not raw:
+        return {"ok": False, "msg": "剪贴板是空的：先在浏览器里选中题目复制，再点这个"}
+    if len(raw) > 40000:
+        raw = raw[:40000]
+    full = _quiz_guide() + raw
+    clipped = _copy_to_clipboard(full)
+    return {"ok": True, "text": full, "clipped": clipped,
+            "msg": "已加上格式要求" if clipped else "写剪贴板失败，手动复制下面文本"}
+
+
 def quiz_extract():
     """抓题 → 解字体反爬 → 格式化 → 复制剪贴板。返回 dict。"""
     # 一次 evaluate 同时拿结构化结果、格式化文本和字体 CSS：多次抓题会多扫一遍 DOM，
@@ -884,8 +909,8 @@ def quiz_extract():
                 o["text"] = _dec(o.get("text"))
         text = _dec(text)
 
-    guide = ("以下是我的测验题，请只回答题号+答案，不要解释，"
-             "如：1.B 2.ACD 3.对 4.光合作用\n\n")
+    # 引导语按题型分开交代（见 _quiz_guide 的注释）
+    guide = _quiz_guide()
     full = guide + text
     clipped = _copy_to_clipboard(full)
     types = {}
@@ -1138,6 +1163,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if len(txt) > 20000:
                 txt = txt[:20000]
             return self._json({"ok": True, "text": txt, "len": len(txt)})
+        if p == "/quiz/wrap":
+            # 手动模式：把剪贴板里用户自己复制的题目加上格式要求再写回去
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            try:
+                return self._json(quiz_wrap_clip())
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/quiz/extract":
             # 答题助手：抓当前测验页的题 → 复制到剪贴板（GET，有副作用但只读页面+
             # 写本机剪贴板；过 _origin_ok 门，别的网页发不过来）
