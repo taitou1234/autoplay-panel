@@ -807,8 +807,15 @@ def quiz_open(name):
                             timeout=10)
                 cur = ((r2 or {}).get("result") or {}).get("value") or ""
                 if want_id in cur:
+                    # 手动答题期间必须让驱动停下：它遇到测验会当成「无视频任务」
+                    # 标记失败并切到下一节，直接把正在答的页面抢走（2026-10-28 实测）。
+                    paused = False
+                    try:
+                        paused = bool(write_control("pause"))
+                    except Exception:
+                        paused = False
                     return {"ok": True, "msg": "已打开 " + p["name"],
-                            "hit": p["name"], "url": cur}
+                            "hit": p["name"], "url": cur, "paused": paused}
                 if attempt == 1:
                     p = _refind_section(c, t, name) or p
             return {"ok": False,
