@@ -534,6 +534,10 @@ QUIZ_HINT = "chaoxing.com"
 # 答题相关接口一律串行，反正用户不可能同时点两个按钮。
 _QUIZ_LOCK = threading.Lock()
 
+# 上次抓到的题目指纹：切章节后学习通的 iframe 要几百毫秒才换过来，用户手快
+# 一点抓题，抓到的还是上一套。连续两次内容完全一样就提示（2026-10-28）。
+_LAST_EXTRACT = {"hash": "", "ts": 0.0}
+
 
 def _quiz_serialized(fn):
     def wrap(*a, **kw):
@@ -936,9 +940,8 @@ def _pause_driver_quietly():
     return False
 
 
-@_quiz_serialized
-def quiz_extract():
-    """抓题 → 解字体反爬 → 格式化 → 复制剪贴板。返回 dict。"""
+def _quiz_extract_once():
+    """抓一次题（不重试）。"""
     paused = _pause_driver_quietly()
     # 一次 evaluate 同时拿结构化结果、格式化文本和字体 CSS：多次抓题会多扫一遍
     # DOM，动态加载时两边还可能对不上（2026-10-27）。
@@ -981,6 +984,13 @@ def quiz_extract():
         # 原本 types.get(k)+1，首次遇到某题型就是 None+1 → TypeError，
         # 抓题成功也整个接口报错（2026-10-27 修）。
         types[k] = types.get(k, 0) + 1
+    # 与上一次抓到的内容完全一样 → 多半是页面还没切到新题，或者点了两次同一个。
+    # 不拦着用户，只如实告诉他，否则他会以为程序坏了。
+    import hashlib
+    h = hashlib.md5((text or "").encode("utf-8")).hexdigest()
+    same = bool(_LAST_EXTRACT["hash"]) and _LAST_EXTRACT["hash"] == h \
+        and (time.time() - _LAST_EXTRACT["ts"]) < 300
+    _LAST_EXTRACT["hash"], _LAST_EXTRACT["ts"] = h, time.time()
     return {"ok": True, "url": url, "count": res.get("count"),
             "questions": res.get("questions"), "text": full,
             # body = 只有题目（不含格式说明）。看板预览区显示这个，用户一眼看到
@@ -988,7 +998,23 @@ def quiz_extract():
             "body": text,
             "clipped": clipped, "types": types,
             "font_fixed": bool(fmap), "font_miss": font_miss,
-            "font_broken": font_broken, "driver_paused": paused}
+            "font_broken": font_broken, "driver_paused": paused,
+            "same_as_last": same}
+
+
+@_quiz_serialized
+def quiz_extract():
+    """抓题 → 解字体反爬 → 格式化 → 复制剪贴板。
+
+    学习通切章节后 iframe 要缓一下才换成新题，用户手快就抓到上一套。
+    发现这次和上一套一字不差时，等 1.2 秒再抓一次 —— 变了就用新的，
+    省得用户自己反复点。"""
+    first = _quiz_extract_once()
+    if not first.get("ok") or not first.get("same_as_last"):
+        return first
+    time.sleep(1.2)
+    again = _quiz_extract_once()
+    return again if again.get("ok") else first
 
 
 @_quiz_serialized
