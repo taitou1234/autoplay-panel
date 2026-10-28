@@ -440,13 +440,16 @@
           var idoc = ifs[ei].contentDocument;
           var bd = idoc && idoc.body;
           if (bd && (bd.isContentEditable || bd.getAttribute("contenteditable") === "true")) {
+            // 里面已经有字（用户手改过）时覆盖要说明，否则他不知道自己改的被冲掉了
+            var hadText = (bd.innerText || "").trim().length > 0;
             bd.focus();
             bd.innerHTML = "<p>" + String(ans).replace(/&/g, "&amp;")
               .replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</p>";
             try {
               bd.dispatchEvent(new ifs[ei].contentWindow.Event("input", { bubbles: true }));
             } catch (e2) {}
-            return { num: q.num, ok: true, msg: "已写入简答（富文本），务必核对" };
+            return { num: q.num, ok: true,
+                     msg: "已写入简答（富文本），务必核对" + (hadText ? "；覆盖了原来的内容" : "") };
           }
         } catch (e3) {}
       }
