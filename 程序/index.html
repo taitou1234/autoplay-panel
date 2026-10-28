@@ -619,6 +619,12 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .qmini{flex:none;height:22px;padding:0 8px;border-radius:6px;border:1px solid var(--line-strong);
   background:transparent;color:var(--fg-2);font-size:11.5px;font-family:inherit;cursor:pointer;
   transition:color var(--mo),border-color var(--mo)}
+/* 步骤 1 抓完题会折叠（.qs-b 全隐藏），标题行这个手动入口只在折叠态出现，
+   展开态用下面那颗大按钮，两个不同时露脸。 */
+.qs-h .qs-act{display:none}
+.qs[data-state=done] .qs-h .qs-act,.qs[data-state=kept] .qs-h .qs-act{display:inline-flex;align-items:center}
+.qmini:hover{color:var(--fg);border-color:var(--fg-3)}
+.qmini:disabled{opacity:.5;cursor:default}
 .qmini:hover{color:var(--fg);border-color:var(--fg-3)}
 .qmini:disabled{opacity:.55;cursor:default}
 .qrow{display:flex;gap:10px;align-items:center}
@@ -1268,7 +1274,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.14</span>
+    <span class="ver" id="verTag" title="版本">v1.9.15</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -1375,7 +1381,9 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
         <div class="rbox qbox">
           <div class="qs" id="qs1" data-state="active">
             <div class="qs-h"><i class="n">1</i><span class="qs-t">抓题并复制</span>
-              <span class="qstat" id="quizGrabStat"></span></div>
+              <span class="qstat" id="quizGrabStat"></span>
+              <!-- 抓完题这一步会折叠起来，手动入口不能跟着消失，所以在标题行留一个 -->
+              <button class="qmini qs-act" id="quizManualTop" type="button">手动粘题目</button></div>
             <div class="qs-b">
               <p class="qhint">浏览器停在<b>题目页</b>点「抓题并复制」；抓不到就自己选中题目复制，再点「手动粘题目」</p>
               <div class="qrow">
@@ -3354,9 +3362,11 @@ async function openQuizItem(name, btn){
       grabBtn.disabled = false;
     }
   };
-  /* 手动粘题目：抓不到题时，用户自己选中复制题目，这里给剪贴板加上格式要求 */
-  if (manualBtn) manualBtn.onclick = async ()=>{
-    manualBtn.disabled = true;
+  /* 手动粘题目：抓不到题时，用户自己选中复制题目，这里给剪贴板加上格式要求。
+     两个入口（展开态的大按钮 + 折叠态标题行的小按钮）走同一段逻辑。 */
+  const doManual = async (ev)=>{
+    const btn = (ev && ev.currentTarget) || manualBtn;
+    if (btn) btn.disabled = true;
     setStat(grabStat, '正在读剪贴板…');
     try{
       const r = await fetch('/quiz/wrap').then(x=>x.json());
@@ -3373,9 +3383,10 @@ async function openQuizItem(name, btn){
     }catch(e){
       setStat(grabStat, '失败：' + (e && e.message || e), 'err');
     }finally{
-      manualBtn.disabled = false;
+      if (btn) btn.disabled = false;
     }
   };
+  [manualBtn, $('#quizManualTop')].forEach(b=>{ if (b) b.onclick = doManual; });
   /* 没抓题也想手动粘答案：点一下第 2 步的标题就展开 */
   const qs2Head = document.querySelector('#qs2 .qs-h');
   if (qs2Head){
@@ -3846,7 +3857,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.14';
+const VER = '1.9.15';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
