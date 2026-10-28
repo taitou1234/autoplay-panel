@@ -155,13 +155,14 @@
   }
 
   // ---------- 跨 iframe 抓：学习通章节测验常嵌在 iframe 里 ----------
-  function extractDeep(win, seen, depth) {
+  function extractDeep(win, seen, depth, vis) {
     win = win || window; seen = seen || []; depth = depth || 0;
-    if (depth > 4) return { count: 0, questions: [] };
-    var acc = [];
+    if (vis === undefined) vis = true;
+    if (depth > 4) return { count: 0, questions: [], groups: 0, used: 0 };
+    var groups = [];        // 每个「题目区」一组，带它所在 iframe 是否可见
     try {
       var r = extract(win.document);
-      if (r.count) acc = acc.concat(r.questions);
+      if (r.count) groups.push({ vis: vis, questions: r.questions });
       seen.push(win);
     } catch (e) {}
     try {
@@ -172,10 +173,28 @@
         try {
           if (!f.document) continue;
         } catch (e) { continue; }   // 跨域，进不去
-        var sub = extractDeep(f, seen, depth + 1);
-        if (sub.count) acc = acc.concat(sub.questions);
+        // 切章节后学习通常把旧测验 iframe 留在 DOM 里（display:none 或 0 高度），
+        // 全抓就会把上一套题混进来 —— 这就是「做下一套就抓不好」（2026-10-28）。
+        var fvis = vis;
+        try {
+          var fe = f.frameElement;
+          if (fe) {
+            var rect = fe.getBoundingClientRect();
+            var cs = null;
+            try { cs = fe.ownerDocument.defaultView.getComputedStyle(fe); } catch (e2) {}
+            fvis = vis && rect.width > 10 && rect.height > 10 &&
+                   (!cs || (cs.display !== "none" && cs.visibility !== "hidden"));
+          }
+        } catch (e3) {}
+        var sub = extractDeep(f, seen, depth + 1, fvis);
+        if (sub.count) groups = groups.concat(sub.groupList || []);
       }
     } catch (e) {}
+    // 只取可见的那批：全都不可见（页面整体在后台）时才退回全收
+    var visGroups = groups.filter(function (g) { return g.vis; });
+    var use = visGroups.length ? visGroups : groups;
+    var acc = [];
+    for (var gi = 0; gi < use.length; gi++) acc = acc.concat(use[gi].questions);
     // 按题干去重（父页和 iframe 可能重复渲染）
     var seenStem = {}, uniq = [];
     for (var k = 0; k < acc.length; k++) {
@@ -186,7 +205,9 @@
     }
     // 重新顺号
     for (var n = 0; n < uniq.length; n++) uniq[n].num = String(n + 1);
-    return { count: uniq.length, questions: uniq, url: location.href.slice(0, 160), title: document.title };
+    return { count: uniq.length, questions: uniq,
+             url: location.href.slice(0, 160), title: document.title,
+             groupList: groups, groups: groups.length, used: use.length };
   }
 
   // ---------- 取题目页内嵌的 font-cxsecret 字体（学习通字体反爬）----------
