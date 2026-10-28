@@ -614,6 +614,12 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .qhint b{color:var(--fg);font-weight:600}
 .qhint.warn{color:var(--warn)}
 .qlabel{font-size:12px;color:var(--fg-3)}
+.qlabel-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.qmini{flex:none;height:22px;padding:0 8px;border-radius:6px;border:1px solid var(--line-strong);
+  background:transparent;color:var(--fg-2);font-size:11.5px;font-family:inherit;cursor:pointer;
+  transition:color var(--mo),border-color var(--mo)}
+.qmini:hover{color:var(--fg);border-color:var(--fg-3)}
+.qmini:disabled{opacity:.55;cursor:default}
 .qrow{display:flex;gap:10px;align-items:center}
 .qbtn{flex:none;height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--line-strong);
   background:transparent;color:var(--fg);font-size:13px;font-weight:500;cursor:pointer;
@@ -1261,7 +1267,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.10</span>
+    <span class="ver" id="verTag" title="版本">v1.9.11</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -1380,7 +1386,10 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
             <div class="qs-b">
               <p class="qhint">题目已复制到剪贴板。粘给网页版 DeepSeek，它只回「题号+答案」</p>
               <pre class="qpreview" id="quizPreview" hidden></pre>
-              <label class="qlabel" for="quizAnswers">DeepSeek 回的答案</label>
+              <div class="qlabel-row">
+                <label class="qlabel" for="quizAnswers">DeepSeek 回的答案</label>
+                <button class="qmini" id="quizPaste" type="button">粘贴剪贴板</button>
+              </div>
               <textarea class="qans" id="quizAnswers" rows="4"
                 placeholder="1.B 2.ACD 3.对"></textarea>
               <div class="qrow"><button class="qbtn" id="quizFill">填入答案</button></div>
@@ -3288,7 +3297,7 @@ async function openQuizItem(name, btn){
   const grabBtn = $('#quizGrab'), grabStat = $('#quizGrabStat'),
         preview = $('#quizPreview'), ansEl = $('#quizAnswers'),
         fillBtn = $('#quizFill'), fillStat = $('#quizFillStat'),
-        result = $('#quizResult');
+        pasteBtn = $('#quizPaste'), result = $('#quizResult');
   if (!grabBtn) return;
   const setStat = (el, txt, cls)=>{
     el.textContent = txt; el.className = 'qstat' + (cls ? ' ' + cls : '');
@@ -3335,6 +3344,31 @@ async function openQuizItem(name, btn){
       setStat(grabStat, '请求失败：' + (e && e.message || e), 'err');
     }finally{
       grabBtn.disabled = false;
+    }
+  };
+  /* 没抓题也想手动粘答案：点一下第 2 步的标题就展开 */
+  const qs2Head = document.querySelector('#qs2 .qs-h');
+  if (qs2Head){
+    qs2Head.style.cursor = 'pointer';
+    qs2Head.onclick = ()=>{
+      const e = document.getElementById('qs2');
+      if (e && e.dataset.state === 'idle') setStep('qs2', 'active');
+    };
+  }
+  /* 手动粘贴：把系统剪贴板里的内容直接灌进答案框（省得先点框再按 Cmd+V） */
+  if (pasteBtn) pasteBtn.onclick = async ()=>{
+    pasteBtn.disabled = true;
+    try{
+      const r = await fetch('/clipboard').then(x=>x.json());
+      if (!r.ok){ setStat(fillStat, r.msg || '读不到剪贴板', 'err'); return; }
+      if (!r.text){ setStat(fillStat, '剪贴板是空的', 'err'); return; }
+      ansEl.value = r.text;
+      ansEl.focus();
+      setStat(fillStat, '已粘入 ' + r.len + ' 字');
+    }catch(e){
+      setStat(fillStat, '读剪贴板失败：' + (e && e.message || e), 'err');
+    }finally{
+      pasteBtn.disabled = false;
     }
   };
   fillBtn.onclick = async ()=>{
@@ -3767,7 +3801,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.10';
+const VER = '1.9.11';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

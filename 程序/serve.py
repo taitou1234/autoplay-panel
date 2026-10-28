@@ -831,6 +831,26 @@ def quiz_open(name):
     return {"ok": False, "msg": last or "没找到那一节"}
 
 
+def _read_clipboard():
+    """读系统剪贴板（「粘贴剪贴板」按钮用）。读不到就返回空串。"""
+    import subprocess
+    try:
+        if sys.platform == "darwin":
+            p = subprocess.run(["pbpaste"], capture_output=True, timeout=5)
+            return p.stdout.decode("utf-8", "replace")
+        if sys.platform.startswith("win"):
+            # 中文 Windows 上 PowerShell 默认按 GBK 输出，先掰成 UTF-8 再读
+            p = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;"
+                 "Get-Clipboard -Raw"],
+                capture_output=True, timeout=8)
+            return p.stdout.decode("utf-8", "replace")
+        return ""
+    except Exception:
+        return ""
+
+
 def quiz_extract():
     """抓题 → 解字体反爬 → 格式化 → 复制剪贴板。返回 dict。"""
     # 一次 evaluate 同时拿结构化结果、格式化文本和字体 CSS：多次抓题会多扫一遍 DOM，
@@ -1109,6 +1129,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ok = write_control("switch:" + plat)
                 return self._json({"ok": ok, "msg": "切换到 " + plat, "platform": plat})
             return self._json({"ok": False, "msg": "未知命令"}, 400)
+        if p == "/clipboard":
+            # 答题助手：读系统剪贴板（「粘贴剪贴板」按钮用）。剪贴板是敏感数据，
+            # 只认本机同源请求，别的网页发不过来。
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            txt = _read_clipboard()
+            if len(txt) > 20000:
+                txt = txt[:20000]
+            return self._json({"ok": True, "text": txt, "len": len(txt)})
         if p == "/quiz/extract":
             # 答题助手：抓当前测验页的题 → 复制到剪贴板（GET，有副作用但只读页面+
             # 写本机剪贴板；过 _origin_ok 门，别的网页发不过来）
