@@ -1012,6 +1012,23 @@ def quiz_fill(answers):
     res["ok"] = True
     res["url"] = url
     res["driver_paused"] = paused
+    # 连续做题最容易犯的错：把上一套题的答案粘到这一套上。题号碰巧能对上，
+    # 内容全错（2026-10-28 实测：15 题的答案被粘到 14 题那页）。这里做一次体检。
+    try:
+        import re as _re
+        page_n = int(res.get("count") or 0)
+        nums = sorted({int(n) for n in _re.findall(
+            r"(?m)(?:^|[\s,，;；、|])(\d{1,3})\s*[.、．:：)）]", answers)})
+        warn = ""
+        if nums and page_n:
+            if max(nums) > page_n:
+                warn = ("答案里有第 %d 题，这页只有 %d 题 —— 可能粘的是上一套题的答案"
+                        % (max(nums), page_n))
+            elif len(nums) != page_n:
+                warn = "这页 %d 题，答案里 %d 条，数量对不上" % (page_n, len(nums))
+        res["warn"] = warn
+    except Exception:
+        res["warn"] = ""
     return res
 
 

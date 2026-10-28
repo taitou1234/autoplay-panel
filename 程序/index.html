@@ -1274,7 +1274,7 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.19</span>
+    <span class="ver" id="verTag" title="版本">v1.9.20</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -3486,6 +3486,14 @@ async function openQuizItem(name, btn){
         body: JSON.stringify({answers})}, 25000).then(x=>x.json());
       if (!r.ok){ setStat(fillStat, r.msg || '填入失败', 'err'); return; }
       result.innerHTML = '';
+      // 答案跟这页题对不上时，最上面先摆一条红字：连续做题时最容易粘成上一套
+      if (r.warn){
+        const w = document.createElement('li');
+        w.className = 'err';
+        w.innerHTML = '<b>注意</b><span></span>';
+        w.querySelector('span').textContent = r.warn;
+        result.appendChild(w);
+      }
       (r.results || []).forEach(x=>{
         const li = document.createElement('li');
         li.className = x.ok ? 'ok' : 'err';
@@ -3500,10 +3508,11 @@ async function openQuizItem(name, btn){
       // 填完保留逐题结果，所以用 kept（绿勾 + 不折叠），不用 done
       setStep('qs2', 'kept', '已填 ' + filled + ' / ' + count + ' 题');
       setStep('qs3', 'active');
-      setStat(fillStat, (filled >= count ? '全部点上，核对后自己提交'
-        : '有 ' + (count - filled) + ' 题没填上，看下面')
+      setStat(fillStat, r.warn ? r.warn
+        : (filled >= count ? '全部点上，核对后自己提交'
+          : '有 ' + (count - filled) + ' 题没填上，看下面')
         + (r.driver_paused ? ' · 已暂停刷课' : ''),
-        filled >= count ? 'ok' : 'err');
+        r.warn ? 'err' : (filled >= count ? 'ok' : 'err'));
     }catch(e){
       setStat(fillStat, errText(e), 'err');
     }finally{
@@ -3905,7 +3914,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.19';
+const VER = '1.9.20';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
