@@ -1425,8 +1425,9 @@ body{
 html[data-theme="light"] .dtab-ind{background:#fff;box-shadow:0 1px 3px rgba(16,19,23,.16)}
 .dtabs .bdg{height:18px;min-width:18px;font-size:11px;background:rgba(255,255,255,.12);color:var(--fg-2)}
 html[data-theme="light"] .dtabs .bdg{background:rgba(0,0,0,.06)}
-.dlead{font-size:12px;line-height:18px;color:var(--fg-3);margin-top:12px}
+.dlead{font-size:12px;line-height:18px;color:var(--fg-3);margin-top:10px}
 /* 过滤条 */
+.tfbar{margin:9px 0 7px}
 .tfbar button,.tfbar select{height:30px;border-radius:999px;border:0;background:var(--row);font-size:12px}
 .tfbar button.on{background:var(--line-strong);color:var(--fg)}
 /* 右栏列表 */
@@ -1447,7 +1448,9 @@ html[data-theme="light"] .dtabs .bdg{background:rgba(0,0,0,.06)}
 #dList .chap-hd:first-of-type{margin-top:0}
 #dList .chap-hd .cht{font-size:13px;font-weight:600}
 #dList .chap-hd .chc{font-size:12px}
-#dList .chap-hd.now{background:rgba(255,159,10,.10);box-shadow:inset 3px 0 0 var(--warn)}
+/* 当前章节只留一层极淡的暖色底：原来还带 3px 橙左条，和下面「执行中」那行的
+   橙条一模一样，一眼看过去像有两个当前项（2026-10-29）。 */
+#dList .chap-hd.now{background:rgba(255,159,10,.06);box-shadow:none}
 #dList .grphd{padding:16px 4px 6px}
 #dList .grphd .pn{font-size:13px}
 #dList .grphd .gc{font-size:12px}
@@ -1542,9 +1545,12 @@ html[data-theme="light"] .cnav-i.sel:hover{background:#dcdce2}
 .dtab-ind{height:30px;border-radius:9px;background:#5b5b60;
   box-shadow:0 1px 3px rgba(0,0,0,.45)}
 html[data-theme="light"] .dtab-ind{background:#fff;box-shadow:0 1px 3px rgba(16,19,23,.2)}
-.dtabs .bdg{margin-left:5px;height:17px;min-width:17px;padding:0 5px;font-size:10.5px;
-  border-radius:999px;background:rgba(255,255,255,.14);color:var(--fg-2)}
-.dtabs button.on .bdg{background:rgba(255,255,255,.22);color:var(--fg)}
+/* 徽标不套底色：五个页签是等宽的，加了色块反而让有的格子挤、有的空，
+   数字直接用灰字跟在后面最干净（2026-10-29） */
+.dtabs .bdg{margin-left:5px;height:auto;min-width:0;padding:0;font-size:11px;
+  border-radius:0;background:transparent;color:var(--fg-3);
+  font-variant-numeric:tabular-nums}
+.dtabs button.on .bdg{background:transparent;color:var(--fg-2)}
 .dtabs button:active{transform:scale(.985)}
 
 </style>
@@ -1555,7 +1561,7 @@ html[data-theme="light"] .dtab-ind{background:#fff;box-shadow:0 1px 3px rgba(16,
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.32</span>
+    <span class="ver" id="verTag" title="版本">v1.9.33</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -1643,7 +1649,7 @@ html[data-theme="light"] .dtab-ind{background:#fff;box-shadow:0 1px 3px rgba(16,
     <section class="panel detail" id="pane-detail">
       <nav class="dtabs" id="dtabs">
         <span class="dtab-ind" id="dtInd" aria-hidden="true"></span>
-        <button class="on" data-dt="courses">课程</button>
+        <button data-dt="courses">课程</button>
         <button data-dt="tasks">任务<span class="bdg" id="tBdg" hidden>0</span></button>
         <button data-dt="quiz">答题</button>
         <button data-dt="logs">日志</button>
@@ -3243,12 +3249,13 @@ function renderDetail(){
     shown.sort((a, b)=>(b.current ? 1 : 0) - (a.current ? 1 : 0));
     const nShown = shown.flatMap(g=>g.tasks||[]).length;
     if (!want){
-      /* 零值不吆喝：有什么说什么，"失败 0 · 忽略 0"这种空话删光 */
+      /* 这行只放「规模 + 进度」：门课数、完成/总数。
+         下面那排筛选按钮已经写着「全部 533 / 要人工 17 / 失败 2 / 已忽略 5」，
+         同样三个数字在这行再念一遍，整块区域就又挤又吵（2026-10-29）。
+         要人工在筛选条上是橙色的、能点，比这里一串灰字有用。 */
       $('#dLead').textContent = MODE==='live'
-        ? (real.length + ' 个任务 · ' + groups.length + ' 门课' +
-           (cDone ? ' · 完成 ' + cDone : '') +
-           (cMan ? ' · 要人工 ' + cMan : '') + (cFail ? ' · 失败 ' + cFail : '') +
-           (cJunk ? ' · 已忽略 ' + cJunk : ''))
+        ? (cDone ? (groups.length + ' 门课 · 完成 ' + cDone + ' / ' + real.length)
+                 : (groups.length + ' 门课 · ' + real.length + ' 个任务'))
         : ('本章任务 ' + cDone + ' / ' + real.length + ' 完成 · 要人工 ' + cMan);
     } else {
       $('#dLead').textContent = '只看' + (want==='manual' ? '要人工' : want==='fail' ? '失败' : '已忽略') +
@@ -3521,6 +3528,14 @@ function syncTabIndicator(){
   const hit = btns.find(b=>b.dataset.dt===active);
   /* 宽屏看「课程详情」时「课程」页签是隐藏的，这时不该把滑块贴到别的页签上 */
   if (!hit){ ind.style.opacity = '0'; return; }
+  /* 滑块和文字高亮必须同一个来源。原来 HTML 里「课程」写死 class="on"，
+     切到别的页签后滑块跟着 dTab 走、文字还留在「课程」上 ——
+     看着就是「选中框跑到任务上，白的却是课程」（2026-10-29 用户截图）。 */
+  btns.forEach(b=>{
+    const on = (b === hit);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
   ind.style.width = hit.offsetWidth + 'px';
   ind.style.transform = 'translateX(' + hit.offsetLeft + 'px)';
   ind.style.opacity = '1';
@@ -4422,7 +4437,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.32';
+const VER = '1.9.33';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
