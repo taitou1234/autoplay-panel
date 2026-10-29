@@ -1553,6 +1553,113 @@ html[data-theme="light"] .dtab-ind{background:#fff;box-shadow:0 1px 3px rgba(16,
 .dtabs button.on .bdg{background:transparent;color:var(--fg-2)}
 .dtabs button:active{transform:scale(.985)}
 
+/* ============================================================
+   审计收口层（2026-10-29 第三轮）
+   只做微调：圆角同心 / 弹性布局不再压扁内容 / 浅色主题对比度 /
+   可达性与细节。DOM、交互、数据、结构一律不动。
+   圆角只留四档（原来散布 17 个值）：
+     外框 24 → 一级块 14 → 块内卡 10 → 控件 7 · 动作按钮 999
+   贴边（与外框共用同一条边）的元素必须 = 外框圆角 − 内边距：
+     明细面板内边距 14px，所以页签容器 24−14 = 10px。
+   ============================================================ */
+:root{
+  --r-panel:24px; --r-block:14px; --r-card:10px; --r-ctl:7px;
+}
+
+/* ① 圆角同心
+   明细面板原来 padding:0，页签条 / 列表 / 滚动条全贴在 24px 外圆角上，
+   两套圆弧互相咬（页签 11px 套在 24px 里）。给 14px 内边距后
+   贴边元素圆角 24−14=10，与外框同心；滚动条也不再压住圆角。 */
+.detail{padding:14px 14px 10px}
+.dtabs{border-radius:var(--r-card)}
+.dtab-ind{height:30px;border-radius:var(--r-ctl)}
+
+/* ② 章节吸顶头必须不透光：原来 background:transparent，
+   滚动时上一行会从「第 N 章」底下穿过去（1024 宽实测）。
+   再加一层向下淡影，被盖住的那一行才不会像"被切了一半"。 */
+#dList .row.chap-hd{background:var(--card);
+  box-shadow:0 8px 12px -8px rgba(0,0,0,.55)}
+#dList .row.chap-hd.now{
+  background:linear-gradient(rgba(255,159,10,.06),rgba(255,159,10,.06)),var(--card);
+  box-shadow:0 8px 12px -8px rgba(0,0,0,.55)}
+html[data-theme="light"] #dList .row.chap-hd{
+  box-shadow:0 6px 10px -8px rgba(16,19,23,.22)}
+html[data-theme="light"] #dList .row.chap-hd.now{
+  background:linear-gradient(rgba(138,92,0,.06),rgba(138,92,0,.06)),#fff}
+
+/* ③ hero 是定高 flex 列，内容超出时默认 flex-shrink:1 会把标题和进度条压扁
+   （1024 宽实测：标题从 56px 压到 12px、进度条压到 1px，标题被切一半）。
+   除「最近动作」外一律不许缩；剩余高度交给最近动作列表，
+   并给这一段补一条下边线把它封口 —— 空白留在有边框的列表区里，
+   才像"列表没更多了"，而不是"卡底下漏渲染"。 */
+.hero > *{flex:0 0 auto}
+.hero > .h-events{flex:1 1 auto;min-height:84px;max-height:none;
+  border-bottom:1px solid var(--line);padding-bottom:10px}
+.hero .he-list{flex:1 1 auto;min-height:0}
+/* 列表已经吃掉剩余高度，提示条不能再 margin-top:auto（auto 的优先级高于 flex-grow，
+   两者同时存在时列表永远长不大）。列表收起时仍由 auto 把按钮沉底。 */
+.hero > .h-events:not([hidden]) ~ .alert-bar{margin-top:12px}
+
+/* ④ 浅色主题：语义色原来直接沿用深色档位的亮色，白底上全部不达标
+   （绿 2.2 / 橙 2.2 / 红 3.6 / 蓝 4.0:1）。换回同色系深一档，正文灰也压深一档，
+   三档灰的层级不变：主文 / 次文 / 注释。 */
+html[data-theme="light"]{
+  --ok:#137a33; --warn:#8a5c00; --err:#c81e24; --info:#0b63c5;
+  --fg-2:#48484a; --fg-3:#6c6c70;
+}
+
+/* ⑤ 深色下 11~12px 灰字压在一级块底色（--row）上只有 4.27:1，
+   这一档提到 --fg-2（5.42:1）；层级仍靠字号和位置区分。 */
+.h-stats > span,.h-stats > .stat-jump,.cnav-i .cstat span{color:var(--fg-2)}
+
+/* ⑥ 操作条：主按钮被挤到单独一行时，两个次按钮左对齐、右边空出 200px。
+   按卡片自身宽度切换（容器查询），而不是按窗口宽度 —— 同一套窗口宽度下
+   侧栏有没有被隐藏会让卡片宽度差 300px。 */
+@container panel (max-width:500px){
+  .hero-actions .cta{flex:1 1 100%}
+  .hero-actions .chips{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}
+  .hero-actions .chip{width:100%;min-width:0}
+}
+/* 过滤条：1280 宽时「已忽略」被单独甩到第二行，收一下内边距让它排成一行 */
+.tfbar select{max-width:168px}
+.tfbar button{padding:0 9px}
+
+/* ⑦ 弹窗底栏按钮原来是 8px 直角，和全站胶囊动作不是一套；输入框跟着降一档 */
+.dlg-foot .btn-ghost,.dlg-foot .btn-main,.nfoot .cta,.nfoot .ctaGhost{
+  border-radius:var(--r-full)}
+.nin{border-radius:var(--r-card)}
+
+/* ⑧ 命中区：这三处原来 20~23px，低于 24px 的可点下限 */
+.topen,.qmini{height:26px}
+.cnav-grp .gref{width:24px;height:24px;border-radius:var(--r-ctl)}
+
+/* ⑨ 平台/标签行在窄卡里把「平台」两个字整段藏掉，只剩一排没有主语的圆点。
+   行本身可横向滚动，标题留着比藏掉有用。 */
+@container panel (max-width:390px){
+  .prow .cap{display:block}
+}
+
+/* ⑩ 列表空的时候不要只留一片纯色，给一句人话 */
+#dList:empty::before{content:'这里还没有内容';display:block;padding:28px 0;
+  text-align:center;font-size:12px;line-height:18px;color:var(--fg-3)}
+
+/* ⑪ 字号收成整档：去掉 11.5 / 12.5 这类半像素，视觉上没差别，维护时少一档 */
+#dList .row .st,#dList .chap-hd .chc,#dList .grphd .gc{font-size:12px}
+.cnav-i .cflag{font-size:11px;min-width:16px;height:16px;line-height:16px}
+
+/* ⑫ 主按钮上的状态点：绿点叠在蓝色底上发脏（对比只有 1.1:1），
+   非禁用态改成跟文字同色，状态本来就由按钮文案表达 */
+.hero-actions .cta:not(:disabled) .d{background:currentColor;opacity:.9}
+
+/* ⑬ 答题三步里"还没轮到"的两步原来整块 opacity:.55，文字对比掉到 2.9:1。
+   压到 .8 仍看得出是未激活，但字还读得清。 */
+.qs[data-state=idle]{opacity:.8}
+
+/* ⑭ 长表单底栏吸底时，内容从按钮上沿硬切一刀。加一层向上的淡影，
+   一眼能看出"下面还有内容"，而不是被截断。 */
+.nfoot{box-shadow:0 -14px 18px -16px rgba(0,0,0,.75)}
+html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)}
+
 </style>
 </head>
 <body data-boot>
@@ -1561,7 +1668,7 @@ html[data-theme="light"] .dtab-ind{background:#fff;box-shadow:0 1px 3px rgba(16,
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.33</span>
+    <span class="ver" id="verTag" title="版本">v1.9.34</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -4437,7 +4544,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.33';
+const VER = '1.9.34';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
