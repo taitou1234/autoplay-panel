@@ -1661,6 +1661,49 @@ html[data-theme="light"]{
 .nfoot{box-shadow:0 -14px 18px -16px rgba(0,0,0,.75)}
 html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)}
 
+/* ============================================================
+   R 角同心层（Apple 口径，2026-10-29）
+   规则出处：WWDC《Get to know the new design system》/ SwiftUI
+   GeometryProxy.concentricCornerRadii ——
+     · 内圆角 = 外圆角 − 到外角的距离（两条弧共用同一个圆心）
+     · 算出来 ≤ 0 的（离外角远、或被内边距吃掉）取最小值 8
+     · 形状只有三种：固定（独立卡）/ 胶囊（按钮标签触控件）/ 同心（嵌在容器里）
+   全页收敛成：24 / 12 / 10 / 8 / 4 / 999 / 50%（滑块 7 = 10−3 派生）
+   对照：面板 24、内边距 14 → 页签与列表行 24−14=10；
+         面板 24、内边距 24 → 统计格与提示条取下限 8；
+         弹窗 24、内边距 20 → 弹窗内卡片与输入框取下限 8。
+   ============================================================ */
+:root{
+  --r-panel:24px;  /* 外框：面板、弹窗 */
+  --r-side:12px;   /* 独立卡：侧栏课程卡、toast */
+  --r-in:10px;     /* 嵌在 14 内边距外框里的块 = 24−14 */
+  --r-nest:8px;    /* 嵌在 24 外框里的块 = 同心下限 */
+  --r-ctl:7px;     /* 分段控件滑块 = 10−3 派生 */
+  --r-code:4px;    /* 行内代码 */
+  --r-full:999px;  /* 按钮/标签/进度条：触控件一律胶囊 */
+  --r-card:var(--r-in); --r-block:var(--r-nest); --r-md:var(--r-nest);
+}
+
+/* —— 外框 —— */
+.panel,.dlg-box,.nbox{border-radius:var(--r-panel)}
+/* —— 独立卡（不嵌在任何圆角容器里，用固定值） —— */
+.cnav-i,.sbtn,.cnav-fold,#toast{border-radius:var(--r-side)}
+/* —— 同心：明细面板（内边距 14）里的块 = 10 —— */
+.dtabs,.rbox,.qs,#dList .row.chap-hd,#dList:not(.log) .row:not(.ghost){
+  border-radius:var(--r-in)}
+/* —— 同心：面板/弹窗（内边距 ≥ 20）里的块，公式 ≤ 0，取下限 8 —— */
+.alert-top,.alert-bar,.h-stats > span,.h-stats > .stat-jump,
+.nitem,.dlg-list li,.nstate,.rb-ico,.qresult li,.qans-fold,
+.nin,.qans,.qpreview,.row .ico{border-radius:var(--r-nest)}
+/* —— 胶囊：进度条统一 999，不再 2/3/99 混用 —— */
+.track,.cnav-i .cbar,.cnav-i .cbar > i,.cnav-i .cflag{border-radius:var(--r-full)}
+/* —— 行内代码 —— */
+.qkbd kbd,.nsteps code{border-radius:var(--r-code)}
+/* —— 收尾：被后面高优先级规则压住的几处 —— */
+.alert-bar.warn{border-radius:var(--r-nest)}
+.dtabs button{border-radius:var(--r-ctl)}
+#dList .row .ico,.cnav-grp .gref{border-radius:var(--r-nest)}
+
 </style>
 </head>
 <body data-boot>
@@ -1669,7 +1712,7 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.35</span>
+    <span class="ver" id="verTag" title="版本">v1.9.36</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -4545,7 +4588,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.35';
+const VER = '1.9.36';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
