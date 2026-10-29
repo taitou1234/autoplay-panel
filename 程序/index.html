@@ -1576,14 +1576,15 @@ html[data-theme="light"] .dtab-ind{background:#fff;box-shadow:0 1px 3px rgba(16,
 
 /* ② 章节吸顶头必须不透光：原来 background:transparent，
    滚动时上一行会从「第 N 章」底下穿过去（1024 宽实测）。
-   再加一层向下淡影，被盖住的那一行才不会像"被切了一半"。 */
+   分隔用 1px 发丝线而不是模糊投影：模糊影在深底上会晕成一团黑雾，
+   跟列表里其它 hairline 分隔也不是一套语言（参照 GitHub 吸顶头的做法）。 */
 #dList .row.chap-hd{background:var(--card);
-  box-shadow:0 8px 12px -8px rgba(0,0,0,.55)}
+  box-shadow:0 1px 0 var(--line)}
 #dList .row.chap-hd.now{
   background:linear-gradient(rgba(255,159,10,.06),rgba(255,159,10,.06)),var(--card);
-  box-shadow:0 8px 12px -8px rgba(0,0,0,.55)}
+  box-shadow:0 1px 0 var(--line)}
 html[data-theme="light"] #dList .row.chap-hd{
-  box-shadow:0 6px 10px -8px rgba(16,19,23,.22)}
+  box-shadow:0 1px 0 var(--line)}
 html[data-theme="light"] #dList .row.chap-hd.now{
   background:linear-gradient(rgba(138,92,0,.06),rgba(138,92,0,.06)),#fff}
 
@@ -1668,7 +1669,7 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.34</span>
+    <span class="ver" id="verTag" title="版本">v1.9.35</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -4544,7 +4545,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.34';
+const VER = '1.9.35';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
