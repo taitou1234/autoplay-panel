@@ -301,6 +301,62 @@ def _eval_first_frame(cdp, expr):
     return None
 
 
+def _eval_await_first_frame(cdp, expr, timeout=20):
+    """同 _eval_first_frame，但等 Promise 结果。
+
+    查视频 status 要走 fetch，同步求值拿不到；这里带 awaitPromise，
+    逐 frame 试，第一个返回非空的就是答案。
+    """
+    try:
+        for fid, u in _frs_walk(cdp):
+            ctx = _isolated(cdp, fid)
+            if ctx is None:
+                continue
+            try:
+                r = cdp.call("Runtime.evaluate",
+                             {"expression": expr, "contextId": ctx,
+                              "returnByValue": True, "awaitPromise": True},
+                             timeout=timeout)
+                v = (r or {}).get("result", {}).get("value")
+                if v:
+                    return v
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return None
+
+
+def _video_dead(cdp):
+    """这一节的视频是不是在平台侧已经没了 —— 9004 的真因。
+
+    播放器播视频前要先向平台要地址（/ananas/status/<objectId>）。视频被删、
+    转码失败、源文件丢了，这一步直接 404，播放器只能显示
+    「视频加载失败，请稍后再试【9004】」。这种节 reload 一百次都放不出来，
+    换线路也没用（2026-10-29 实测：16.4.1 / 22.11.1 / 22.11.2 三个 objectId
+    全部 404，同课程正常节全部 200）。
+
+    返回 True = 查到的 objectId 全部 404，确定没救；其余一律 False（含查不到）。
+    宁可漏判也别误杀：一次查多个 objectId 时，只要还有一个活着就当能用。
+    """
+    js = getattr(ADP, "VIDEO_STATUS_JS", "") if ADP else ""
+    if not js or js.strip() == "null":
+        return False
+    try:
+        lst = _eval_await_first_frame(cdp, js)
+    except Exception:
+        return False
+    if not isinstance(lst, list) or not lst:
+        return False
+    codes = []
+    for x in lst:
+        if isinstance(x, dict) and isinstance(x.get("st"), int):
+            codes.append(x["st"])
+    if not codes:
+        return False
+    return all(c == 404 for c in codes)
+
+
 def _frame_url_kind(cdp, frames=None):
     """只看 frame URL 分诊：这一节到底有没有媒体/作业/文档。
 
@@ -437,11 +493,18 @@ def _video_error(cdp, force=False):
 
 
 def _handle_video_error(cdp, err, name):
-    """视频加载失败：先重载一次 iframe，45 秒还不行就标记需人工并放行。
+    """视频加载失败：先确认平台侧还有没有这个视频，再决定要不要重试。
 
     返回 "retry"（刚重载，等几秒）、"wait"（还在重试窗口）、"skip"（该走了）。
-    平台 9004 是"视频加载失败，请稍后再试"，可能是暂时的；9005 是转码失败，
-    重试也没用。两种都只重试一次，避免在坏视频上反复重载刷风控。
+
+    顺序（2026-10-29 改）：
+      1. 问平台 /ananas/status/<objectId>，全部 404 = 视频在平台侧已经没了
+         → 立刻跳过，不重载不等 45 秒（reload 也变不出视频来）
+      2. 还在 → 重载一次 iframe，给 45 秒窗口
+      3. 还不行 → 标记需人工并跳过
+
+    平台 9004 是"视频加载失败，请稍后再试"，9005 是转码失败。两种都只重试一次，
+    避免在坏视频上反复重载刷风控。
     """
     code = str(err.get("code") or "")
     text = str(err.get("text") or "")
@@ -449,8 +512,22 @@ def _handle_video_error(cdp, err, name):
     st = _LOOP.get("_verr_state")
     now = time.time()
     if not st or st.get("key") != key:
-        st = {"key": key, "since": now, "n": 0, "retried": False, "notified": False}
+        st = {"key": key, "since": now, "n": 0, "retried": False, "notified": False,
+              "dead": False}
         _LOOP["_verr_state"] = st
+    # 视频在平台侧已经没了：别耗 45 秒，这一节过不去，直接放行
+    if not st.get("dead") and _video_dead(cdp):
+        st["dead"] = True
+        st["retried"] = True
+        st["notified"] = True
+        label = "视频文件在平台侧已不存在(%s)" % (code or "9004")
+        if name:
+            _LOOP.setdefault("failures", {})[name] = label + "，需老师重新上传"
+        log("[视频] %s，直接跳过: %s" % (label, name))
+        emit("%s,已跳过" % label)
+        notify(_title(), "「%s」%s，脚本刷不了，需要老师重新上传这个视频"
+               % (name, label))
+        return "skip"
     if not st["retried"]:
         st["retried"] = True
         st["n"] = 1
@@ -1334,6 +1411,21 @@ def _try_backfill(cdp):
     log("[补刷] 回头补刷漏掉的节:", name)
     emit("回头补刷:" + name)
     return name
+
+
+def _cfs_expr():
+    """CLICK_FIRST_SECTION_JS 的调用表达式，附带"本轮已失败的节"名单。
+
+    兜底"展开下一章点首节"以前完全不看 failures：视频 404 的节平台不会标完成，
+    目录上永远"未完成"，于是兜底每次都把它当成下一个目标点回去 —— 表现就是
+    在几个坏视频之间来回跳（2026-10-29 现场）。
+    名单塞进 window.__cxSkipNames，由 JS 内部跳过。
+    """
+    js = getattr(ADP, "CLICK_FIRST_SECTION_JS", "") if ADP else ""
+    if not js:
+        return ""
+    skip = [k for k in (_LOOP.get("failures") or {}).keys() if k]
+    return ("window.__cxSkipNames=%s;" % json.dumps(skip, ensure_ascii=False)) + js
 
 
 def _try_next_task(cdp):
@@ -3001,11 +3093,14 @@ def main():
                         _click_coord(cdp, _nc)
                         _mark_advance()
                         log("[视频] 已跳过加载失败的视频,进入下一节")
-                        time.sleep(4)
+                        # 别用 sleep(4) 抢节奏：9004 的节连着来的时候，4 秒一节
+                        # 比人快得多，只会把风控招来。走正常的节间停顿。
+                        schedule_rest("section")
+                        time.sleep(2)
                         continue
                     try:
                         _sr = cdp.call("Runtime.evaluate",
-                                       {"expression": CLICK_FIRST_SECTION_JS,
+                                       {"expression": _cfs_expr(),
                                         "returnByValue": True})
                         _sc = _sr and _sr.get("result", {}).get("value")
                     except Exception:
@@ -3014,7 +3109,8 @@ def main():
                         click(cdp, _sc["x"], _sc["y"])
                         _mark_advance()
                         log("[视频] 没有下一节,点目录里其他未完成节:", _sc.get("info"))
-                        time.sleep(4)
+                        schedule_rest("section")
+                        time.sleep(2)
                         continue
                     # 真的没有可点的节了：别再重复报错，交给下面的无视频兜底
                     _LOOP.setdefault("_verr_state", {})["skip_done"] = True
@@ -3268,7 +3364,7 @@ def main():
                         log("section page -> click 视频 resource")
                         click(cdp, vc["x"], vc["y"]); emit("加载视频资源"); last_video_click_ts = time.time()
                     else:
-                        sr = cdp.call("Runtime.evaluate", {"expression": CLICK_FIRST_SECTION_JS, "returnByValue": True})
+                        sr = cdp.call("Runtime.evaluate", {"expression": _cfs_expr(), "returnByValue": True})
                         sc = sr and sr.get("result", {}).get("value")
                         if sc and sc.get("x"):
                             log("chapter expanded -> click first section:", sc.get("info"))

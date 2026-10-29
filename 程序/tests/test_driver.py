@@ -397,6 +397,46 @@ def main():
         else:
             driver._LOOP["failures"] = _old_fail
 
+    # 视频在平台侧已经没了（2026-10-29 现场，16.4.1 / 22.11.1 / 22.11.2）：
+    # /ananas/status/<objectId> 全 404 → 立刻跳过，不再白等 45 秒。
+    class _DeadAdp(object):
+        VIDEO_ERROR_JS = "1"
+        VIDEO_RELOAD_JS = ""
+        VIDEO_STATUS_JS = "1"
+        name = "学习通"
+    _old_aw = driver._eval_await_first_frame
+    try:
+        driver.ADP = _DeadAdp()
+        driver.notify = lambda *a, **k: None
+        driver._LOOP.pop("_verr_state", None)
+        driver._LOOP["failures"] = {}
+        driver._eval_await_first_frame = lambda cdp, js, timeout=20: [
+            {"id": "f1d6dc5cff91279b09b5d932c0ec6998", "st": 404},
+            {"id": "dbf65653c3d04744a85ad7d41ec78d2d", "st": 404},
+        ]
+        act = driver._handle_video_error(
+            None, {"code": "9004", "text": "视频加载失败"}, "16.4.1 呼吸链的概念")
+        check("视频 9004 且平台侧 404：第一次就直接跳过",
+              act == "skip" and "重新上传" in (driver._LOOP["failures"].get("16.4.1 呼吸链的概念") or ""),
+              (act, driver._LOOP["failures"]))
+        # 多任务点的节：只要还有一个 objectId 活着就不能判死，照旧重试一次
+        driver._LOOP.pop("_verr_state", None)
+        driver._LOOP["failures"] = {}
+        driver._eval_await_first_frame = lambda cdp, js, timeout=20: [
+            {"id": "aaa", "st": 404}, {"id": "bbb", "st": 200}]
+        act2 = driver._handle_video_error(
+            None, {"code": "9004", "text": "视频加载失败"}, "8.1 概述")
+        check("视频 9004 但还有一个活着：照旧先重试", act2 == "retry", act2)
+    finally:
+        driver._eval_await_first_frame = _old_aw
+        driver.ADP = _old_adp
+        driver.notify = _old_notify
+        driver._LOOP.pop("_verr_state", None)
+        if _old_fail is None:
+            driver._LOOP.pop("failures", None)
+        else:
+            driver._LOOP["failures"] = _old_fail
+
     # 只看 frame URL 也能分诊：换节瞬间 iframe 里 JS 还没跑，靠它避免误入阅读。
     tree_v = node("A", MAIN, [node("B", "https://mooc1.chaoxing.com/ananas/modules/video/index.html"),
                               node("C", "https://mooc1.chaoxing.com/ananas/modules/work/index.html")])

@@ -287,6 +287,40 @@ VIDEO_RELOAD_JS = r"""
 })()
 """
 
+# 问平台"这个视频还在不在"。返回 [{id, st}]，st 是 HTTP 状态码。
+# 9004 的真因就在这里：播放器要播视频，先向平台要地址
+# （/ananas/status/<objectId>），视频被删/转码失败/源文件丢了，这一步直接 404，
+# 播放器只能显示「视频加载失败，请稍后再试【9004】」。
+# 2026-10-29 实测（基础生物化学）：16.4.1 呼吸链的概念、22.11.1 模板链、
+# 22.11.2 编码链 三个 objectId 全部 404；同课程正常节（3 密码子的基本性质、
+# 蛋白质的翻译后加工）全部 200 带 duration。所以这种节 reload 和换线路都没用。
+# objectId 挂在 cards 页视频 iframe 的 objectid 属性上（跨层的，得逐 frame 收）。
+VIDEO_STATUS_JS = r"""
+(async function(){
+  var ids = [];
+  function collect(doc){
+    try {
+      var els = doc.querySelectorAll('[objectid],[data-objectid]');
+      for (var i = 0; i < els.length; i++) {
+        var v = els[i].getAttribute('objectid') || els[i].getAttribute('data-objectid');
+        if (v && /^[0-9a-f]{16,}$/i.test(v) && ids.indexOf(v) < 0) ids.push(v);
+      }
+    } catch (e) {}
+  }
+  collect(document);
+  if (!ids.length) return null;
+  var out = [];
+  for (var i = 0; i < ids.length; i++) {
+    try {
+      var r = await fetch('/ananas/status/' + ids[i] + '?_dc=' + Date.now(),
+                          {credentials: 'include'});
+      out.push({id: ids[i], st: r.status});
+    } catch (e) { out.push({id: ids[i], st: -1}); }
+  }
+  return out;
+})()
+"""
+
 QUIZ_STATUS_JS = r"""
 (function(){
   function vis(e){ return e && e.offsetParent !== null && e.getBoundingClientRect().width > 0; }
@@ -676,9 +710,16 @@ __HELPER__
   // 等于把正在加载/正在挂时长的页面反复重载，表现成原地打转。
   var _hm = (location.href || '').match(/chapterId=(\d+)/i);
   var _cur = _hm ? 'cur' + _hm[1] : '';
+  // 本轮已经确认刷不了的节（视频 404、要人工的测验等）别再点回去。
+  // 驱动调用前会把名单塞进 window.__cxSkipNames；测试里没设就是空表，行为不变。
+  // 2026-10-29 现场：不排除的话，兜底会把驱动拖回刚判失败的节，
+  // 16.4.1 / 22.11.1 / 22.11.2 三个坏视频之间来回跳。
+  var SKIP = (typeof window !== 'undefined' && window.__cxSkipNames) ? window.__cxSkipNames : [];
   for (var i = 0; i < nodes.length; i++) {
     if (_cur && (nodes[i].id || '') === _cur) continue;
     if (!cDone(nodes[i])) {
+      var _nm = cName(nodes[i]);
+      if (SKIP.indexOf(_nm) >= 0) continue;
       var _t = nodes[i].querySelector('a[href*="getTeacherAjax"]') || nodes[i];
       var p = c(_t); p.info = cName(nodes[i]); return p;
     }
@@ -812,6 +853,7 @@ class ChaoxingAdapter(Adapter):
     TASK_POINTS_JS = TASK_POINTS_JS
     VIDEO_ERROR_JS = VIDEO_ERROR_JS
     VIDEO_RELOAD_JS = VIDEO_RELOAD_JS
+    VIDEO_STATUS_JS = VIDEO_STATUS_JS
     ALERT_JS = ALERT_JS
     # 学习通同一个知识点可能挂多个视频任务点，需要按视频元素逐个按住/放开
     MULTI_MEDIA_HOLD = True
