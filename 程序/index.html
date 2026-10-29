@@ -1531,6 +1531,22 @@ html[data-theme="light"] .cnav-i.sel:hover{background:#dcdce2}
 #dList:not(.log) .row.now-row .t1{font-weight:600}
 #dList:not(.log) .row.now-row::after{background:transparent}
 
+/* 页签（课程/任务/答题/日志/风险）2026-10-29
+   选中块原来只比容器亮一点点（#48484a on #2c2c2e），看着像一块脏印；
+   徽标又紧贴文字，糊成「任务17」。这里按分段控件该有的样子重排：
+   选中块明显亮一档 + 字重跟上 + 徽标和文字之间留 5px。 */
+.dtabs{height:36px;padding:3px;border-radius:11px;gap:2px}
+.dtabs button{height:30px;border-radius:9px;font-size:13px;padding:0 8px;
+  color:var(--fg-2);font-weight:400}
+.dtabs button.on{color:var(--fg);font-weight:600}
+.dtab-ind{height:30px;border-radius:9px;background:#5b5b60;
+  box-shadow:0 1px 3px rgba(0,0,0,.45)}
+html[data-theme="light"] .dtab-ind{background:#fff;box-shadow:0 1px 3px rgba(16,19,23,.2)}
+.dtabs .bdg{margin-left:5px;height:17px;min-width:17px;padding:0 5px;font-size:10.5px;
+  border-radius:999px;background:rgba(255,255,255,.14);color:var(--fg-2)}
+.dtabs button.on .bdg{background:rgba(255,255,255,.22);color:var(--fg)}
+.dtabs button:active{transform:scale(.985)}
+
 </style>
 </head>
 <body data-boot>
@@ -1539,7 +1555,7 @@ html[data-theme="light"] .cnav-i.sel:hover{background:#dcdce2}
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.9.31</span>
+    <span class="ver" id="verTag" title="版本">v1.9.32</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -4406,7 +4422,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.9.31';
+const VER = '1.9.32';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
