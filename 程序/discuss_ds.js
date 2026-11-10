@@ -92,7 +92,7 @@
     var el = inputEl();
     if (!el) return null;
     var ir = el.getBoundingClientRect();
-    var best = null, bd = 1e9;
+    var best = null, bd = 1e9, primary = null;
     all("button,div[role='button'],span[role='button']").forEach(function (b) {
       if (!vis(b) || b.disabled || b.getAttribute("aria-disabled") === "true") return;
       if (!b.querySelector("svg")) return;
@@ -100,9 +100,15 @@
       var r = b.getBoundingClientRect();
       if (r.width > 56 || r.height > 56) return;          // 大按钮是功能开关
       var d = Math.hypot(r.left - ir.right, r.top - ir.bottom) + Math.abs(r.bottom - ir.bottom);
+      // 实测（2026-11-10）：真实发送按钮没有 aria-label，只有
+      // ds-button--primary / --filled / --circle 这几个类名。按类名优先，
+      // 比纯几何位置稳（旁边还有"深度思考""联网搜索"两个同尺寸开关）。
+      if (d < 260 && /ds-button--primary|ds-button--filled/.test(String(b.className || ""))) {
+        if (!primary) primary = b;
+      }
       if (d < bd) { bd = d; best = b; }
     });
-    return bd < 260 ? best : null;
+    return primary || (bd < 260 ? best : null);
   }
 
   function send() {
@@ -122,13 +128,24 @@
   }
 
   /* ---------- 回答容器 ---------- */
-  /* .ds-markdown 是 DeepSeek 渲染 markdown 的稳定类名；退化时按「含 markdown
-     字样且内部没有再嵌套」找最内层。 */
+  /* 实测（2026-11-10，Edge 157 + chat.deepseek.com）：
+     「思考过程」和「正文回答」用的是**同一个** .ds-markdown 类，
+     区别只在父级 —— 思考过程挂在 .ds-think-content 里，正文挂在
+     .ds-message > .ds-assistant-message-main-content 里。
+     所以必须按祖先排除，只靠类名会把思考过程当答案（而且它常常比答案长得多，
+     一旦取到就是一大段「我们需要回答中文…」的推理废话）。 */
+  function isThink(el) {
+    try { return !!el.closest("[class*='think']"); } catch (e) { return false; }
+  }
+
   function answers() {
-    var nodes = all(".ds-markdown").filter(vis);
+    var nodes = all(".ds-markdown").filter(function (e) {
+      return vis(e) && !isThink(e);
+    });
     if (!nodes.length) {
       nodes = all("[class*='markdown']").filter(function (e) {
-        return vis(e) && txt(e).length > 0 && !e.querySelector("[class*='markdown']");
+        return vis(e) && txt(e).length > 0 && !isThink(e) &&
+               !e.querySelector("[class*='markdown']");
       });
     }
     return nodes;
@@ -174,7 +191,7 @@
 
   function extract(el) {
     var empty = { text: "", blocks: [], code: [], tableRows: 0, think: false };
-    if (!el) return empty;
+    if (!el || isThink(el)) return empty;
     var clone;
     try { clone = el.cloneNode(true); } catch (e) { return empty; }
     // 思考过程 / 工具条不是正文，整块摘掉。它们常常就是最难分的部分：
@@ -238,12 +255,19 @@
   }
 
   /* 读「发送之后新出现的那条」。found=false 表示新回答还没插进 DOM，
-     Python 侧这时不该做任何完成判定 —— 否则必读上一条。 */
+     Python 侧这时不该做任何完成判定 —— 否则必读上一条。
+
+     两条判据缺一不可：
+       · 容器数量变多（正常情况：新一轮会新增一个 .ds-markdown）
+       · 或者最后一条的指纹变了（「重新生成」会复用同一个容器）
+     只比指纹会有死循环：连着问两个同样的问题、答案又是一样的文字时，
+     指纹一模一样，程序会一直以为「新的还没来」，等到超时。 */
   function read(m) {
     var a = answers();
     var el = a.length ? a[a.length - 1] : null;
     var s = sig(el);
-    var found = !!el && (!m || !m.sig || s !== m.sig);
+    var grew = !!m && typeof m.count === "number" && a.length > m.count;
+    var found = !!el && (!m || !m.sig || s !== m.sig || grew);
     var ex = found ? extract(el) : { text: "", blocks: [], code: [], tableRows: 0, think: false };
     return {
       found: found, count: a.length, sig: s,

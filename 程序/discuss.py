@@ -323,6 +323,30 @@ def uooc_dump(port):
         w.close()
 
 
+def uooc_check(port):
+    """确认眼前这一页真是讨论页：输入框 + 发表按钮都得在。
+
+    实测（2026-11-10）：优课首页也能「找到」一个输入框（顶部搜索框），
+    topic() 也能从页面里掐出一段导航文字。不拦住就会把讨论回复写进搜索框、
+    或者拿"AI智慧课程"这种导航词去问 AI —— 全程不报错，最难查。
+    """
+    t = uooc_tab(port)
+    w = Winner(t, js("discuss_core.js"))
+    try:
+        d = w.evj("JSON.stringify((function(){var b=window.__UC.submitBtn();"
+                  "return {c:!!window.__UC.composer(), b:!!b, txt:b?b.text:''};})())") or {}
+        url = (t.get("url") or "")[:70]
+        if not d.get("c"):
+            raise RuntimeError("没找到讨论输入框（当前页 %s）——"
+                               "先在优课里点进具体讨论话题再跑" % url)
+        if not d.get("b"):
+            raise RuntimeError("页面上没有「发表/回复」按钮，这不像讨论页（当前页 %s）——"
+                               "先在优课里点进具体讨论话题再跑" % url)
+        return d
+    finally:
+        w.close()
+
+
 def uooc_topic(port):
     t = uooc_tab(port, need_composer=True)
     w = Winner(t, js("discuss_core.js"))
@@ -436,6 +460,21 @@ def ds_ask(port, question, conf):
         r = w.evj("JSON.stringify(window.__UCDS.send())") or {}
         if not r.get("ok"):
             raise RuntimeError("发送失败：%s" % r.get("msg"))
+
+        # 发送成功最硬的证据：输入框被页面清空了。点了按钮但消息没进队列时，
+        # 输入框里字还在 —— 不查这一下，就得干等 90 秒才报"没有输出"。
+        emptied = False
+        for attempt in (1, 2):
+            time.sleep(1.6)
+            emptied = w.ev("(function(){var i=window.__UCDS.inputEl();"
+                           "return i ? i.value.length === 0 : false;})()") is True
+            if emptied:
+                break
+            log("[DS] 点了一次发送但输入框没清空（第 %d 次），重试" % attempt)
+            w.evj("JSON.stringify(window.__UCDS.send())")
+        if not emptied:
+            raise RuntimeError("点了发送但输入框没清空，消息没发出去"
+                               "（页面可能卡住/要求人机验证）")
         log("[DS] 已发送（%s），指纹 %s，等回答…" % (r.get("how"), str(m.get("sig"))[:18]))
 
         deadline = time.time() + float(conf["ds_timeout"])
@@ -456,8 +495,13 @@ def ds_ask(port, question, conf):
             if not d.get("found"):
                 waited_new += 1
                 if waited_new == 8:
-                    log("[DS] 新回答容器还没出现（已等 %.0fs），继续等"
-                        % (waited_new * 1.2))
+                    # 等太久还没新回答：把页面末尾打出来，比空白日志有用得多
+                    try:
+                        tail = w.ev("document.body?document.body.innerText.slice(-300):''") or ""
+                    except Exception:
+                        tail = ""
+                    log("[DS] 新回答还没出现（已等 %.0fs）。页面末尾：%s"
+                        % (waited_new * 1.2, str(tail).replace("\n", " ")[:150]))
                 continue
 
             txt = (d.get("text") or "").strip()
@@ -680,16 +724,43 @@ def pause_driver():
 
     driver 只认「有视频的页」，但它会 follow 用户切标签；讨论页 URL 也带
     #/课程号，容易被当成课页接管，把页面翻走。写 control.json 暂停最省事，
-    跟看板答题是同一套约定。跑完不自动恢复 —— 由用户决定什么时候继续。
+    跟看板答题是同一套约定。
+
+    返回暂停前的 desired（""=driver 本来就没跑，没动过）。失败时用它恢复，
+    免得「抓题失败留下一个暂停态」，用户下次点开始发现刷课不动。
     """
     if not _driver_alive():
-        return False
+        return ""
+    prev = ""
+    try:
+        with open(os.path.join(HERE, "control.json"), "r", encoding="utf-8") as f:
+            prev = str((json.load(f) or {}).get("desired") or "")
+    except Exception:
+        prev = ""
     tmp = os.path.join(HERE, "control.json.%d.tmp" % os.getpid())
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"cmd": "pause", "ts": time.time(), "desired": "paused"}, f,
                       ensure_ascii=False)
         os.replace(tmp, os.path.join(HERE, "control.json"))
+        return prev or "running"      # 读不到旧值就按"本来在跑"处理
+    except Exception:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+        return ""
+
+
+def resume_control():
+    """把刷课从暂停里放出来（只在原本是在跑、且本轮没写页面时用）。"""
+    tmp = os.path.join(HERE, "control.json.%d.tmp" % os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"cmd": "resume", "ts": time.time(), "desired": "running"}, f,
+                      ensure_ascii=False)
+        os.replace(tmp, os.path.join(HERE, "control.json"))
+        log("[驱动] 本轮没动页面，已把刷课恢复")
         return True
     except Exception:
         try:
@@ -709,15 +780,20 @@ def run_once(conf, submit=None, dry=False, verbose=True):
         out.update(ok=False, stage=stage, msg=msg)
         write_state(phase="error", stage=stage, msg=msg)
         log("[失败:%s] %s" % (stage, msg))
+        # 这一轮什么都没往页面写，就失败退出了 —— 把刷课恢复回去。
+        # 留个暂停态会让人以为程序坏了（"我点开始它不动"）。
+        if out.get("driver_prev") and out["driver_prev"] != "paused":
+            resume_control()
         return out
 
     out["stage"] = "extract"
-    paused = pause_driver()
-    out["driver_paused"] = paused
-    if paused:
+    out["driver_prev"] = pause_driver()
+    out["driver_paused"] = bool(out["driver_prev"])
+    if out["driver_paused"]:
         log("[驱动] 已暂停自动刷课，免得它把讨论页切走")
     try:
         write_state(phase="extract", stage="extract", msg="抓话题")
+        uooc_check(port)                # 不是讨论页立刻失败，别白花一次提问
         topic = uooc_topic(port)
         qtext = (topic.get("title", "") + "\n" + topic.get("body", "")).strip()
         # 只把题目本身发出去：万一话题正文里带了「提交人：张三」这类行，
@@ -725,8 +801,10 @@ def run_once(conf, submit=None, dry=False, verbose=True):
         qtext = scrub_private(qtext)
         log("[抓题] %d 字：%s" % (len(qtext), qtext[:60].replace("\n", " ")))
         out.update(stage="extract", topic=topic, question=qtext)
-        if len(qtext) < 6:
-            return fail("extract", "话题文字太短（%d 字），页面结构可能没命中" % len(qtext))
+        # 15 字以下基本是导航/按钮文字（实测首页会抓到「AI智慧课程」6 个字）
+        if len(qtext) < 15:
+            return fail("extract", "抓到的内容只有 %d 字（%s），不像讨论题 ——"
+                                   "多半没进到具体话题页" % (len(qtext), qtext[:20]))
 
         wait_cooldown(port, conf)
         rate_gate(conf)                 # 提问间隔/每小时上限；这里的 DsRisk 不记次数

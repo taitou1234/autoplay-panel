@@ -48,9 +48,15 @@
   ];
 
   var COMPOSER_HINT = /讨论|回复|说点|发表|看法|观点|回答|内容|请输入/;
+  /* 单行输入框专用的严格判定。绝对不能用上面那个宽表：
+     优课首页的搜索框占位符是「请输入课程/学校/主讲老师」，
+     一匹配「请输入」就把搜索框当讨论框了（2026-11-10 实测踩到）。 */
+  var INPUT_HINT = /讨论|回复|评论|发表|看法|观点|说说|说点|你想说/;
 
   /* 输入框：优先能输入多行的，其次看占位符像不像「说点什么」。
-     页面上常有一个搜索框，它也是 input[type=text]，必须靠占位符/尺寸排掉。 */
+     踩过的坑（2026-11-10 实测）：优课首页顶部有个搜索框，它也是
+     input[type=text]，占位符又不写"搜索"两个字 —— 不加限制就会把讨论回复
+     写进搜索框里，而且不报错。所以单行输入框必须自带讨论语义才认。 */
   function composer() {
     var best = null, bestScore = 0;
     frames().forEach(function (doc) {
@@ -60,6 +66,10 @@
           var r = el.getBoundingClientRect();
           var hint = (el.getAttribute("placeholder") || el.getAttribute("data-placeholder") ||
                       el.getAttribute("aria-label") || "");
+          if (el.tagName === "INPUT") {
+            // 单行框 = 搜索框/筛选框的可能性远大于讨论框
+            if (!INPUT_HINT.test(hint)) return;
+          }
           var s = 0;
           s += Math.max(0, 60 - si * 8);                 // 选择器顺序即优先级
           if (r.height >= 60) s += 40;                   // 多行
@@ -251,6 +261,8 @@
     return {
       url: location.href,
       title: document.title,
+      // plausible=false 表示这页不像讨论页：没有输入框或者没有「发表」按钮
+      plausible: !!(c && b),
       composer: c ? { sel: c.sel, score: c.score, hint: c.hint } : null,
       composerCount: comps.length,
       composers: comps.slice(0, 12),
