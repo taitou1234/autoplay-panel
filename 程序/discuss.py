@@ -500,6 +500,42 @@ def wait_cooldown(port, conf, on_tick=None):
     return time.time() - t0
 
 
+def _driver_alive():
+    try:
+        with open(os.path.join(HERE, "driver.pid"), "r", encoding="utf-8") as f:
+            pid = int((f.read() or "0").strip())
+        if pid <= 0:
+            return False
+        os.kill(pid, 0)
+        return True
+    except Exception:
+        return False
+
+
+def pause_driver():
+    """让自动刷课停手再抓讨论。
+
+    driver 只认「有视频的页」，但它会 follow 用户切标签；讨论页 URL 也带
+    #/课程号，容易被当成课页接管，把页面翻走。写 control.json 暂停最省事，
+    跟看板答题是同一套约定。跑完不自动恢复 —— 由用户决定什么时候继续。
+    """
+    if not _driver_alive():
+        return False
+    tmp = os.path.join(HERE, "control.json.%d.tmp" % os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"cmd": "pause", "ts": time.time(), "desired": "paused"}, f,
+                      ensure_ascii=False)
+        os.replace(tmp, os.path.join(HERE, "control.json"))
+        return True
+    except Exception:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+        return False
+
+
 def run_once(conf, submit=None, dry=False, verbose=True):
     """跑一轮：抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。"""
     port = cdp_port()
@@ -513,6 +549,10 @@ def run_once(conf, submit=None, dry=False, verbose=True):
         return out
 
     out["stage"] = "extract"
+    paused = pause_driver()
+    out["driver_paused"] = paused
+    if paused:
+        log("[驱动] 已暂停自动刷课，免得它把讨论页切走")
     try:
         write_state(phase="extract", stage="extract", msg="抓话题")
         topic = uooc_topic(port)

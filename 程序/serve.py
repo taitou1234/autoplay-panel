@@ -1413,7 +1413,7 @@ def _discuss_worker(submit, dry):
         conf = discuss.load_conf()
         r = discuss.run_once(conf, submit=submit, dry=dry)
         _DISCUSS["last"] = {k: v for k, v in r.items() if k in
-                            ("ok", "stage", "msg", "answer", "question")}
+                            ("ok", "stage", "msg", "answer", "question", "driver_paused")}
     except Exception as e:
         _DISCUSS["last"] = {"ok": False, "stage": "worker", "msg": str(e)[:300]}
         try:
