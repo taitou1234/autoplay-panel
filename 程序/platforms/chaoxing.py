@@ -32,9 +32,11 @@ KEYWORD = "chaoxing.com"
 URL_HINTS = ("chaoxing.com", "edu.cn/star3",)
 # 刷课页优先（/mycourse/stu 只是课程门户，没有视频）
 PREFER_HINTS = ("studentstudy", "knowledge/cards", "ananas/modules")
-# “能刷的课页”长什么样：带 courseId 的刷课页/章节/课程门户。个人空间(i.chaoxing)、
-# 平台首页不带 → 面板“要刷哪页”只列前者
-BRUSH_RE = r"studentstudy|knowledge/cards|mooc2-ans|mycourse/"
+# “能刷的课页”长什么样：真正挂着播放器的刷课页/章节页。个人空间(i.chaoxing)、
+# 平台首页、以及 2026-10 新版“课程门户 / AI 工作台”（mooc2-ans/mycourse/stu）
+# 都不带视频和课程目录，不能算课页 —— 以前把它们算进来，开机就会抱着门户页
+# 空等（面板提示“页面不在课程里”），旁边另一家开着真课页也不去刷（2026-10-30）。
+BRUSH_RE = r"studentstudy|knowledge/cards|ananas/modules"
 GUARD = "__CX_AP"
 # 2.0：2026-10 起学习通播放器原生就有"2倍"这一档（官方给的速度，服务端记录不算异常）。
 # 早年这里定 1.5 是因为当时 2 倍会被记异常；哪天又变回去了，把这个数改回 1.5 就好。

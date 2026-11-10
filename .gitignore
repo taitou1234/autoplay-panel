@@ -21,6 +21,10 @@ caffeinate.log
 程序/control.json
 程序/risk.json
 程序/settings.json
+# 讨论自动回复：discuss.json 是这台机器的配置（含提问模板），
+# discuss_state.json 是跑批进度，都是本机状态
+程序/discuss.json
+程序/discuss_state.json
 
 # ---- 本机状态（端口/地址，跟这台机器绑定，入库只会让仓库每次运行都变脏）----
 程序/panel-url.txt

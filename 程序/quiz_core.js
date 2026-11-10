@@ -151,10 +151,98 @@
     return out;
   }
 
-  // ---------- 汇总：一套文档里两个策略都跑，取命中多的 ----------
+  // ---------- 结构策略 C：优课（uooc）考试/作业页 ----------
+  // 优课是 Angular 单页，题目数据在考试页的 scope.vm.questions 里（按题型分组，
+  // 顺序就是试卷顺序）。直接读这份数据比抠 DOM 稳：题干带 HTML、选项 key、
+  // 填空几个空、问答题 id 都在里面。DOM 只用于填答案时点选项/找编辑器。
+  function uoocType(t) {
+    t = String(t);
+    if (t === "11") return "multi";
+    if (t === "20") return "judge";
+    if (t === "30") return "blank";
+    if (t === "31" || t === "40" || t === "60") return "essay";
+    if (t === "50") return "essay";       // 材料题/综合题，按大题展示
+    return "single";
+  }
+  function htmlText(html, doc) {
+    var s = String(html || "");
+    try {
+      var d = (doc || document).createElement("div");
+      d.innerHTML = s;
+      return txt(d);
+    } catch (e) {
+      return s.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+    }
+  }
+  function uoocScope(win) {
+    try {
+      if (!win.angular) return null;
+      var d = win.document;
+      var sels = [".testPaper", ".uwidth", "[ng-controller]"];
+      for (var s = 0; s < sels.length; s++) {
+        var els = d.querySelectorAll(sels[s]);
+        for (var i = 0; i < els.length; i++) {
+          try {
+            var sc = win.angular.element(els[i]).scope();
+            if (sc && sc.vm && sc.vm.questions) return sc;
+          } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+  function stratUooc(doc) {
+    var win = (doc && (doc.defaultView || doc.parentWindow)) || window;
+    var sc = uoocScope(win);
+    if (!sc) return [];
+    var out = [], n = 0;
+    var groups = sc.vm.questions || {};
+    for (var gk in groups) {
+      if (!Object.prototype.hasOwnProperty.call(groups, gk)) continue;
+      var g = groups[gk] || {}, items = g.items || [];
+      for (var i = 0; i < items.length; i++) {
+        var q = items[i];
+        n++;
+        var type = uoocType(q.type);
+        var stem = htmlText(q.question, doc);
+        var options = [];
+        var raws = q.options || [];
+        if (type === "blank") {
+          // 优课填空题：options 不是选项，是几个空
+        } else {
+          for (var j = 0; j < raws.length; j++) {
+            var o = raws[j] || {};
+            var letter = String(o.keyText || o.key || "").toUpperCase();
+            options.push({ letter: letter, text: htmlText(o.text, doc), key: o.key });
+          }
+        }
+        out.push({
+          num: String(n),
+          type: type,
+          stem: stem || ("（第 " + n + " 题题干没读出来）"),
+          options: options,
+          blankCount: type === "blank" ? raws.length : 0,
+          strategy: "uooc",
+          serverId: q.id,
+          section: g.name || "",
+          hasImage: /<img\b/i.test(String(q.question || "")),
+          // 判断/选择的卷面编号是每个大题从 1 重排的；统一用全局序号给 AI，
+          // 否则「判断题第 1 题」和「单选题第 1 题」会串成同一题。
+          pageNum: i + 1
+        });
+      }
+    }
+    return out;
+  }
+
+  // ---------- 汇总：一套文档里三个策略都跑，取命中多的 ----------
   function extract(doc) {
     doc = doc || document;
     var a = stratTiMu(doc), b = stratQuestionLi(doc);
+    var u = stratUooc(doc);
+    if (u.length) return { count: u.length, questions: u,
+                           url: (doc.location && doc.location.href || "").slice(0, 160),
+                           title: doc.title || "" };
     var qs = a.length >= b.length ? a : b;
     // 题号兜底：抓不到编号的按顺序补；题干开头的「1.」和【单选题】标签剥掉
     // （题型已经单独是 type 字段，复制给 AI 时不用重复）
@@ -201,6 +289,7 @@
   }
 
   function extractDeep(win, seen, depth, vis) {
+    if (!depth) unlockPaste();
     win = win || window; seen = seen || []; depth = depth || 0;
     if (vis === undefined) vis = true;
     if (depth > 4) return { count: 0, questions: [], groups: 0, used: 0 };
@@ -364,6 +453,7 @@
     for (var i = 0; i < res.questions.length; i++) {
       var q = res.questions[i];
       var head = q.num + ". [" + (TYPE_CN[q.type] || q.type) + "] " + q.stem;
+      if (q.hasImage) head += "（题干含图片/代码，请结合图片作答）";
       lines.push(head);
       for (var j = 0; j < q.options.length; j++) {
         var o = q.options[j];
@@ -571,7 +661,256 @@
     return false;
   }
 
+  // ---------- 优课：解除「此任务不允许粘贴」----------
+  // 优课在作业/考试里给 UEditor 加了 beforepaste 拦截：监听器把 content.html
+  // 清空并弹「此任务不允许粘贴」。这里两件事：
+  //   ① 把这个拦截监听器从已注册列表里摘掉（不再弹提示）；
+  //   ② 兜底包一层 fireEvent：万一拦截器后来才注册，清空后把原文恢复。
+  // 只在同一个 window 上生效，所以跨同源 iframe 递归做一遍。
+  // UEditor 不同版本把监听器存在 _listeners 或 __allListeners，两个都清。
+  function stripPasteBlocker(ed) {
+    if (!ed) return;
+    var stores = ["_listeners", "__allListeners"];
+    for (var s = 0; s < stores.length; s++) {
+      try {
+        var ls = ed[stores[s]] && ed[stores[s]]["beforepaste"];
+        if (ls && ls.length) {
+          ed[stores[s]]["beforepaste"] = ls.filter(function (fn) {
+            return !/不允许粘贴/.test(String(fn));
+          });
+        }
+      } catch (e) {}
+    }
+  }
+  function unlockPasteIn(win, depth) {
+    if (!win || depth > 4) return 0;
+    var n = 0;
+    try {
+      var UE = win.UE;
+      if (UE && UE.EventBase && UE.EventBase.prototype) {
+        var proto = UE.EventBase.prototype;
+        if (!proto.__cxPastePatch) {
+          var orig = proto.fireEvent;
+          proto.fireEvent = function (type, args) {
+            if (type === "beforepaste") {
+              stripPasteBlocker(this);
+              var saved = (args && typeof args === "object" && typeof args.html === "string")
+                ? args.html : null;
+              var r = orig.apply(this, arguments);
+              if (saved !== null && args && !args.html) args.html = saved;
+              return r;
+            }
+            return orig.apply(this, arguments);
+          };
+          proto.__cxPastePatch = 1;
+        }
+        // 已经建好的编辑器：把拦截器摘掉（fireEvent 里还会再摘一次）
+        try {
+          for (var k in UE.instants || {}) stripPasteBlocker(UE.instants[k]);
+        } catch (e1) {}
+        n++;
+      }
+    } catch (e) {}
+    try {
+      for (var i = 0; i < win.frames.length; i++) {
+        var f = win.frames[i];
+        try { if (f.document) n += unlockPasteIn(f, depth + 1); } catch (e2) {}
+      }
+    } catch (e3) {}
+    return n;
+  }
+  function unlockPaste() { return unlockPasteIn(window, 0); }
+
+  // ---------- 优课：填答案 ----------
+  // 优课的数据在 Angular scope 里，填完必须把 vm.questions 里的 student_answer
+  // 一起改掉：只改 DOM 的话，提交时拿到的还是空答案。
+  function uoocApply(sc, fn) {
+    try {
+      if (sc && sc.$apply) sc.$apply(fn);
+      else fn();
+    } catch (e) {
+      try { fn(); } catch (e2) {}
+    }
+  }
+  function uoocFind(win, serverId, stem, seen, depth) {
+    win = win || window; seen = seen || []; depth = depth || 0;
+    if (depth > 4) return null;
+    try {
+      var sc = uoocScope(win);
+      if (sc && sc.vm && sc.vm.questions) {
+        var groups = sc.vm.questions, want = norm(stem);
+        for (var gk in groups) {
+          var items = (groups[gk] || {}).items || [];
+          for (var i = 0; i < items.length; i++) {
+            var it = items[i];
+            if (serverId && String(it.id) === String(serverId)) {
+              return { win: win, sc: sc, item: it };
+            }
+            if (!serverId && want && norm(htmlText(it.question, win.document)).indexOf(want) >= 0) {
+              return { win: win, sc: sc, item: it };
+            }
+          }
+        }
+      }
+      seen.push(win);
+    } catch (e) {}
+    try {
+      for (var f = 0; f < win.frames.length; f++) {
+        var fr = win.frames[f];
+        if (seen.indexOf(fr) >= 0) continue;
+        try { if (!fr.document) continue; } catch (e2) { continue; }
+        var sub = uoocFind(fr, serverId, stem, seen, depth + 1);
+        if (sub) return sub;
+      }
+    } catch (e3) {}
+    return null;
+  }
+  function uoocWrite(win, id, v) {
+    var el = null;
+    try { el = win.document.getElementById(id); } catch (e) {}
+    if (el && el.tagName === "TEXTAREA") {
+      el.value = v;
+      fireAll(win, el);
+      return true;
+    }
+    var ed = null;
+    try { ed = win.UE && win.UE.getEditor ? win.UE.getEditor(id) : null; } catch (e2) {}
+    if (ed && ed.setContent) {
+      try {
+        ed.setContent("<p>" + escHtml(v) + "</p>");
+        if (ed.sync) ed.sync();
+      } catch (e3) {}
+      return true;
+    }
+    if (el) {
+      var ifr = el.querySelector && el.querySelector("iframe");
+      try {
+        var bd = ifr && ifr.contentDocument && ifr.contentDocument.body;
+        if (bd) {
+          bd.innerHTML = "<p>" + escHtml(v) + "</p>";
+          fireAll(win, bd);
+          return true;
+        }
+      } catch (e4) {}
+    }
+    return false;
+  }
+  // 判断题返回「卷面字母」（A/B）。优课把选项乱序过，卷面字母是 keyText，
+  // 真正提交用的 key 可能是 C/A/B —— 两者要分开。
+  function uoocJudgeLetter(item, ans) {
+    var s = String(ans || "").toUpperCase();
+    var want = (/错|不正确|不对|×|✗|F/i.test(s)) ? "错"
+      : (/对|正确|√|T/i.test(s)) ? "对" : "";
+    if (!want && /^[AB]$/.test(s)) want = (s === "A") ? "对" : "错";
+    if (!want) return "";
+    var opts = item.options || [];
+    for (var i = 0; i < opts.length; i++) {
+      var t = htmlText(opts[i].text, document);
+      if ((want === "对" && /对|正确|√|T/.test(t)) ||
+          (want === "错" && /错|错误|×|F/.test(t))) {
+        return String(opts[i].keyText || opts[i].key || "").toUpperCase();
+      }
+    }
+    return want === "对" ? "A" : "B";
+  }
+  // 卷面字母 → 真正写进 input[value] 的 key（乱序题两者不同）
+  function uoocKeyOf(item, letter) {
+    var opts = item.options || [];
+    for (var i = 0; i < opts.length; i++) {
+      var disp = String(opts[i].keyText || opts[i].key || "").toUpperCase();
+      if (disp === letter) return String(opts[i].key);
+    }
+    return letter;
+  }
+  function fillUooc(q, ans) {
+    var loc = uoocFind(window, q.serverId, q.stem, [], 0);
+    if (!loc) return { num: q.num, ok: false, msg: "页面上找不到这道题（优课题目数据还没加载完？）" };
+    var item = loc.item, sc = loc.sc, win = loc.win;
+    var type = q.type;
+
+    if (type === "blank") {
+      var parts = String(ans || "").split(/[|｜;；]/);
+      var n = (item.options || []).length || q.blankCount || 1;
+      if (parts.length > n) parts = parts.slice(0, n - 1).concat([parts.slice(n - 1).join(" ")]);
+      var filled = 0, vals = [];
+      for (var i = 0; i < n; i++) {
+        var v = String((parts.length > 1 ? parts[i] : (i === 0 ? ans : "")) || "").trim();
+        vals.push(v);
+        if (v && uoocWrite(win, "u" + item.id + i, v)) filled++;
+      }
+      uoocApply(sc, function () {
+        item.student_answer = vals;
+        item.checked = vals.length > 0 && vals.every(function (x) { return !!x; });
+      });
+      return { num: q.num, ok: filled > 0,
+               msg: filled ? "已填 " + filled + "/" + n + " 个空，请核对"
+                           : "没找到可写入的填空框，请手填" };
+    }
+
+    if (type === "essay") {
+      var ok = uoocWrite(win, "u" + item.id, ans);
+      uoocApply(sc, function () {
+        item.student_answer = [String(ans || "")];
+        item.checked = true;
+      });
+      return { num: q.num, ok: ok,
+               msg: ok ? "已写入问答，务必核对（含图片的题请自己看图）"
+                       : "没找到答题编辑器，请手动写" };
+    }
+
+    // 选择 / 判断
+    var letters = [];
+    if (type === "judge") {
+      var jl = uoocJudgeLetter(item, ans);
+      if (jl) letters = [jl];
+    } else {
+      letters = String(ans || "").toUpperCase().split("").filter(function (c) { return /[A-Z]/.test(c); });
+    }
+    if (!letters.length) return { num: q.num, ok: false, msg: "答案里没有选项字母：" + ans };
+    var doc = win.document;
+    var clicked = [], missing = [], clickedKeys = [];
+    for (var k = 0; k < letters.length; k++) {
+      var lt = letters[k], key = uoocKeyOf(item, lt), inp = null;
+      try {
+        inp = doc.querySelector('input[name="' + item.id + '"][value="' + key + '"]');
+      } catch (e) {}
+      if (!inp) { missing.push(lt); continue; }
+      if (!inp.checked) { try { inp.click(); } catch (e2) {} }
+      clicked.push(lt);
+      clickedKeys.push(key);
+    }
+    // 点完让 Angular 自己写答案；万一没写进去（隐藏/被拦），直接补模型
+    var model = item.student_answer || [];
+    if (clicked.length && !model.length) {
+      uoocApply(sc, function () {
+        item.student_answer = (type === "multi") ? clickedKeys.slice() : [clickedKeys[0]];
+        item.checked = true;
+      });
+    }
+    var extra = [];
+    try {
+      var all = doc.querySelectorAll('input[name="' + item.id + '"]');
+      for (var x = 0; x < all.length; x++) {
+        if (all[x].checked && clickedKeys.indexOf(String(all[x].value).toUpperCase()) < 0) {
+          // 反查卷面字母，报给用户看的得是他看到的 A/B/C
+          var ex = String(all[x].value).toUpperCase();
+          var exDisp = ex;
+          (item.options || []).forEach(function (o) {
+            if (String(o.key).toUpperCase() === ex) exDisp = String(o.keyText || o.key).toUpperCase();
+          });
+          extra.push(exDisp);
+        }
+      }
+    } catch (e3) {}
+    var msg = clicked.length
+      ? ("已选 " + clicked.join("") + (missing.length ? "，缺 " + missing.join("") : "")
+         + (extra.length ? "；页面上还多选了 " + extra.join("") + "，请手动取消" : ""))
+      : "一个选项都没点上";
+    return { num: q.num, ok: clicked.length > 0, msg: msg };
+  }
+
   function fillOne(q, ans) {
+    if (q.strategy === "uooc") return fillUooc(q, ans);
     var loc = findQByStem(window, q.stem, [], 0);
     if (!loc) return { num: q.num, ok: false, msg: "页面上找不到这道题（可能跨域 iframe）" };
 
@@ -686,6 +1025,6 @@
 
   window.__CX_QUIZ = { extract: extract, extractDeep: extractDeep, format: format,
                        fill: fill, parseAnswers: parseAnswers, fontCSS: fontCSS,
-                       fontMap: fontMap };
+                       fontMap: fontMap, unlockPaste: unlockPaste };
   L("quiz core ready");
 })();

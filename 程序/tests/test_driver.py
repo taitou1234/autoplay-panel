@@ -262,26 +262,49 @@ def main():
     driver._LOOP.pop("_rate_pushed", None)
     driver._LOOP.pop("_rate_script_id", None)
 
-    # ---- 7.5) 开机挑页：启动器说"上次刷它"时，同分也要赢 ----
+    # ---- 7.5) 开机挑页：真课页永远优先；同档内才看“上次刷它/点过它” ----
     real_tabs, real_vis = driver._page_tabs, driver.tab_visible
     real_status = driver.STATUS_PATH
     try:
         driver.STATUS_PATH = os.path.join(tmp, "status_empty.json")
+        driver.tab_visible = lambda t: False
+        # 上次刷的是优课，但那页不是课页（联赛/活动页）；学习通开着真课页。
         driver._page_tabs = lambda: [
             {"id": "a", "url": "https://www.uooc.net.cn/league/union",
              "webSocketDebuggerUrl": "ws://x/a"},
             {"id": "b", "url": "https://mooc1.chaoxing.com/mycourse/studentstudy?courseId=1",
              "webSocketDebuggerUrl": "ws://x/b"},
         ]
-        driver.tab_visible = lambda t: False
         os.environ.pop("AUTOPLAY_LAUNCH_KEY", None)
         os.environ["AUTOPLAY_RESTORE_KEY"] = "uooc"
         t = driver.first_target()
-        check("恢复标记能压过'课页'的天然优势", (t or {}).get("id") == "a", (t or {}).get("id"))
+        check("真课页优先于'上次刷的那家'的非课页", (t or {}).get("id") == "b", (t or {}).get("id"))
+        # 学习通新版课程门户（mooc2-ans/mycourse/stu）没有视频也没有目录，不算课页
+        driver._page_tabs = lambda: [
+            {"id": "a", "url": "https://www.uooc.net.cn/home/learn/index#/1/2/3/4/5/subsection",
+             "webSocketDebuggerUrl": "ws://x/a"},
+            {"id": "b", "url": "https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/stu?courseid=1",
+             "webSocketDebuggerUrl": "ws://x/b"},
+        ]
+        t3 = driver.first_target()
+        check("课程门户压不过另一家的真课页", (t3 or {}).get("id") == "a", (t3 or {}).get("id"))
+        check("门户页不再算课页",
+              not driver.get_by_key("chaoxing").is_brush(
+                  "https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/stu?courseid=1"))
+        # 两家都是真课页：恢复标记仍然优先
+        driver._page_tabs = lambda: [
+            {"id": "a", "url": "https://www.uooc.net.cn/home/learn/index#/1/2/3/4/5/subsection",
+             "webSocketDebuggerUrl": "ws://x/a"},
+            {"id": "b", "url": "https://mooc1.chaoxing.com/mycourse/studentstudy?courseId=1",
+             "webSocketDebuggerUrl": "ws://x/b"},
+        ]
+        os.environ["AUTOPLAY_RESTORE_KEY"] = "uooc"
+        t2 = driver.first_target()
+        check("同档内恢复标记仍然优先", (t2 or {}).get("id") == "a", (t2 or {}).get("id"))
         os.environ.pop("AUTOPLAY_RESTORE_KEY", None)
         os.environ["AUTOPLAY_LAUNCH_KEY"] = "uooc"
-        t2 = driver.first_target()
-        check("显式点过的平台仍然优先", (t2 or {}).get("id") == "a", (t2 or {}).get("id"))
+        t4 = driver.first_target()
+        check("同档内显式点过的平台仍然优先", (t4 or {}).get("id") == "a", (t4 or {}).get("id"))
         os.environ.pop("AUTOPLAY_LAUNCH_KEY", None)
     finally:
         driver._page_tabs, driver.tab_visible = real_tabs, real_vis

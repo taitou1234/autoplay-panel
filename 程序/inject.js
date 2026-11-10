@@ -34,10 +34,59 @@
     resume(v);
   }
 
+  // 优课作业/考试的 UEditor 会拦粘贴（beforepaste 把内容清空并提示
+  // 「此任务不允许粘贴」）。把那个监听器摘掉，用户手动 Ctrl+V 就能用；
+  // 答题助手自己填答案走 setContent，不受这条限制。
+  function stripPaste(ed) {
+    if (!ed) return;
+    ["_listeners", "__allListeners"].forEach(function (k) {
+      try {
+        var ls = ed[k] && ed[k]["beforepaste"];
+        if (ls && ls.length) {
+          ed[k]["beforepaste"] = ls.filter(function (fn) {
+            return !/不允许粘贴/.test(String(fn));
+          });
+        }
+      } catch (e) {}
+    });
+  }
+  function allowPaste(w) {
+    try {
+      var UE = w.UE;
+      if (!UE || !UE.EventBase || !UE.EventBase.prototype) return;
+      var proto = UE.EventBase.prototype;
+      if (!proto.__uoocPastePatch) {
+        var orig = proto.fireEvent;
+        proto.fireEvent = function (type, args) {
+          if (type === "beforepaste") {
+            stripPaste(this);
+            var saved = (args && typeof args === "object" && typeof args.html === "string")
+              ? args.html : null;
+            var r = orig.apply(this, arguments);
+            if (saved !== null && args && !args.html) args.html = saved;
+            return r;
+          }
+          return orig.apply(this, arguments);
+        };
+        proto.__uoocPastePatch = 1;
+      }
+      try { for (var k in UE.instants || {}) stripPaste(UE.instants[k]); } catch (e2) {}
+    } catch (e) {}
+  }
+  function scanPaste() {
+    allowPaste(window);
+    try {
+      for (var i = 0; i < window.frames.length; i++) {
+        try { if (window.frames[i].UE) allowPaste(window.frames[i]); } catch (e) {}
+      }
+    } catch (e) {}
+  }
+
   function scan() {
     var v = vid();
     if (v) bind(v);
+    scanPaste();
   }
   scan();
-  setInterval(scan, 5000);
+  setInterval(scan, 2000);
 })();

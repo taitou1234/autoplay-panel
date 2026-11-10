@@ -473,6 +473,183 @@ def _scan_course_progress():
             pass
 
 
+# ---------------- 优课课程进度（左侧课程列表的「还剩几节」）----------------
+# 学习通从课程列表页读「任务点进度」，优课没有那个页面，改读它自己的接口：
+#   /home/course/list            → 我学的课（id / 课名 / 老师）
+#   /home/learn/getCatalogList   → 整棵章节目录（含每节的 finished、learn_task_cnt）
+# 接口必须带着登录 Cookie 发，所以和上面一样开一个后台标签页，在页面里 fetch，
+# 读完立刻关掉，不碰用户正在看的标签页。
+UOOC_PROGRESS_PATH = os.path.join(APP_DIR, "uooc_progress.json")
+UOOC_PROGRESS_TTL = 600
+_UOOC_LOCK = threading.Lock()
+_UOOC_STATE = {"running": False, "last_try": 0.0, "err": ""}
+
+_UOOC_PROGRESS_JS = r"""
+(async function () {
+  function api(u) {
+    return fetch(u, {credentials: 'include',
+                     headers: {'X-Requested-With': 'XMLHttpRequest'}})
+      .then(function (r) { return r.json(); });
+  }
+  // 数一门课还剩几节：只数真正带任务点的叶子节点（章/节/知识点混在一起，
+  // 父节点上的 learn_task_cnt 是下面任务数的汇总，重复加会把一节算好几遍）。
+  function stats(n) {
+    var kids = n.children || [], subT = 0, subD = 0, any = false;
+    for (var i = 0; i < kids.length; i++) {
+      var s = stats(kids[i]);
+      if (s.total) { subT += s.total; subD += s.done; any = true; }
+    }
+    if (any) return {total: subT, done: subD};
+    return (+n.learn_task_cnt || 0) > 0
+      ? {total: 1, done: n.finished == 1 ? 1 : 0}
+      : {total: 0, done: 0};
+  }
+  var cl = await api('/home/course/list');
+  if (!cl || cl.code !== 1) throw new Error('优课没登录，先在那个浏览器里登录优课');
+  var arr = (cl.data && cl.data.data) || [];
+  var out = [];
+  for (var i = 0; i < arr.length; i++) {
+    var c = arr[i], total = 0, done = 0;
+    try {
+      var cat = await api('/home/learn/getCatalogList?cid=' + c.id);
+      var tree = (cat && cat.data) || [];
+      for (var j = 0; j < tree.length; j++) {
+        var st = stats(tree[j]);
+        total += st.total; done += st.done;
+      }
+    } catch (e) {}
+    out.push({
+      id: String(c.id),
+      name: c.parent_name || c.name || ('课程 ' + c.id),
+      teacher: c.uname || '',
+      done: done,
+      total: total,
+      pct: total ? Math.round(done / total * 100) : 0,
+      weeks: c.weeks || '',
+      test_uncommit: +c.test_uncommit_cnt || 0,
+      homework_uncommit: +c.homework_uncommit_cnt || 0
+    });
+  }
+  return JSON.stringify(out);
+})()
+"""
+
+
+def read_uooc_progress():
+    try:
+        with open(UOOC_PROGRESS_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _scan_uooc_progress():
+    """后台标签页调优课接口读课程目录。失败抛异常。"""
+    import cdp
+    port = _cdp_port()
+    b = cdp.connect(cdp.version_info(port)["webSocketDebuggerUrl"])
+    tid = None
+    try:
+        r = b.call("Target.createTarget",
+                   {"url": "https://www.uooc.net.cn/home", "background": True})
+        tid = (r or {}).get("targetId")
+        if not tid:
+            raise RuntimeError("打不开后台标签页")
+        page = None
+        for _ in range(40):
+            time.sleep(0.5)
+            for t in cdp.list_targets(port):
+                if t.get("id") == tid:
+                    page = t
+                    break
+            if page:
+                break
+        if not page:
+            raise RuntimeError("后台标签页没起来")
+        c = cdp.connect(page["webSocketDebuggerUrl"])
+        try:
+            for _ in range(30):
+                st = c.call("Runtime.evaluate",
+                            {"expression": "document.readyState", "returnByValue": True})
+                if ((st or {}).get("result") or {}).get("value") == "complete":
+                    break
+                time.sleep(0.4)
+            rr = c.call("Runtime.evaluate",
+                        {"expression": _UOOC_PROGRESS_JS, "awaitPromise": True,
+                         "returnByValue": True}, timeout=90)
+            res = rr or {}
+            if res.get("exceptionDetails"):
+                desc = (((res.get("exceptionDetails") or {}).get("exception") or {})
+                        .get("description") or "")
+                raise RuntimeError(desc[:160] or "读优课课程列表失败")
+            raw = (res.get("result") or {}).get("value") or ""
+        finally:
+            try:
+                c.ws.close()
+            except Exception:
+                pass
+        items = json.loads(raw) if raw else []
+        if not isinstance(items, list) or not items:
+            raise RuntimeError("优课课程列表是空的（可能没登录优课）")
+        return items
+    finally:
+        if tid:
+            try:
+                b.call("Target.closeTarget", {"targetId": tid})
+            except Exception:
+                pass
+        try:
+            b.ws.close()
+        except Exception:
+            pass
+
+
+def _uooc_progress_worker():
+    try:
+        items = _scan_uooc_progress()
+        data = {"updated": time.time(),
+                "updated_str": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "items": items}
+        tmp = UOOC_PROGRESS_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, UOOC_PROGRESS_PATH)
+        with _UOOC_LOCK:
+            _UOOC_STATE["err"] = ""
+    except Exception as e:
+        with _UOOC_LOCK:
+            _UOOC_STATE["err"] = str(e)[:160]
+    finally:
+        with _UOOC_LOCK:
+            _UOOC_STATE["running"] = False
+
+
+def uooc_progress_tick(force=False):
+    """返回优课课程进度缓存；缓存过期就起后台线程统计，不阻塞面板请求。"""
+    now = time.time()
+    cache = read_uooc_progress()
+    items = cache.get("items") or []
+    updated = float(cache.get("updated") or 0)
+    stale = (not items) or (now - updated > UOOC_PROGRESS_TTL)
+    note = ""
+    with _UOOC_LOCK:
+        # 优课统计是开一个后台标签页调接口、读完就关，不碰正在播放的那个标签页，
+        # 所以刷课中也可以扫；学习通那套要读课程列表页，仍然等暂停后再扫。
+        if not _UOOC_STATE["running"] and (force or stale) \
+                and (force or now - _UOOC_STATE["last_try"] > 30):
+            _UOOC_STATE["running"] = True
+            _UOOC_STATE["last_try"] = now
+            _UOOC_STATE["err"] = ""
+            threading.Thread(target=_uooc_progress_worker, daemon=True).start()
+    with _UOOC_LOCK:
+        running = _UOOC_STATE["running"]
+        err = _UOOC_STATE["err"]
+    return {"items": items, "updated": updated,
+            "updated_str": cache.get("updated_str", ""),
+            "stale": stale, "scanning": running, "err": err, "note": note}
+
+
 def _progress_worker():
     """统计线程：成功后原子写缓存；失败把原因留给接口显示。"""
     try:
@@ -517,9 +694,17 @@ def course_progress_tick(force=False):
     with _PROGRESS_LOCK:
         running = _PROGRESS_STATE["running"]
         err = _PROGRESS_STATE["err"]
+    # 优课是另一套接口/缓存，合并到同一个响应里，看板不用再多拉一次。
+    uo = uooc_progress_tick(force=force)
     return {"ok": True, "items": items, "updated": updated,
             "updated_str": cache.get("updated_str", ""),
-            "stale": stale, "scanning": running, "err": err, "note": note}
+            "stale": stale, "scanning": running, "err": err, "note": note,
+            "uooc": uo.get("items") or [],
+            "uooc_updated": uo.get("updated") or 0,
+            "uooc_updated_str": uo.get("updated_str") or "",
+            "uooc_scanning": bool(uo.get("scanning")),
+            "uooc_err": uo.get("err") or "",
+            "uooc_note": uo.get("note") or ""}
 
 
 # ---------------- 答题助手：抓题复制 / 识别填答案 ----------------
@@ -527,7 +712,15 @@ def course_progress_tick(force=False):
 # 答案粘回来 → 程序填入 → 用户检查后提交。核心 JS 在 quiz_core.js（多策略 DOM，
 # 实测校准过再收窄）。
 _QUIZ_JS_CACHE = {"v": "", "mtime": 0.0}
-QUIZ_HINT = "chaoxing.com"
+# 答题助手支持两家：学习通（chaoxing.com）和优课（uooc.net.cn）。
+# 两家题目页都可能是 iframe（学习通 mooc-ans / 优课 /exam/），quiz_core.js
+# 在顶层文档里跨同源 iframe 找题，所以这里只要挑对顶层标签页。
+QUIZ_HINTS = ("chaoxing.com", "uooc.net.cn")
+
+
+def _quiz_hint_in(url):
+    u = (url or "").lower()
+    return any(h in u for h in QUIZ_HINTS)
 
 # 看板服务是多线程的（ThreadingTCPServer），两个答题请求同时进来会互相踩：
 # 都要 delete 页面上的 __CX_QUIZ 再重新注入，先注入的会被后一个删掉。
@@ -666,21 +859,33 @@ def _quiz_eval(expression, timeout=8, skip_empty=False):
         if t.get("type") != "page":
             continue
         u = (t.get("url") or "").lower()
-        if QUIZ_HINT in u:
+        if _quiz_hint_in(u):
             tabs.append(t)
     if not tabs:
-        raise RuntimeError("没找到学习通标签页，先在浏览器里打开测验/作业页")
+        raise RuntimeError("没找到学习通/优课标签页，先在浏览器里打开测验/作业页")
     # 打分挑页：作业/考试页最像题目页；章节页里常嵌测验 iframe，排第二；
     # 个人空间首页、登录页、about:blank 永远没题，压到最后（2026-10-27 实测踩到）。
     def _score(u):
         u = (u or "").lower()
         s = 0
-        if re.search(r"dohomework|work/|/exam|tiku|paper", u):
-            s += 100
-        if "studentstudy" in u:
-            s += 60
-        if "space/index" in u or "passport" in u or u.startswith("about:"):
-            s -= 100
+        if "uooc.net.cn" in u:
+            # 优课：直接开着的 /exam/ 最准；播放/学习页里会嵌 /exam/ iframe，排第二；
+            # 课程主页、"我的课程"列表页永远没题。
+            if "/exam/" in u:
+                s += 110
+            if "learn/index" in u:
+                s += 90
+            if "home/course" in u:
+                s += 20
+            if "center/course" in u or u.rstrip("/").endswith("uooc.net.cn/home"):
+                s -= 60
+        else:
+            if re.search(r"dohomework|work/|/exam|tiku|paper", u):
+                s += 100
+            if "studentstudy" in u:
+                s += 60
+            if "space/index" in u or "passport" in u or u.startswith("about:"):
+                s -= 100
         return -s
     tabs.sort(key=lambda t: (_score(t.get("url")),
                              0 if (t.get("url") or "").startswith("http") else 1,
@@ -705,7 +910,9 @@ def _quiz_eval(expression, timeout=8, skip_empty=False):
         c = None
         try:
             c = cdp.connect(t["webSocketDebuggerUrl"])
-            _ensure_font_lib(c)
+            # 字体反爬只有学习通有，优课不用塞这 400KB
+            if "chaoxing.com" in u_raw.lower():
+                _ensure_font_lib(c)
             # 先删掉页面里可能残留的旧 __CX_QUIZ：quiz_core.js 开头是
             # 「已存在就 return」，不删的话改了 core 也要用户手动刷新页面才生效。
             r = c.call("Runtime.evaluate",
@@ -740,7 +947,7 @@ def _quiz_eval(expression, timeout=8, skip_empty=False):
                 except Exception:
                     pass
     detail = ("；试过：" + " / ".join(tried[:4])) if tried else ""
-    raise RuntimeError("学习通标签页都试过了，没拿到结果：" + (last_err or "未知原因") + detail)
+    raise RuntimeError("学习通/优课标签页都试过了，没拿到结果：" + (last_err or "未知原因") + detail)
 
 
 def _open_section_js(name):
@@ -840,10 +1047,14 @@ def quiz_open(name):
         return {"ok": False, "msg": "缺任务名"}
     import cdp
     port = _cdp_port()
-    tabs = [t for t in cdp.list_targets(port)
-            if t.get("type") == "page" and QUIZ_HINT in (t.get("url") or "").lower()]
+    all_tabs = [t for t in cdp.list_targets(port)
+                if t.get("type") == "page" and _quiz_hint_in(t.get("url") or "")]
+    tabs = [t for t in all_tabs if "chaoxing.com" in (t.get("url") or "").lower()]
     if not tabs:
-        return {"ok": False, "msg": "没找到学习通标签页，先打开课程目录页"}
+        if any("uooc.net.cn" in (t.get("url") or "").lower() for t in all_tabs):
+            return {"ok": False,
+                    "msg": "优课的测验/作业要先在浏览器里点开（课程页 → 测验/作业 → 前往），再点「抓题并复制」"}
+        return {"ok": False, "msg": "没找到学习通/优课标签页，先打开课程目录页"}
     tabs.sort(key=lambda t: (0 if "studentstudy" in (t.get("url") or "") else 1,
                              t.get("url") or ""))
     js = _open_section_js(name)
@@ -1177,6 +1388,58 @@ def quiz_fill(answers):
     return res
 
 
+# ---- 优课讨论自动作答（discuss.py）------------------------------------------
+# 一轮要连浏览器、等 DeepSeek 出答案、再等冷却，几十秒到几分钟，绝不能同步等：
+# 前端点一下立刻返回，进度写 discuss_state.json，看板轮询它。
+_DISCUSS = {"busy": False, "started": 0.0, "round": 0, "last": {}}
+_DISCUSS_LOCK = threading.Lock()
+
+
+def discuss_state():
+    import discuss
+    st = discuss.read_state()
+    st["busy"] = _DISCUSS["busy"]
+    st["started"] = _DISCUSS["started"]
+    st["conf"] = discuss.load_conf()
+    st["last"] = _DISCUSS["last"]
+    return st
+
+
+def _discuss_worker(submit, dry):
+    import discuss
+    try:
+        # 驱动会把讨论页当成「无视频任务」抢着切走，跑之前先让它停手
+        _pause_driver_quietly()
+        conf = discuss.load_conf()
+        r = discuss.run_once(conf, submit=submit, dry=dry)
+        _DISCUSS["last"] = {k: v for k, v in r.items() if k in
+                            ("ok", "stage", "msg", "answer", "question")}
+    except Exception as e:
+        _DISCUSS["last"] = {"ok": False, "stage": "worker", "msg": str(e)[:300]}
+        try:
+            discuss.write_state(phase="error", stage="worker", msg=str(e)[:300])
+        except Exception:
+            pass
+    finally:
+        with _DISCUSS_LOCK:
+            _DISCUSS["busy"] = False
+
+
+def discuss_run(submit=False, dry=False):
+    """起后台线程跑一轮。正在跑就不重复起（防连点）。"""
+    with _DISCUSS_LOCK:
+        if _DISCUSS["busy"]:
+            return {"ok": False, "msg": "上一轮还没跑完，等它结束"}
+        _DISCUSS["busy"] = True
+        _DISCUSS["started"] = time.time()
+        _DISCUSS["round"] += 1
+        _DISCUSS["last"] = {}
+    threading.Thread(target=_discuss_worker, args=(bool(submit), bool(dry)),
+                     daemon=True).start()
+    return {"ok": True, "msg": "已开始（%s）" % ("只试通道，不写页面" if dry else
+                                                ("填完自动发表" if submit else "填完停手"))}
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     # HTTP/1.0 每条请求都新建 TCP 连接（看板 1 秒一轮、每轮 2~3 个请求），
     # 日志里全是 accept/close。开 keep-alive 让浏览器复用连接（2026-10-25）。
@@ -1410,6 +1673,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(quiz_extract())
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/discuss/state":
+            # 讨论自动作答的进度（前端 1.5 秒轮询这个）
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            try:
+                return self._json(discuss_state())
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/discuss/dump":
+            # 诊断：把优课讨论页里找到的输入框/按钮/话题原样打出来，
+            # 选择器没命中时靠它收窄（第一次实测必跑一次）
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            try:
+                import discuss
+                return self._json({"ok": True, "data": discuss.uooc_dump(_cdp_port())})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:300]})
         return self._send("not found", "text/plain; charset=utf-8", 404)
 
     def do_POST(self):
@@ -1437,6 +1718,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 body = self._read_body()
                 return self._json(quiz_open(str(body.get("name") or "")))
+            except ValueError as e:
+                return self._json({"ok": False, "msg": str(e)}, 400)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if parsed.path == "/discuss/run":
+            # 讨论自动作答：抓题 → 问 DeepSeek 网页 → 填回 →（可选）发表
+            try:
+                body = self._read_body()
+            except ValueError as e:
+                return self._json({"ok": False, "msg": str(e)}, 400)
+            dry = bool(body.get("dry"))
+            submit = bool(body.get("submit"))
+            return self._json(discuss_run(submit=submit, dry=dry))
+        if parsed.path == "/discuss/config":
+            # 只认这几个键，别的一律不进盘
+            try:
+                import discuss
+                body = self._read_body()
+                conf = discuss.load_conf()
+                if "auto_submit" in body:
+                    conf["auto_submit"] = bool(body.get("auto_submit"))
+                for k, lo, hi in (("cooldown", 0, 3600), ("max_wait", 10, 3600),
+                                  ("ds_timeout", 20, 600), ("min_answer", 0, 2000)):
+                    if k in body:
+                        try:
+                            v = int(body.get(k))
+                        except (TypeError, ValueError):
+                            continue
+                        conf[k] = max(lo, min(hi, v))
+                if isinstance(body.get("prompt"), str) and body["prompt"].strip():
+                    p = body["prompt"].strip()[:4000]
+                    if "{q}" not in p:
+                        p += "\n\n{q}"
+                    conf["prompt"] = p
+                ok = discuss.save_conf(conf)
+                return self._json({"ok": ok, "conf": conf,
+                                   "msg": "已保存" if ok else "写盘失败"})
             except ValueError as e:
                 return self._json({"ok": False, "msg": str(e)}, 400)
             except Exception as e:

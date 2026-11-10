@@ -2062,6 +2062,22 @@ def find_tab(platform=None, prefer_url=None):
     return pool[0]
 
 
+def other_brush_tab(exclude_key=""):
+    """另一家平台上真正能刷的标签页，返回 (平台key, tab)；没有返回 None。
+
+    用于“当前这页没视频也没目录”的兜底：别抱着课程门户/列表页空等，
+    旁边另一家开着真课页就去刷那家。只认 is_brush 的页面，不接管登录页/首页。
+    """
+    for t in _page_tabs():
+        k = detect(t.get("url"))
+        if not k or k == exclude_key:
+            continue
+        adp = get_by_key(k)
+        if adp and adp.is_brush(t.get("url")):
+            return k, t
+    return None
+
+
 PROBE_JS = r"""(function(){
   if (!window.__AP_HOOK) {
     window.__AP_HOOK = 1; window.__AP_ACT = 0;
@@ -2154,8 +2170,11 @@ def first_target():
     不可靠（代码里 tab_probe 注释就写了两个标签都报 visible），实际效果等于
     “按 /json/list 顺序拿第一个”——launcher 明确点了“学习通”，驱动照样接优课。
     现在打分（分数高者优先）：
-      页面类型：is_brush（真在课页）= 3 分，该平台其他页面 = 1 分；
-      同分再看：+4 用户双击启动明确点过的平台（环境变量 AUTOPLAY_LAUNCH_KEY）；
+      先分两档：is_brush（真在课页）永远排在“课程门户/个人空间/首页”这类
+                非课页前面 —— 门户页没视频没目录，接了也只会空等，
+                哪怕它正是“上次刷的那家”（2026-10-30 现场：学习通新版
+                课程门户压过优课真课页，两家都不刷）。
+      同档再看：+4 用户双击启动明确点过的平台（环境变量 AUTOPLAY_LAUNCH_KEY）；
                 +3 上次开机刷的平台（status.json 里的 platform_key）；
                 +4 启动器按"上次刷的那家"恢复（环境变量 AUTOPLAY_RESTORE_KEY）；
                 +1/0 眼前可见探针 —— 只作最后决胜，不当主裁判。
@@ -2195,14 +2214,15 @@ def first_target():
         if last_key and k == last_key:
             s += 3
             why += "·上次刷它"
-        scored.append((s, tab_visible(t), why, k, t))
-    # 分数降序、可见性降序；同分保持列表原顺序（stable sort）
-    scored.sort(key=lambda x: (-x[0], -x[1]))
+        # 第一关键字是“是不是真课页”，第二才是加分。门户页分数再高也不接。
+        scored.append((1 if brush else 0, s, tab_visible(t), why, k, t))
+    # 档位降序、分数降序、可见性降序；同分保持列表原顺序（stable sort）
+    scored.sort(key=lambda x: (-x[0], -x[1], -x[2]))
     parts = []
-    for s, _vis, why, k, t in scored:
+    for _b, s, _vis, why, k, t in scored:
         nm = getattr(get_by_key(k), "name", k)
         parts.append("%s·%s(%d分)" % (nm, why, s))
-    s0, _v0, why0, k0, t0 = scored[0]
+    _b0, s0, _v0, why0, k0, t0 = scored[0]
     nm0 = getattr(get_by_key(k0), "name", k0)
     if launch_key:
         log("[智能启动] 你这台点的是「%s」: 候选 %s" %
@@ -2225,11 +2245,20 @@ def pick_first_target():
     resume_key = (os.environ.get("AUTOPLAY_RESUME_KEY") or "").strip().lower()
     if resume_key and get_by_key(resume_key):
         t = find_tab(platform=resume_key)
-        if t:
+        if t and get_by_key(resume_key).is_brush(t.get("url")):
             log("[复活] 看门狗重启，直接续「%s」（不重新挑页）" %
                 getattr(get_by_key(resume_key), "name", resume_key))
             return t
-        log("[复活] %s 的标签页没开了，退回打分挑页" %
+        if t:
+            # 上次那页已经不是课页（课程门户/个人空间/登录页/列表页）：
+            # 抱着它只会空等。另一家开着真课页就接那家（2026-10-30）。
+            _alt = other_brush_tab(resume_key)
+            if _alt:
+                log("[复活] 上次那页不是课页(%s)，改接「%s」的课页" %
+                    ((t.get("url") or "")[:60],
+                     getattr(get_by_key(_alt[0]), "name", _alt[0])))
+                return _alt[1]
+        log("[复活] %s 的标签页没开了或不是课页，退回打分挑页" %
             getattr(get_by_key(resume_key), "name", resume_key))
     return first_target()
 
@@ -2361,7 +2390,7 @@ def main():
         except Exception:
             pass
 
-    def do_switch(key):
+    def do_switch(key, tab=None):
         """切到指定平台：先找它的标签页，没有就新开一个，然后重连 + 重绑适配器。"""
         nonlocal last_video_click_ts, last_end_ts, last_prompt_ts, last_quiz_ts
         nonlocal last_resume_ts, last_speed_ts, last_kind_ts, last_manskip_ts, last_flip_ts
@@ -2369,7 +2398,7 @@ def main():
         if want is None:
             emit("切换失败：不认识平台「%s」" % key)
             return False
-        t = pick_tab(key_of(want))
+        t = tab or pick_tab(key_of(want))
         if t is None:
             log("[切换] %s 没开标签页，新开一个首页" % want.name)
             open_tab(HOME_URL.get(key_of(want), ""))
@@ -3499,6 +3528,29 @@ def main():
                             if _cat_n <= 0:
                                 _LOOP["dead_end"] = 0
                                 _LOOP["novid_cycles"] = 0
+                                # 这页既没视频也没课程目录（新版课程门户 / 列表 / 登录页）：
+                                # 别一直原地劝用户“点进任意一节”。另一家开着真课页就切过去
+                                # （2026-10-30 现场：学习通门户占着，优课真课页一直没被刷）。
+                                try:
+                                    _hu2 = cdp.call("Runtime.evaluate", {
+                                        "expression": "(location.href||'')",
+                                        "returnByValue": True})
+                                    _hu2 = (_hu2 or {}).get("result", {}).get("value") or ""
+                                except Exception:
+                                    _hu2 = _LOOP.get("tab_url") or ""
+                                _brush2 = (getattr(ADP, "brush_re", "") or "")
+                                _cur_is_brush = bool(
+                                    _brush2 and _hu2 and re.search(_brush2, _hu2, re.I))
+                                _alt = None if _cur_is_brush else other_brush_tab(
+                                    _LOOP.get("platform_key") or "")
+                                if _alt and time.time() - (_LOOP.get("_cross_switch_ts") or 0) > 120:
+                                    _LOOP["_cross_switch_ts"] = time.time()
+                                    _alt_name = getattr(get_by_key(_alt[0]), "name", _alt[0])
+                                    log("[等待] 当前页没有视频和课程目录，改接「%s」的真课页: %s" %
+                                        (_alt_name, (_alt[1].get("url") or "")[:60]))
+                                    if do_switch(_alt[0], _alt[1]):
+                                        emit("当前页不能刷，已自动切到「%s」" % _alt_name)
+                                        continue
                                 emit("页面不在课程里 —— 请在浏览器打开课程，点进任意一节")
                                 log("[等待] 页面上没有课程目录，不判定「刷完了」")
                                 time.sleep(10)

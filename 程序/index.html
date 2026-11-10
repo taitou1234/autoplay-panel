@@ -644,6 +644,8 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
    两边不同时露脸（2026-10-29：保留三步结构，只把做完的步骤压成一行）。 */
 .qmini:hover{color:var(--fg);border-color:var(--fg-3)}
 .qmini:disabled{opacity:.5;cursor:default}
+/* 讨论卡上的开关态：开着 = 橙（要人留意），别用绿色冒充「一切正常」 */
+.qmini.on{color:var(--warn);border-color:var(--warn)}
 .qmini:hover{color:var(--fg);border-color:var(--fg-3)}
 .qmini:disabled{opacity:.55;cursor:default}
 .qrow{display:flex;gap:10px;align-items:center}
@@ -1871,6 +1873,22 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
             <div class="qs-h"><i class="n">3</i><span class="qs-t">自己检查后提交</span></div>
             <div class="qs-b">
               <p class="qhint warn">程序只点选项 / 写填空，不碰提交按钮；填空答案格式不一致时要手动改。</p>
+            </div>
+          </div>
+          <!-- 讨论自动回复：优课讨论页抓话题 → DeepSeek 网页问 → 填回输入框（默认不发表） -->
+          <div class="qs" id="qs4" data-state="idle">
+            <div class="qs-h"><i class="n">4</i><span class="qs-t">讨论自动回复</span>
+              <span class="qstat" id="dsStat" aria-live="polite"></span>
+              <span class="qs-acts"><button class="qmini" id="dsDump" type="button">看页面结构</button></span></div>
+            <div class="qs-b">
+              <p class="qhint">停在优课<b>讨论页</b>点「自动回复」：抓话题 → 去 DeepSeek 网页提问 →
+                自动读回答 → 填回输入框。冷却没到会自动等。</p>
+              <div class="qrow">
+                <button class="qbtn qbtn-main" id="dsRun">自动回复</button>
+                <button class="qbtn" id="dsDry" type="button">只试通道</button>
+                <button class="qmini" id="dsAuto" type="button">发表：关</button>
+              </div>
+              <pre class="qpreview" id="dsPreview" hidden></pre>
             </div>
           </div>
         </div>
@@ -3791,8 +3809,8 @@ async function openQuizItem(name, btn){
   let quizTotal = 0;
   /* 抓题时服务端返回的全文（带格式要求），「再复制」直接写回剪贴板。 */
   let lastText = '';
-  // 学习通页面偶尔会卡住不回话，fetch 就一直挂着，界面停在「正在抓题…」像个死机。
-  // 统一加超时：到点主动中断并给明确提示，用户知道该刷新学习通页面而不是干等。
+  // 题目页偶尔会卡住不回话，fetch 就一直挂着，界面停在「正在抓题…」像个死机。
+  // 统一加超时：到点主动中断并给明确提示，用户知道该刷新题目页而不是干等。
   const fetchT = (url, opt, ms)=>{
     const ctl = new AbortController();
     const timer = setTimeout(()=>ctl.abort(), ms || 25000);
@@ -3800,7 +3818,7 @@ async function openQuizItem(name, btn){
       .finally(()=>clearTimeout(timer));
   };
   const errText = (e)=> (e && e.name === 'AbortError')
-    ? '超时了：学习通页面没响应，刷新一下那个页面再点'
+    ? '超时了：题目页没响应，刷新一下那个页面再点'
     : ('请求失败：' + (e && e.message || e));
   const setStat = (el, txt, cls)=>{
     el.textContent = txt; el.className = 'qstat' + (cls ? ' ' + cls : '');
@@ -3933,7 +3951,7 @@ async function openQuizItem(name, btn){
     preview.hidden = true;
     // 页面卡住时前端会安静等好几秒，看着像死机 —— 3 秒后给一句「还在抓」。
     const slow = setTimeout(()=>{
-      if (grabBtn.disabled) setStat(grabStat, '还在抓…学习通页面没响应的话最多等 25 秒');
+      if (grabBtn.disabled) setStat(grabStat, '还在抓…学习通/优课页面没响应的话最多等 25 秒');
     }, 3000);
     try{
       const r = await fetchT('/quiz/extract', null, 25000).then(x=>x.json());
@@ -4193,6 +4211,121 @@ async function openQuizItem(name, btn){
       fillBtn.disabled = false;
     }
   };
+})();
+/* ---------- 讨论自动回复：优课抓话题 → DeepSeek 网页问 → 填回 ---------- */
+(function(){
+  const runBtn = $('#dsRun'), dryBtn = $('#dsDry'), autoBtn = $('#dsAuto'),
+        dumpBtn = $('#dsDump'), stat = $('#dsStat'), preview = $('#dsPreview');
+  if (!runBtn) return;
+  let auto = false, busy = false;
+
+  const fetchT = (url, opt, ms)=>{
+    const ctl = new AbortController();
+    const t = setTimeout(()=>ctl.abort(), ms || 20000);
+    return fetch(url, Object.assign({}, opt || {}, {signal: ctl.signal}))
+      .finally(()=>clearTimeout(t));
+  };
+  const errText = (e)=> (e && e.name === 'AbortError')
+    ? '超时：浏览器没回话，看看优课/DeepSeek 两个标签页都开着没'
+    : ('请求失败：' + (e && e.message || e));
+  const setStat = (txt, cls)=>{ stat.textContent = txt; stat.className = 'qstat' + (cls ? ' ' + cls : ''); };
+  const PHASE = {extract:'抓话题…', ask:'问 DeepSeek…', fill:'填进输入框…',
+                 submit:'发表中…', cooldown:'等冷却', waiting:'已填好，等你点发表',
+                 idle:'完成', error:'出错'};
+
+  const setAuto = (v)=>{
+    auto = !!v;
+    autoBtn.textContent = '发表：' + (auto ? '开' : '关');
+    autoBtn.classList.toggle('on', auto);
+  };
+
+  /* 进度：服务端一轮几十秒到几分钟，前端只轮询状态，不阻塞 */
+  const tick = async ()=>{
+    if (busy || document.hidden) return;
+    try{
+      const s = await fetchT('/discuss/state', null, 4000).then(x=>x.json());
+      if (s && s.conf) setAuto(s.conf.auto_submit);
+      const ph = s.phase || '';
+      const last = s.last || {};
+      if (s.busy){
+        let msg = PHASE[ph] || ph || '跑着…';
+        if (ph === 'cooldown' && s.cooldown_until){
+          const left = Math.max(0, Math.round(s.cooldown_until - Date.now()/1000));
+          msg = '等冷却 ' + left + ' 秒';
+        }
+        setStat(msg, ph === 'error' ? 'err' : '');
+      } else if (last.ok){
+        setStat(last.msg || '完成', 'ok');
+      } else if (last.msg){
+        setStat(last.msg, 'err');
+      } else if (ph === 'waiting'){
+        setStat(s.msg || '已填好，等你点发表', 'warn');
+      } else if (ph === 'error'){
+        setStat(s.msg || '出错', 'err');
+      }
+      if (last.answer || last.question){
+        preview.hidden = false;
+        preview.textContent = (last.question ? '【话题】\n' + last.question + '\n\n' : '') +
+                              (last.answer ? '【回复】\n' + last.answer : '');
+      }
+    }catch(e){ /* 看板没起来时静默，别在界面上刷红字 */ }
+  };
+
+  const go = async (dry)=>{
+    if (busy) return;
+    busy = true; runBtn.disabled = dryBtn.disabled = true;
+    setStat(dry ? '试通道…' : '开始…');
+    try{
+      const r = await fetchT('/discuss/run', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({dry: !!dry, submit: !dry && auto})
+      }, 8000).then(x=>x.json());
+      setStat(r.msg || (r.ok ? '已开始' : '没能开始'), r.ok ? '' : 'err');
+    }catch(e){
+      setStat(errText(e), 'err');
+    }finally{
+      busy = false; runBtn.disabled = dryBtn.disabled = false;
+      tick();
+    }
+  };
+
+  runBtn.onclick = ()=>go(false);
+  dryBtn.onclick = ()=>go(true);
+  autoBtn.onclick = async ()=>{
+    const v = !auto;
+    setAuto(v);
+    try{
+      await fetchT('/discuss/config', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({auto_submit: v})
+      }, 6000);
+    }catch(e){ setStat(errText(e), 'err'); }
+  };
+  /* 第一次实测必用：把页面上找到的输入框/按钮原样打出来 */
+  dumpBtn.onclick = async ()=>{
+    dumpBtn.disabled = true;
+    setStat('看结构…');
+    try{
+      const r = await fetchT('/discuss/dump', null, 20000).then(x=>x.json());
+      if (!r.ok){ setStat(r.msg || '看不出来', 'err'); return; }
+      const d = (r.data && r.data.dump) || {};
+      preview.hidden = false;
+      preview.textContent = JSON.stringify({
+        url: d.url, 输入框: d.composer, 找到几个输入框: d.composerCount,
+        候选: d.composers, 发表按钮: d.submit, 冷却: d.cooldown,
+        话题标题: d.topic && d.topic.title, 话题字数: d.topic && d.topic.body.length
+      }, null, 2);
+      setStat(d.composer ? '找到输入框' : '没找到输入框', d.composer ? 'ok' : 'err');
+    }catch(e){
+      setStat(errText(e), 'err');
+    }finally{
+      dumpBtn.disabled = false;
+    }
+  };
+
+  setAuto(false);
+  setInterval(tick, 2000);
+  tick();
 })();
 addEventListener('resize', ()=>{
   if (!V) return;
@@ -4991,6 +5124,35 @@ function liveCourses(st){
         : (m.updated ? m.updated.slice(5, 10) : '还没开始'),
       fresh: (g && g.updated) ? g.updated.slice(5, 16)
         : (m.updated ? m.updated.slice(5, 10) : '未扫描')
+    });
+  });
+  /* 优课课程：学习通那套课程名册没有它，服务端用优课自己的接口扫好放进
+     /course_progress 的 uooc 字段。这里必须排在「记忆里的老记录」前面，
+     否则同一门课会先按记忆显示成「课程 826159103 / 剩余—」。 */
+  const uoocItems = (liveData.progress && liveData.progress.uooc) || [];
+  const uoocUpd = (liveData.progress && liveData.progress.uooc_updated_str) || '';
+  uoocItems.forEach(x=>{
+    const id = String(x.id || '');
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const done = Number(x.done) || 0;
+    const total = Number(x.total) || 0;
+    rows.push({
+      plat: 'uooc',
+      id,
+      clazzid: '',
+      name: x.name || ('课程 ' + id),
+      teacher: x.teacher || '—',
+      done,
+      total: total || null,
+      tasks: [],
+      current: '',
+      failed: 0,
+      manual: 0,
+      ...ptFields(null),
+      st: total && done >= total ? 'done' : 'pending',
+      upd: uoocUpd ? uoocUpd.slice(5, 16) : '',
+      fresh: uoocUpd ? uoocUpd.slice(5, 16) : '已同步'
     });
   });
   /* 记忆里有、课程表里没有的老记录：优课那几门没有课程名册，只能按 id 列出来。
