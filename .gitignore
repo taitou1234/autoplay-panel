@@ -25,6 +25,7 @@ caffeinate.log
 # discuss_state.json 是跑批进度，都是本机状态
 程序/discuss.json
 程序/discuss_state.json
+程序/discuss_rate.json
 
 # ---- 本机状态（端口/地址，跟这台机器绑定，入库只会让仓库每次运行都变脏）----
 程序/panel-url.txt

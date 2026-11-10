@@ -23,6 +23,7 @@
 import argparse
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -39,6 +40,7 @@ except Exception:                                     # 脱离挂机助手单独
 
 STATE_PATH = os.path.join(HERE, "discuss_state.json")
 CONF_PATH = os.path.join(HERE, "discuss.json")
+RATE_PATH = os.path.join(HERE, "discuss_rate.json")
 LOG_PATH = os.path.join(HERE, "discuss.log")
 
 # ---- 默认配置（可被 discuss.json 覆盖）--------------------------------------
@@ -49,6 +51,12 @@ DEFAULT_CONF = {
     "max_wait": 240,
     # 等 DeepSeek 出完整答案的上限（秒）
     "ds_timeout": 150,
+    # 两次提问之间最短间隔（秒）+ 随机抖动上限。别贴着官网上限打，
+    # 免费额度账号被限流一次要等好几分钟。
+    "ds_min_gap": 12,
+    "ds_jitter": 6,
+    # 一小时内最多问几次（超过就停，明天再来）
+    "ds_hourly": 20,
     # True = 填完自动点「发表」；False = 只填，等人点
     "auto_submit": False,
     # 提问模板。{q} 会被替换成话题正文。
@@ -355,70 +363,225 @@ def ds_dump(port):
         w.close()
 
 
-def ds_ask(port, question, conf):
-    """把问题发到 DeepSeek 网页，等回答稳定后返回文本。
+class AnswerGate:
+    """判断流式回答写完没有。纯逻辑，不碰浏览器，方便单测。
 
-    完成判据三条同时成立才算「答完了」（只用其中一条都会被中间态骗）：
-      ① 页面不再显示「停止生成」
-      ② 最后一条回答的文本长度 ≥ min_answer
-      ③ 连续两次轮询（间隔 1.2s）文本完全没变
+    三个输入：这一轮读到的字数、页面还在不在生成、操作条有没有出现。
+    规则：
+      · 字数**变少** = 容器被重建（重新生成/虚拟列表复用）→ 稳定计数清零
+      · 字数没变且不在生成 → 稳定 +1
+      · 其它情况（字数在涨、还在生成）→ 清零
+      · 稳定 2 轮 + 字数够 + 不在生成 → 只有出现操作条才算完
+      · 没有操作条（版本不同）→ 稳定 3 轮也算完
+    """
+
+    def __init__(self, min_answer=40):
+        self.min_answer = int(min_answer)
+        self.prev = -1
+        self.stable = 0
+
+    def feed(self, ln, streaming, ops_bar):
+        ln = int(ln or 0)
+        if ln < self.prev:
+            self.stable = 0
+        elif ln == self.prev and not streaming:
+            self.stable += 1
+        else:
+            self.stable = 0
+        self.prev = ln
+        if self.stable >= 2 and ln >= self.min_answer and not streaming:
+            return bool(ops_bar) or self.stable >= 3
+        return False
+
+
+def ds_ask(port, question, conf):
+    """把问题发到 DeepSeek 网页，等这一轮回答写完，返回正文文本。
+
+    为什么要打指纹：发送后新回答容器不是立刻出现的（先占位、再插 DOM）。
+    只取「最后一条 .ds-markdown」会在前 1~2 秒读到**上一轮**的答案 —— 表现成
+    「答案驴唇不对马嘴」，而且不报错，最难查。
+
+    完成判据（四个信号，按可靠度排）：
+      ① 指纹变了 = 新回答真的出现了（没有它，后面全部不成立）
+      ② 页面不再显示「停止生成」
+      ③ 文本长度连续两轮不变（间隔 1.2s），且长度不低于 min_answer
+      ④ 出现「复制/重新生成」操作条 —— 生成结束才渲染，最硬
+    ④有就直接收；没有的话稳定轮数提到 3 轮再收（不同版本可能没这根条）。
+    长度**变短**要当作「容器被重建」重置稳定计数，不能算完成。
     """
     t = ds_tab(port)
     if not t:
         raise RuntimeError("DeepSeek 标签页不见了")
     w = Winner(t, js("discuss_ds.js"))
     try:
-        before = w.evj("JSON.stringify(window.__UCDS.last())") or {}
-        base_count = int(before.get("count") or 0)
-
-        # 登录/验证码检查：不做自动登录，直接告诉人
-        body = w.ev("document.body?document.body.innerText.slice(0,600):''") or ""
-        if re.search(r"扫码登录|手机号登录|验证码登录|请先登录", body) and "chat-input" not in body:
+        # ① 先确认账号状态：要登录 / 被限流 / 额度用完，一律不碰页面，直接停
+        rk = w.evj("JSON.stringify(window.__UCDS.risk())") or {}
+        if rk.get("login"):
             dl = w.evj("JSON.stringify(window.__UCDS.dump())") or {}
             if not dl.get("input"):
-                raise RuntimeError("DeepSeek 页面要求登录：在浏览器里登录一次再跑（程序不做自动登录）")
+                raise RuntimeError("DeepSeek 要登录：在浏览器里登录一次再跑"
+                                   "（程序不代登录、不碰账号密码）")
+        if rk.get("hit"):
+            raise DsRisk("DeepSeek 页面提示「%s」——先别问，等一会儿再跑" % rk.get("word"))
 
-        w.evj("JSON.stringify(window.__UCDS.setText(%s))" % json.dumps(question), timeout=20)
-        r = w.evj("JSON.stringify(window.__UCDS.send())")
-        if not (r or {}).get("ok"):
-            raise RuntimeError("发送失败：%s" % (r or {}).get("msg"))
-        log("[DS] 已发送（%s），等回答…" % (r or {}).get("how"))
+        m = w.evj("JSON.stringify(window.__UCDS.mark())") or {}
+        if not m.get("count") and not m.get("sig"):
+            # 页面上一条回答都没有，属于正常（新会话），mark 里 count=0 就行
+            pass
+
+        wr = w.evj("JSON.stringify(window.__UCDS.setText(%s))" % json.dumps(question),
+                   timeout=20) or {}
+        if not wr.get("ok"):
+            raise RuntimeError("写不进 DeepSeek 输入框：%s" % wr.get("msg"))
+        r = w.evj("JSON.stringify(window.__UCDS.send())") or {}
+        if not r.get("ok"):
+            raise RuntimeError("发送失败：%s" % r.get("msg"))
+        log("[DS] 已发送（%s），指纹 %s，等回答…" % (r.get("how"), str(m.get("sig"))[:18]))
 
         deadline = time.time() + float(conf["ds_timeout"])
-        prev, stable, last_txt = "", 0, ""
+        gate = AnswerGate(conf["min_answer"])
+        best, waited_new = "", 0
+        tick = 0
         while time.time() < deadline:
             time.sleep(1.2)
-            cur = w.evj("JSON.stringify(window.__UCDS.last())") or {}
-            txt = (cur.get("text") or "").strip()
-            streaming = bool(cur.get("streaming"))
-            if txt and txt == prev and not streaming:
-                stable += 1
-            else:
-                stable = 0
-            prev = txt
+            tick += 1
+            d = w.evj("JSON.stringify(window.__UCDS.read(%s))" % json.dumps(m)) or {}
+
+            # 每 5 轮查一次风控提示（查太密会拖慢轮询）
+            if tick % 5 == 0:
+                rk = w.evj("JSON.stringify(window.__UCDS.risk())") or {}
+                if rk.get("hit"):
+                    raise DsRisk("回答途中 DeepSeek 提示「%s」" % rk.get("word"))
+
+            if not d.get("found"):
+                waited_new += 1
+                if waited_new == 8:
+                    log("[DS] 新回答容器还没出现（已等 %.0fs），继续等"
+                        % (waited_new * 1.2))
+                continue
+
+            txt = (d.get("text") or "").strip()
             if txt:
-                last_txt = txt
-            # 首字还没出来时多等一会儿；有字之后稳定 2 轮就算完
-            if stable >= 2 and len(txt) >= int(conf["min_answer"]):
-                log("[DS] 回答完成，%d 字" % len(txt))
-                return txt
-            if cur.get("count") and base_count and int(cur.get("count")) < base_count:
-                pass
-        if last_txt:
-            log("[DS] 超时，但已拿到 %d 字，按不完整处理" % len(last_txt))
-            raise RuntimeError("DeepSeek 回答超时（%ds），只拿到 %d 字"
-                               % (conf["ds_timeout"], len(last_txt)))
-        raise RuntimeError("DeepSeek 在 %ds 内没有输出任何内容"
-                           "（可能卡在排队/限流，或选择器没命中）" % conf["ds_timeout"])
+                best = txt
+            if gate.feed(d.get("len"), d.get("streaming"), d.get("opsBar")):
+                log("[DS] 回答完成，%d 字（稳定 %d 轮%s）"
+                    % (gate.prev, gate.stable, "，见到操作条" if d.get("opsBar") else ""))
+                return best
+
+        if best:
+            raise RuntimeError("DeepSeek 回答超时（%ds），只拿到 %d 字，按不完整处理"
+                               % (conf["ds_timeout"], len(best)))
+        raise RuntimeError("DeepSeek 在 %ds 内没有输出任何内容（可能排队/限流，"
+                           "或页面结构变了，跑 --dump-ds 看看）" % conf["ds_timeout"])
     finally:
         w.close()
 
 
+class DsRisk(RuntimeError):
+    """DeepSeek 侧的风控/额度提示：不重试，等一会儿再来。"""
+
+
+# ---- 提问频率控制 -----------------------------------------------------------
+# 账号安全的第一条不是「伪装»,而是「别超过正常人提问的频率」。
+# 这里只做节流，不做任何反检测处理（改 UA、伪造指纹那类反而更容易被识别）。
+def _rate_read():
+    try:
+        with open(RATE_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            return d
+    except Exception:
+        pass
+    return {"calls": [], "backoff_until": 0}
+
+
+def _rate_write(d):
+    tmp = RATE_PATH + ".%d.tmp" % os.getpid()
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(tmp, RATE_PATH)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+
+
+def rate_gate(conf):
+    """提问前过闸：冷却退避 → 每小时上限 → 最小间隔。返回实际等了多久。"""
+    now = time.time()
+    st = _rate_read()
+    calls = [float(x) for x in (st.get("calls") or []) if now - float(x) < 3600]
+    st["calls"] = calls
+
+    backoff = float(st.get("backoff_until") or 0)
+    if backoff > now:
+        raise DsRisk("上次被限流，还要等 %.0f 秒（翻 backoff_until 可手动清）"
+                     % (backoff - now))
+
+    hourly = int(conf.get("ds_hourly") or 20)
+    if len(calls) >= hourly:
+        oldest = min(calls)
+        raise DsRisk("这一小时已经问了 %d 次（上限 %d），%.0f 分钟后再来"
+                     % (len(calls), hourly, (oldest + 3600 - now) / 60.0))
+
+    gap = float(conf.get("ds_min_gap") or 0) + random.uniform(0, float(conf.get("ds_jitter") or 0))
+    waited = 0.0
+    if calls:
+        left = calls[-1] + gap - now
+        if left > 0:
+            log("[频率] 距上次提问不到 %.0f 秒，等 %.0f 秒" % (gap, left))
+            write_state(phase="pacing", msg="等提问间隔 %.0fs" % left)
+            t0 = time.time()
+            while time.time() - t0 < left:
+                time.sleep(min(1.5, left - (time.time() - t0)))
+            waited = time.time() - t0
+    return waited
+
+
+def rate_record(conf, risk=False):
+    """记一次提问。risk=True 时按指数退避（60→120→240，封顶 15 分钟）。"""
+    now = time.time()
+    st = _rate_read()
+    calls = [float(x) for x in (st.get("calls") or []) if now - float(x) < 3600]
+    calls.append(now)
+    st["calls"] = calls[-200:]
+    if risk:
+        prev = int(st.get("risk_hits") or 0) + 1
+        st["risk_hits"] = prev
+        st["backoff_until"] = now + min(900, 60 * (2 ** (prev - 1)))
+        log("[频率] 记一次限流，退避 %d 秒" % min(900, 60 * (2 ** (prev - 1))))
+    else:
+        st["risk_hits"] = 0
+    _rate_write(st)
+
+
+_PRIVATE_RE = re.compile(
+    r"(?:姓名|学号|学号/工号|提交人|发布人|作者|班级|学院|专业)\s*[:：]\s*[^\s，,。;；]{1,20}")
+
+
+def scrub_private(text):
+    """把「姓名：张三」这类字段连值一起删掉。
+
+    讨论题目本身不该有这些，但有些课程页会把发帖人信息拼进正文。
+    只发题目、不发身份，这条成本很低，不做没理由。
+    """
+    return _PRIVATE_RE.sub("", text or "").strip()
+
+
 def clean_answer(text):
+    """把模型回复清成「能直接贴进讨论框的一段话」。"""
     t = (text or "").strip()
     # 模型爱加的包装
     t = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", t).strip()
     t = re.sub(r"^(答|回复|讨论回复)[:：]\s*", "", t)
+    # Markdown 残留：讨论框里不渲染 md，留着就是一堆星号和井号
+    t = re.sub(r"(?m)^#{1,6}\s*", "", t)
+    t = t.replace("**", "").replace("`", "")
+    # 引用角标 [1] [2]
+    t = re.sub(r"\[\d{1,3}\]", "", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
     return t.strip()
 
 
@@ -557,15 +720,28 @@ def run_once(conf, submit=None, dry=False, verbose=True):
         write_state(phase="extract", stage="extract", msg="抓话题")
         topic = uooc_topic(port)
         qtext = (topic.get("title", "") + "\n" + topic.get("body", "")).strip()
+        # 只把题目本身发出去：万一话题正文里带了「提交人：张三」这类行，
+        # 剔除掉再发给 AI（少一分把身份信息送出去的可能）
+        qtext = scrub_private(qtext)
         log("[抓题] %d 字：%s" % (len(qtext), qtext[:60].replace("\n", " ")))
         out.update(stage="extract", topic=topic, question=qtext)
         if len(qtext) < 6:
             return fail("extract", "话题文字太短（%d 字），页面结构可能没命中" % len(qtext))
 
         wait_cooldown(port, conf)
+        rate_gate(conf)                 # 提问间隔/每小时上限；这里的 DsRisk 不记次数
         write_state(phase="ask", stage="ask", msg="问 DeepSeek")
         prompt = str(conf["prompt"]).replace("{q}", qtext)
-        ans = clean_answer(ds_ask(port, prompt, conf))
+        try:
+            ans = clean_answer(ds_ask(port, prompt, conf))
+        except DsRisk:
+            rate_record(conf, risk=True)     # 被限流：记一次并退避
+            raise
+        except Exception:
+            rate_record(conf)                # 请求已经发出去了，也算一次
+            raise
+        else:
+            rate_record(conf)
         out.update(stage="ask", answer=ans)
         if len(ans) < int(conf["min_answer"]):
             return fail("ask", "答案太短（%d 字），可能是模型拒答：%s" % (len(ans), ans[:60]))

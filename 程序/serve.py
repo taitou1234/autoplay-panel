@@ -1740,13 +1740,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if "auto_submit" in body:
                     conf["auto_submit"] = bool(body.get("auto_submit"))
                 for k, lo, hi in (("cooldown", 0, 3600), ("max_wait", 10, 3600),
-                                  ("ds_timeout", 20, 600), ("min_answer", 0, 2000)):
+                                  ("ds_timeout", 20, 600), ("min_answer", 0, 2000),
+                                  ("ds_min_gap", 0, 600), ("ds_jitter", 0, 300),
+                                  ("ds_hourly", 1, 200)):
                     if k in body:
                         try:
                             v = int(body.get(k))
                         except (TypeError, ValueError):
                             continue
                         conf[k] = max(lo, min(hi, v))
+                if body.get("reset_rate"):
+                    # 手动清限流退避：用户明确要求时才清，不清就继续等。
+                    # 写空结构而不是删文件（本程序的规矩：文件一律不硬删）
+                    try:
+                        with open(discuss.RATE_PATH, "w", encoding="utf-8") as _f:
+                            json.dump({"calls": [], "backoff_until": 0}, _f)
+                    except Exception:
+                        pass
                 if isinstance(body.get("prompt"), str) and body["prompt"].strip():
                     p = body["prompt"].strip()[:4000]
                     if "{q}" not in p:

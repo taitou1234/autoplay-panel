@@ -132,7 +132,7 @@ body{font:13px/1.6 -apple-system,monospace;margin:0;padding:12px}
 <pre id="out">running…</pre>
 
 <div id="chat">
-  <div class="msg"><div class="ds-markdown">上一轮的回答：信息茧房是指……（旧答案）</div></div>
+  <div class="msg"><div class="ds-markdown" id="old">上一轮的回答：信息茧房是指……（旧答案）</div></div>
 </div>
 
 <div class="bar">
@@ -149,21 +149,52 @@ function check(name, ok, detail) {
   document.getElementById("out").textContent = out.join("\n");
 }
 window.__sentText = null;
-document.getElementById("send").addEventListener("click", function () {
-  window.__sentText = document.getElementById("chat-input").value;
+/* 模拟 DeepSeek 的流式回答：先插容器（含思考块/代码块/表格），正文分批长出来，
+   最后才挂上「复制」操作条。这三段时序正好对应 Python 侧的三条判据。 */
+var FULL = "算法推荐确实改变了信息获取方式，我认为一方面提升了效率，另一方面也让人更容易困在舒适区里，需要主动拓展信息来源。";
+function startAnswer() {
   var box = document.createElement("div");
   box.className = "msg";
   var md = document.createElement("div");
   md.className = "ds-markdown";
-  md.textContent = "算法推荐确实改变了信息获取方式，我认为……（新回答）";
+  var th = document.createElement("div");
+  th.className = "ds-think-content";
+  th.textContent = "思考：先分析题目要求，再组织语言，避免套话。";
+  var p = document.createElement("p");
+  var pre = document.createElement("pre");
+  var code = document.createElement("code");
+  code.className = "language-python";
+  code.textContent = "print('demo')";
+  pre.appendChild(code);
+  var tb = document.createElement("table");
+  tb.innerHTML = "<tr><th>维度</th><th>影响</th></tr><tr><td>效率</td><td>提升</td></tr>";
+  md.appendChild(th); md.appendChild(p); md.appendChild(pre); md.appendChild(tb);
   box.appendChild(md);
   document.getElementById("chat").appendChild(box);
+
+  var i = 0;
+  var iv = setInterval(function () {
+    i++;
+    p.textContent = FULL.slice(0, Math.ceil(FULL.length * i / 8));
+    if (i >= 8) {
+      clearInterval(iv);
+      var bar = document.createElement("div");
+      bar.setAttribute("aria-label", "复制");
+      bar.style.cssText = "width:20px;height:20px;display:inline-block";
+      md.appendChild(bar);
+    }
+  }, 130);
+}
+document.getElementById("send").addEventListener("click", function () {
+  window.__sentText = document.getElementById("chat-input").value;
+  startAnswer();
 });
 document.getElementById("think").addEventListener("click", function () { window.__thought = 1; });
 
 function run() {
   var D = window.__UCDS;
-  check("discuss_ds 已加载", !!D && typeof D.last === "function", D && Object.keys(D));
+  check("discuss_ds 已加载（v2）", !!D && typeof D.read === "function" && D.version === "2.0",
+        D && D.version);
 
   var el = D.inputEl();
   check("输入框命中 #chat-input", !!el && el.id === "chat-input", el && el.id);
@@ -173,27 +204,49 @@ function run() {
 
   var b = D.sendBtn();
   check("发送按钮命中「发送」，不是「深度思考」",
-        !!b && b.id === "send" && b.id !== "think", b && { id: b.id, label: b.getAttribute("aria-label") });
+        !!b && b.id === "send", b && { id: b.id, label: b.getAttribute("aria-label") });
 
-  var before = D.last();
-  check("发送前能读到已有回答", before.count === 1 && /信息茧房/.test(before.text), { n: before.count, len: before.len });
-  check("发送前不在生成态", before.streaming === false, before.streaming);
+  /* 指纹：发送前记下的应该是「旧答案」那一条 */
+  var m = D.mark();
+  check("发送前 mark 记到 1 条旧回答", m.count === 1 && /旧答案/.test(m.sig), m);
+  var r0 = D.read(m);
+  check("发送前 read 不认成新回答", r0.found === false, { found: r0.found });
 
-  var r = D.send();
-  check("发送动作成功", r.ok === true, r);
-  check("发出去的是我们写的文字", /讨论回复/.test(String(window.__sentText)), window.__sentText);
+  var sr = D.send();
+  check("发送动作成功", sr.ok === true, sr);
   check("没有误触「深度思考」", !window.__thought, window.__thought);
 
-  var after = D.last();
-  check("发送后读到新的最后一条回答",
-        after.count === 2 && /新回答/.test(after.text), { n: after.count, text: after.text.slice(0, 20) });
-  check("取的是最后一条（旧的不会被返回）", after.text.indexOf("旧答案") < 0, after.text.slice(0, 20));
+  /* 流式中：容器已经出现，但字还没长完、也没有操作条 */
+  setTimeout(function () {
+    var r1 = D.read(m);
+    check("发送后认出这是新回答（不是旧的那条）", r1.found === true, { found: r1.found, len: r1.len });
+    check("流式中不判完成", r1.len < 60 || r1.streaming === true,
+          { len: r1.len, streaming: r1.streaming, opsBar: r1.opsBar });
+    check("流式中没有操作条", r1.opsBar === false, r1.opsBar);
+  }, 320);
 
-  var d = D.dump();
-  check("dump 含 input/send/answers", !!(d.input && d.send && typeof d.answers === "number"), Object.keys(d));
+  /* 结束后：正文完整、操作条出现 */
+  setTimeout(function () {
+    var r2 = D.read(m);
+    check("结束后读到完整正文", r2.len >= 40 && /算法推荐/.test(r2.text), { len: r2.len });
+    check("不再处于生成态", r2.streaming === false, r2.streaming);
+    check("见到「复制」操作条", r2.opsBar === true, r2.opsBar);
+    check("思考过程没混进正文",
+          r2.text.indexOf("先分析题目") < 0 && r2.text.indexOf("思考：") < 0,
+          r2.text.slice(0, 40));
+    check("代码块被单独提取", (r2.code || []).length === 1 &&
+          /print/.test((r2.code[0] || {}).text || ""), r2.code);
+    check("表格识别出 2 行", r2.tableRows === 2, r2.tableRows);
+    check("旧答案没有被当成本轮结果", r2.text.indexOf("旧答案") < 0, r2.text.slice(0, 30));
 
-  out.push("DONE");
-  document.getElementById("out").textContent = out.join("\n");
+    var d = D.dump();
+    check("dump 带指纹与风控字段",
+          !!(d && d.lastSig && d.risk && typeof d.answers === "number"), Object.keys(d || {}));
+    check("正常页面不误报风控", d.risk.hit === false, d.risk);
+
+    out.push("DONE");
+    document.getElementById("out").textContent = out.join("\n");
+  }, 2600);
 }
 run();
 </script></body></html>
@@ -228,6 +281,43 @@ def run_page(url, budget=9000):
     return text, proc
 
 
+def gate_cases():
+    """AnswerGate（完成判定）纯逻辑用例，不需要浏览器。"""
+    import discuss
+    lines, fails = [], 0
+
+    def ck(name, ok, detail=None):
+        nonlocal fails
+        if not ok:
+            fails += 1
+        lines.append(("PASS  " if ok else "FAIL  ") + name +
+                     ("" if detail is None else "  -> " + json.dumps(detail)))
+
+    g = discuss.AnswerGate(40)
+    ck("流式中（字在涨）一律不判完成",
+       [g.feed(n, True, False) for n in (10, 20, 30)] == [False, False, False])
+    ck("刚读到完整长度的那一轮不算完成", g.feed(60, False, False) is False)
+    a, b2, c2 = g.feed(60, False, False), g.feed(60, False, False), g.feed(60, False, False)
+    ck("无操作条：稳定 2 轮还不够，第 3 轮才认",
+       (a, b2, c2) == (False, False, True), (a, b2, c2))
+
+    g2 = discuss.AnswerGate(40)
+    g2.prev, g2.stable = 200, 0
+    ck("有操作条时稳定 2 轮就认",
+       [g2.feed(200, False, False), g2.feed(200, False, True)] == [False, True])
+
+    g3 = discuss.AnswerGate(40)
+    g3.feed(200, False, False)          # prev=200
+    ck("字数变少=容器被重建，稳定计数清零",
+       g3.feed(50, False, True) is False and g3.stable == 0, g3.stable)
+
+    g4 = discuss.AnswerGate(40)
+    g4.prev = 10
+    ck("字数低于下限不判完成", g4.feed(10, False, True) is False)
+
+    return "\n".join(lines), fails
+
+
 def main():
     os.makedirs(FIXTURE, exist_ok=True)
     ucore = open(os.path.join(ROOT, "discuss_core.js"), encoding="utf-8").read()
@@ -248,7 +338,10 @@ def main():
     print(t1)
     print("\n=== DeepSeek 页 ===")
     print(t2)
-    txt = t1 + t2
+    gt, gf = gate_cases()
+    print("\n=== 回答完成判定（Python）===")
+    print(gt)
+    txt = t1 + t2 + gt
     fails = len(re.findall(r"^FAIL", txt, re.M))
     if txt.count("DONE") < 2:
         print("\n!! harness 没跑完（页面没加载出来）")
