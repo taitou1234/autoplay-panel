@@ -1402,18 +1402,27 @@ def discuss_state():
     st["started"] = _DISCUSS["started"]
     st["conf"] = discuss.load_conf()
     st["last"] = _DISCUSS["last"]
+    # 答过几帖：看板上显示「已答 N 帖」，也让用户知道查重有据可依
+    try:
+        st["history_count"] = len(discuss.history_read()["items"])
+    except Exception:
+        st["history_count"] = 0
+    st["round"] = _DISCUSS["round"]
     return st
 
 
-def _discuss_worker(submit, dry):
+def _discuss_worker(submit, dry, force=False):
     import discuss
     try:
-        # 驱动会把讨论页当成「无视频任务」抢着切走，跑之前先让它停手
-        _pause_driver_quietly()
+        # 驱动会把讨论页当成「无视频任务」抢着切走，暂停由 run_once 自己做。
+        # 2026-11-10 修：这里原来也调了一次 _pause_driver_quietly()，导致
+        # run_once 读到的暂停前状态永远是 "paused"，失败后就不会把刷课放回去
+        # （刷课卡在暂停态，用户点开始以为坏了）。
         conf = discuss.load_conf()
-        r = discuss.run_once(conf, submit=submit, dry=dry)
+        r = discuss.run_once(conf, submit=submit, dry=dry, force=force)
         _DISCUSS["last"] = {k: v for k, v in r.items() if k in
-                            ("ok", "stage", "msg", "answer", "question", "driver_paused")}
+                            ("ok", "stage", "msg", "answer", "question",
+                             "driver_paused", "submit_ok", "stopped")}
     except Exception as e:
         _DISCUSS["last"] = {"ok": False, "stage": "worker", "msg": str(e)[:300]}
         try:
@@ -1425,7 +1434,7 @@ def _discuss_worker(submit, dry):
             _DISCUSS["busy"] = False
 
 
-def discuss_run(submit=False, dry=False):
+def discuss_run(submit=False, dry=False, force=False):
     """起后台线程跑一轮。正在跑就不重复起（防连点）。"""
     with _DISCUSS_LOCK:
         if _DISCUSS["busy"]:
@@ -1434,10 +1443,23 @@ def discuss_run(submit=False, dry=False):
         _DISCUSS["started"] = time.time()
         _DISCUSS["round"] += 1
         _DISCUSS["last"] = {}
-    threading.Thread(target=_discuss_worker, args=(bool(submit), bool(dry)),
+    threading.Thread(target=_discuss_worker, args=(bool(submit), bool(dry), bool(force)),
                      daemon=True).start()
     return {"ok": True, "msg": "已开始（%s）" % ("只试通道，不写页面" if dry else
                                                 ("填完自动发表" if submit else "填完停手"))}
+
+
+def discuss_stop():
+    """请求停止：只写一个时间戳，跑着的线程在等待点自己退出。
+
+    不杀线程 —— 它可能正握着 CDP 连接或刚把答案写进输入框，
+    硬中断会留下半截状态。最多 1.2 秒就退出。
+    """
+    import discuss
+    if not _DISCUSS["busy"]:
+        return {"ok": False, "msg": "现在没有在跑的讨论任务"}
+    ok = discuss.request_stop()
+    return {"ok": bool(ok), "msg": "已请求停止，几秒内结束" if ok else "写不进状态文件"}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -1681,6 +1703,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(discuss_state())
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/discuss/stop":
+            # 让正在跑的那一轮停下（协作式，最多 1.2 秒）
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            try:
+                return self._json(discuss_stop())
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/discuss/dump":
             # 诊断：把优课讨论页里找到的输入框/按钮/话题原样打出来，
             # 选择器没命中时靠它收窄（第一次实测必跑一次）
@@ -1730,7 +1760,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": str(e)}, 400)
             dry = bool(body.get("dry"))
             submit = bool(body.get("submit"))
-            return self._json(discuss_run(submit=submit, dry=dry))
+            force = bool(body.get("force"))
+            return self._json(discuss_run(submit=submit, dry=dry, force=force))
         if parsed.path == "/discuss/config":
             # 只认这几个键，别的一律不进盘
             try:
@@ -1742,7 +1773,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 for k, lo, hi in (("cooldown", 0, 3600), ("max_wait", 10, 3600),
                                   ("ds_timeout", 20, 600), ("min_answer", 0, 2000),
                                   ("ds_min_gap", 0, 600), ("ds_jitter", 0, 300),
-                                  ("ds_hourly", 1, 200)):
+                                  ("ds_hourly", 1, 200), ("dup_window", 0, 86400)):
                     if k in body:
                         try:
                             v = int(body.get(k))

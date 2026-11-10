@@ -656,6 +656,15 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .qbtn:disabled{opacity:.5;cursor:default}
 .qbtn-main{background:var(--cta-bg);color:var(--cta-fg);border-color:var(--cta-bg)}
 .qbtn-main:hover{opacity:.88;border-color:var(--cta-bg)}
+/* 停止：只在跑的时候出现，颜色跟「中断」语义走，不是错误不是主操作 */
+.qbtn-stop{color:var(--warn);border-color:var(--warn)}
+.qhist{color:var(--fg-3)}
+/* 第4步是独立入口：折叠态的 idle 规则会把 .qs-b 整个藏掉，按钮就没入口了。
+   折叠时标题行常驻「自动回复」，展开态再让位给主体的大按钮（两边不同时露脸）。 */
+#qs4 .qs-acts{display:flex}
+#qs4[data-state=active] .qs-acts{display:none}
+.qmini-cta{background:var(--cta-bg);color:var(--cta-fg);border-color:var(--cta-bg)}
+.qmini-cta:hover{color:var(--cta-fg);opacity:.88;border-color:var(--cta-bg)}
 .qstat{flex:1;min-width:0;font-size:12px;color:var(--fg-2);text-align:right;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .qstat.ok{color:var(--ok)}
@@ -1714,7 +1723,7 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.11.1</span>
+    <span class="ver" id="verTag" title="版本">v1.12.0</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -1879,14 +1888,20 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
           <div class="qs" id="qs4" data-state="idle">
             <div class="qs-h"><i class="n">4</i><span class="qs-t">讨论自动回复</span>
               <span class="qstat" id="dsStat" aria-live="polite"></span>
-              <span class="qs-acts"><button class="qmini" id="dsDump" type="button">看页面结构</button></span></div>
+              <span class="qs-acts">
+                <button class="qmini qmini-cta" id="dsGo" type="button">自动回复</button>
+              </span></div>
             <div class="qs-b">
               <p class="qhint">停在优课<b>讨论页</b>点「自动回复」：抓话题 → 去 DeepSeek 网页提问 →
-                自动读回答 → 填回输入框。冷却没到会自动等。</p>
-              <div class="qrow">
+                自动读回答 → 填回输入框。冷却没到会自动等，跑起来随时能停。
+                <span class="qhist" id="dsHist"></span></p>
+              <div class="qrow qrow-wrap">
                 <button class="qbtn qbtn-main" id="dsRun">自动回复</button>
+                <button class="qbtn qbtn-stop" id="dsStop" type="button" hidden>停止</button>
                 <button class="qbtn" id="dsDry" type="button">只试通道</button>
+                <button class="qmini" id="dsForce" type="button" title="同一话题也再答一次（跳过两小时查重）">重答这题</button>
                 <button class="qmini" id="dsAuto" type="button">发表：关</button>
+                <button class="qmini" id="dsDump" type="button">看页面结构</button>
               </div>
               <pre class="qpreview" id="dsPreview" hidden></pre>
             </div>
@@ -4215,9 +4230,17 @@ async function openQuizItem(name, btn){
 /* ---------- 讨论自动回复：优课抓话题 → DeepSeek 网页问 → 填回 ---------- */
 (function(){
   const runBtn = $('#dsRun'), dryBtn = $('#dsDry'), autoBtn = $('#dsAuto'),
-        dumpBtn = $('#dsDump'), stat = $('#dsStat'), preview = $('#dsPreview');
+        stopBtn = $('#dsStop'), forceBtn = $('#dsForce'), goBtn = $('#dsGo'),
+        dumpBtn = $('#dsDump'), stat = $('#dsStat'), preview = $('#dsPreview'),
+        hist = $('#dsHist'), qs4 = $('#qs4');
   if (!runBtn) return;
-  let auto = false, busy = false;
+  let auto = false, busy = false, srvBusy = false;
+
+  /* 展开/收起第4步。setStep 在答题那一段的闭包里，这里拿不到，直接改 dataset。 */
+  const openStep = (on)=>{
+    if (!qs4) return;
+    qs4.dataset.state = on ? 'active' : 'idle';
+  };
 
   const fetchT = (url, opt, ms)=>{
     const ctl = new AbortController();
@@ -4231,7 +4254,20 @@ async function openQuizItem(name, btn){
   const setStat = (txt, cls)=>{ stat.textContent = txt; stat.className = 'qstat' + (cls ? ' ' + cls : ''); };
   const PHASE = {extract:'抓话题…', ask:'问 DeepSeek…', fill:'填进输入框…',
                  submit:'发表中…', cooldown:'等冷却', pacing:'等提问间隔',
+                 stopping:'停止中…',
                  waiting:'已填好，等你点发表', idle:'完成', error:'出错'};
+
+  /* 跑起来就把「自动回复」锁住、把「停止」露出来：一轮最长几分钟，
+     没停止按钮只能干等到超时（2026-11-10 补） */
+  const setRun = (on)=>{
+    srvBusy = !!on;
+    runBtn.disabled = srvBusy || busy;
+    dryBtn.disabled = srvBusy || busy;
+    forceBtn.disabled = srvBusy || busy;
+    stopBtn.hidden = !srvBusy;
+    runBtn.textContent = srvBusy ? '跑着…' : '自动回复';
+    if (srvBusy) openStep(true);   // 跑起来就展开，进度和「停止」都在里面
+  };
 
   const setAuto = (v)=>{
     auto = !!v;
@@ -4241,10 +4277,16 @@ async function openQuizItem(name, btn){
 
   /* 进度：服务端一轮几十秒到几分钟，前端只轮询状态，不阻塞 */
   const tick = async ()=>{
-    if (busy || document.hidden) return;
+    if (document.hidden) return;
     try{
       const s = await fetchT('/discuss/state', null, 4000).then(x=>x.json());
-      if (s && s.conf) setAuto(s.conf.auto_submit);
+      if (!s || s.ok === false && !s.phase) return;
+      if (s.conf) setAuto(s.conf.auto_submit);
+      setRun(s.busy);
+      if (hist){
+        const n = Number(s.history_count || 0);
+        hist.textContent = n ? ' · 已答 ' + n + ' 帖' : '';
+      }
       const ph = s.phase || '';
       const last = s.last || {};
       if (s.busy){
@@ -4253,9 +4295,12 @@ async function openQuizItem(name, btn){
           const left = Math.max(0, Math.round(s.cooldown_until - Date.now()/1000));
           msg = '等冷却 ' + left + ' 秒';
         }
-        setStat(msg, ph === 'error' ? 'err' : '');
+        setStat(msg, '');
+      } else if (last.stopped){
+        setStat(last.msg || '已停止', 'warn');
       } else if (last.ok){
-        setStat((last.msg || '完成') + (last.driver_paused ? ' · 已暂停刷课' : ''), 'ok');
+        setStat((last.msg || '完成') + (last.driver_paused ? ' · 已暂停刷课' : ''),
+                last.submit_ok === false ? 'warn' : 'ok');
       } else if (last.msg){
         setStat(last.msg, 'err');
       } else if (ph === 'waiting'){
@@ -4271,26 +4316,55 @@ async function openQuizItem(name, btn){
     }catch(e){ /* 看板没起来时静默，别在界面上刷红字 */ }
   };
 
-  const go = async (dry)=>{
-    if (busy) return;
-    busy = true; runBtn.disabled = dryBtn.disabled = true;
+  const go = async (dry, force)=>{
+    if (busy || srvBusy) return;
+    busy = true; setRun(false);
     setStat(dry ? '试通道…' : '开始…');
     try{
       const r = await fetchT('/discuss/run', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({dry: !!dry, submit: !dry && auto})
+        body: JSON.stringify({dry: !!dry, submit: !dry && auto, force: !!force})
       }, 8000).then(x=>x.json());
       setStat(r.msg || (r.ok ? '已开始' : '没能开始'), r.ok ? '' : 'err');
     }catch(e){
       setStat(errText(e), 'err');
     }finally{
-      busy = false; runBtn.disabled = dryBtn.disabled = false;
+      busy = false; setRun(srvBusy);
       tick();
     }
   };
 
   runBtn.onclick = ()=>go(false);
   dryBtn.onclick = ()=>go(true);
+  // 折叠态标题行那颗「自动回复」：直接跑，跑起来会自动展开
+  if (goBtn) goBtn.onclick = ()=>go(false);
+  // 点标题展开完整第4步（只试通道 / 发表开关 / 结果预览）
+  const head4 = qs4 && qs4.querySelector('.qs-h');
+  if (head4){
+    head4.style.cursor = 'pointer';
+    head4.onclick = (e)=>{
+      if (e.target.closest('button')) return;   // 标题行里的按钮自己处理
+      openStep(qs4.dataset.state !== 'active');
+    };
+  }
+  /* 重答这题：跳过两小时查重，会真的再发一条，所以问一句 */
+  forceBtn.onclick = ()=>{
+    if (!confirm('这会跳过查重，同一话题再答一遍并可能重复发帖。确定？')) return;
+    go(false, true);
+  };
+  stopBtn.onclick = async ()=>{
+    stopBtn.disabled = true;
+    setStat('停止中…', 'warn');
+    try{
+      const r = await fetchT('/discuss/stop', null, 6000).then(x=>x.json());
+      setStat(r.msg || (r.ok ? '已请求停止' : '没在跑'), r.ok ? 'warn' : '');
+    }catch(e){
+      setStat(errText(e), 'err');
+    }finally{
+      stopBtn.disabled = false;
+      tick();
+    }
+  };
   autoBtn.onclick = async ()=>{
     const v = !auto;
     setAuto(v);
@@ -4721,7 +4795,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.11.1';
+const VER = '1.12.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

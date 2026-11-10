@@ -318,6 +318,78 @@ def gate_cases():
     return "\n".join(lines), fails
 
 
+def flow_cases():
+    """查重 / 停止 / 恢复刷课 三条状态逻辑，不需要浏览器。
+
+    临时把 discuss 的两个 json 路径指到临时目录 —— 这几个函数会写盘，
+    直接跑会往真实的 discuss_history.json 里塞测试数据。
+    """
+    import discuss
+    import tempfile
+    lines, fails = [], 0
+
+    def ck(name, ok, detail=None):
+        nonlocal fails
+        if not ok:
+            fails += 1
+        lines.append(("PASS  " if ok else "FAIL  ") + name +
+                     ("" if detail is None else "  -> " + json.dumps(detail)))
+
+    td = tempfile.mkdtemp(prefix="discuss-test-")
+    old = (discuss.HISTORY_PATH, discuss.STATE_PATH)
+    discuss.HISTORY_PATH = os.path.join(td, "history.json")
+    discuss.STATE_PATH = os.path.join(td, "state.json")
+    try:
+        q = "第三章讨论：如何看待算法推荐对信息获取的影响\n请结合本章内容谈谈你的看法"
+        # 1. 指纹：空白不影响，太短的不算题
+        ck("指纹忽略空白差异",
+           discuss.fp_of(q) == discuss.fp_of(q.replace("\n", "   ")), discuss.fp_of(q))
+        ck("短文本不给指纹（>=8 字才算）", discuss.fp_of("讨论") == "")
+
+        # 2. 没答过 → 不拦
+        ck("没答过不拦", discuss.dup_check(q, 7200) is None)
+
+        # 3. 答过 → 拦，并带上「已提交/只填未交」
+        discuss.history_add(discuss.fp_of(q), "第三章讨论", True)
+        hit = discuss.dup_check(q, 7200)
+        ck("答过要拦下", bool(hit) and hit["submitted"] is True, hit)
+        ck("window=0 等于关闭查重", discuss.dup_check(q, 0) is None)
+
+        # 4. 窗口外不拦
+        d = discuss.history_read()
+        for it in d["items"].values():
+            it["ts"] -= 3 * 3600
+        with open(discuss.HISTORY_PATH, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        ck("超过两小时不拦", discuss.dup_check(q, 7200) is None)
+
+        # 5. 停止标记：开一轮清上一轮，点了就停
+        discuss.begin_run()
+        ck("刚开一轮不算已停止", discuss.stop_requested() is False)
+        discuss.request_stop()
+        ck("点停止后立即生效", discuss.stop_requested() is True)
+        discuss.begin_run()
+        ck("下一轮开头会清掉停止标记", discuss.stop_requested() is False)
+
+        # 6. 恢复刷课的四种情形
+        ck("本来在跑 + 失败 → 恢复", discuss.should_resume("running", "extract") is True)
+        ck("本来在跑 + 已填未交 → 不恢复（别把填好的切走）",
+           discuss.should_resume("running", "filled") is False)
+        ck("本来就暂停 → 不动", discuss.should_resume("paused", "extract") is False)
+        ck("驱动没开 → 不动", discuss.should_resume("", "extract") is False)
+
+        # 7. 记账不会无限增长
+        for i in range(discuss.HISTORY_MAX + 25):
+            discuss.history_add("fp%04d" % i, "t%d" % i, False)
+        ck("历史最多留 %d 条" % discuss.HISTORY_MAX,
+           len(discuss.history_read()["items"]) <= discuss.HISTORY_MAX,
+           len(discuss.history_read()["items"]))
+    finally:
+        discuss.HISTORY_PATH, discuss.STATE_PATH = old
+
+    return "\n".join(lines), fails
+
+
 def main():
     os.makedirs(FIXTURE, exist_ok=True)
     ucore = open(os.path.join(ROOT, "discuss_core.js"), encoding="utf-8").read()
@@ -341,7 +413,10 @@ def main():
     gt, gf = gate_cases()
     print("\n=== 回答完成判定（Python）===")
     print(gt)
-    txt = t1 + t2 + gt
+    ft, ff = flow_cases()
+    print("\n=== 查重 / 停止 / 恢复刷课（Python）===")
+    print(ft)
+    txt = t1 + t2 + gt + ft
     fails = len(re.findall(r"^FAIL", txt, re.M))
     if txt.count("DONE") < 2:
         print("\n!! harness 没跑完（页面没加载出来）")

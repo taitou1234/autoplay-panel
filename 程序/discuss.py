@@ -19,8 +19,12 @@
     python3 discuss.py --once --submit   # 连提交一起做
     python3 discuss.py --loop            # 循环处理（每轮自动处理冷却）
     python3 discuss.py --state           # 看当前状态
+    python3 discuss.py --history         # 看答过哪些话题
+    python3 discuss.py --stop            # 让正在跑的那一轮停下
+    python3 discuss.py --once --force    # 同一题也重答（跳过两小时查重）
 """
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -42,6 +46,11 @@ STATE_PATH = os.path.join(HERE, "discuss_state.json")
 CONF_PATH = os.path.join(HERE, "discuss.json")
 RATE_PATH = os.path.join(HERE, "discuss_rate.json")
 LOG_PATH = os.path.join(HERE, "discuss.log")
+# 答过的话题指纹。讨论页没有「我回过没」的可靠标记（回复列表结构随版本变），
+# 只能自己记：同一道题在两小时内重复跑，直接拦下 —— 否则点两次「自动回复」
+# 就是往同一个话题下发两条几乎一样的回复，平台上看着就是刷屏。
+HISTORY_PATH = os.path.join(HERE, "discuss_history.json")
+HISTORY_MAX = 80
 
 # ---- 默认配置（可被 discuss.json 覆盖）--------------------------------------
 DEFAULT_CONF = {
@@ -69,6 +78,8 @@ DEFAULT_CONF = {
     ),
     # 小于这个字数视为答案无效（模型道歉/拒答时通常很短）
     "min_answer": 40,
+    # 同一话题多久内不许重复答（秒）。0 = 不查重。
+    "dup_window": 7200,
     # 填完之后是否把输入框滚到可见
     "focus_ds": False,
 }
@@ -136,6 +147,103 @@ def write_state(**kw):
         except Exception:
             pass
     return st
+
+
+# ---- 已答话题记账（防重复刷同一帖）------------------------------------------
+def fp_of(text):
+    """话题指纹：去掉所有空白后取 sha1 前 12 位。
+
+    不用完整正文当键 —— 抓题时正文里可能带「3 楼回复」这类会变的小尾巴，
+    全文比对会让同一题每次都被当成新题。
+    """
+    norm = re.sub(r"\s+", "", text or "")
+    if len(norm) < 8:
+        return ""
+    return hashlib.sha1(norm.encode("utf-8")).hexdigest()[:12]
+
+
+def history_read():
+    try:
+        with open(HISTORY_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict) and isinstance(d.get("items"), dict):
+            return d
+    except Exception:
+        pass
+    return {"items": {}}
+
+
+def history_add(fp, title, submitted):
+    if not fp:
+        return
+    d = history_read()
+    d["items"][fp] = {"ts": time.time(), "title": (title or "")[:80],
+                      "submitted": bool(submitted)}
+    # 只留最近的 HISTORY_MAX 条，文件不会越写越大
+    items = sorted(d["items"].items(), key=lambda kv: kv[1].get("ts") or 0)
+    d["items"] = dict(items[-HISTORY_MAX:])
+    tmp = HISTORY_PATH + ".%d.tmp" % os.getpid()
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, HISTORY_PATH)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+
+
+def dup_check(qtext, window):
+    """同题在这个时间窗内答过就返回那条记录（秒数 + 标题），否则 None。
+
+    window<=0 表示关闭查重。
+    """
+    if not window or window <= 0:
+        return None
+    fp = fp_of(qtext)
+    if not fp:
+        return None
+    it = history_read()["items"].get(fp)
+    if not it:
+        return None
+    age = time.time() - float(it.get("ts") or 0)
+    if age < 0 or age > float(window):
+        return None
+    return {"age": age, "title": it.get("title") or "",
+            "submitted": bool(it.get("submitted"))}
+
+
+# ---- 中途停止（协作式：不杀线程，只在等待点检查）----------------------------
+class StopRequested(RuntimeError):
+    """用户在看板上点了「停止」。"""
+
+
+def begin_run():
+    """开一轮：记开始时间，并把上一轮的停止标记清掉。
+
+    必须清 —— stop_ts 留在盘上，下一轮一开头就会被自己判成"已停止"。
+    """
+    ts = time.time()
+    write_state(run_started=ts, stop_ts=0)
+    return ts
+
+
+def request_stop():
+    return bool(write_state(stop_ts=time.time(), phase="stopping", msg="正在停止…"))
+
+
+def stop_requested():
+    st = read_state()
+    try:
+        return float(st.get("stop_ts") or 0) > float(st.get("run_started") or 0)
+    except Exception:
+        return False
+
+
+def check_stop():
+    if stop_requested():
+        raise StopRequested("已停止（你点了停止）")
 
 
 def js(name):
@@ -484,6 +592,7 @@ def ds_ask(port, question, conf):
         while time.time() < deadline:
             time.sleep(1.2)
             tick += 1
+            check_stop()          # 点「停止」后最多 1.2 秒就退出，不用等超时
             d = w.evj("JSON.stringify(window.__UCDS.read(%s))" % json.dumps(m)) or {}
 
             # 每 5 轮查一次风控提示（查太密会拖慢轮询）
@@ -580,6 +689,7 @@ def rate_gate(conf):
             t0 = time.time()
             while time.time() - t0 < left:
                 time.sleep(min(1.5, left - (time.time() - t0)))
+                check_stop()
             waited = time.time() - t0
     return waited
 
@@ -664,6 +774,29 @@ def uooc_submit(port):
         w.close()
 
 
+def _composer_len(port):
+    """提交后看一眼输入框还剩多少字。取不到就返回 -1（不当作失败）。
+
+    这一下只等 1.5 秒：优课提交成功会立刻清空编辑器，等太久没意义；
+    有的版本提交后整块重渲染、composer 暂时找不到，这时返回 -1 而不是报错。
+    """
+    time.sleep(1.5)
+    try:
+        t = uooc_tab(port)
+        w = Winner(t, js("discuss_core.js"))
+    except Exception:
+        return -1
+    try:
+        v = w.ev("(function(){var c=window.__UC.composer();if(!c)return -1;"
+                 "var el=c.el;var s=(el.value!==undefined?el.value:(el.innerText||''));"
+                 "return s.length;})()")
+        return int(v) if v is not None else -1
+    except Exception:
+        return -1
+    finally:
+        w.close()
+
+
 # ---- 主流程 -----------------------------------------------------------------
 def wait_cooldown(port, conf, on_tick=None):
     """等到下一个帖子可以发。
@@ -698,6 +831,7 @@ def wait_cooldown(port, conf, on_tick=None):
         time.sleep(1.5)
         if on_tick:
             on_tick(left)
+        check_stop()          # 冷却最长 4 分钟，用户点停止不该干等
         # 每隔 6 秒复核一次页面提示，页面说可以了就不再干等
         if int(time.time() - t0) % 6 < 2:
             pl, _ = uooc_cooldown(port)
@@ -753,14 +887,14 @@ def pause_driver():
 
 
 def resume_control():
-    """把刷课从暂停里放出来（只在原本是在跑、且本轮没写页面时用）。"""
+    """把刷课从暂停里放出来（只在原本是在跑、且本轮不会再写页面时用）。"""
     tmp = os.path.join(HERE, "control.json.%d.tmp" % os.getpid())
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"cmd": "resume", "ts": time.time(), "desired": "running"}, f,
                       ensure_ascii=False)
         os.replace(tmp, os.path.join(HERE, "control.json"))
-        log("[驱动] 本轮没动页面，已把刷课恢复")
+        log("[驱动] 已把刷课恢复")
         return True
     except Exception:
         try:
@@ -770,25 +904,40 @@ def resume_control():
         return False
 
 
-def run_once(conf, submit=None, dry=False, verbose=True):
-    """跑一轮：抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。"""
+def should_resume(prev, stage):
+    """本轮结束后要不要把刷课放回去。
+
+    prev 是暂停前 control.json 里的 desired：
+      · "running" —— 本来在跑，是我们停的 → 该放回去
+      · "paused" / "" —— 本来就暂停着，或者驱动没开 → 别动
+    stage="filled" 例外：输入框里刚填好答案等人点发表，这时恢复刷课，
+    驱动一翻身就把讨论页切走，填的内容直接白填。
+    """
+    return prev == "running" and stage != "filled"
+
+
+def run_once(conf, submit=None, dry=False, verbose=True, force=False):
+    """跑一轮：查重 → 抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。"""
     port = cdp_port()
     submit = conf["auto_submit"] if submit is None else submit
     out = {"ok": False, "stage": "", "msg": ""}
+    begin_run()
 
     def fail(stage, msg):
         out.update(ok=False, stage=stage, msg=msg)
         write_state(phase="error", stage=stage, msg=msg)
         log("[失败:%s] %s" % (stage, msg))
-        # 这一轮什么都没往页面写，就失败退出了 —— 把刷课恢复回去。
+        # 这一轮没在页面上留下要人接手的东西，就失败退出了 —— 把刷课恢复回去。
         # 留个暂停态会让人以为程序坏了（"我点开始它不动"）。
-        if out.get("driver_prev") and out["driver_prev"] != "paused":
+        # 2026-11-10 实测踩到：serve 里先暂停过一次，这里读到的 prev 已经是
+        # "paused"，旧判据 `!= "paused"` 永远不成立 → 讨论一失败刷课就卡死。
+        if should_resume(out.get("driver_prev"), stage):
             resume_control()
         return out
 
     out["stage"] = "extract"
     out["driver_prev"] = pause_driver()
-    out["driver_paused"] = bool(out["driver_prev"])
+    out["driver_paused"] = out["driver_prev"] == "running"
     if out["driver_paused"]:
         log("[驱动] 已暂停自动刷课，免得它把讨论页切走")
     try:
@@ -806,8 +955,18 @@ def run_once(conf, submit=None, dry=False, verbose=True):
             return fail("extract", "抓到的内容只有 %d 字（%s），不像讨论题 ——"
                                    "多半没进到具体话题页" % (len(qtext), qtext[:20]))
 
+        # 查重：同一题刚答过就停手。挡的是「连点两次自动回复」和
+        # 「--loop 停在同一页反复跑」两种重复刷屏，不限制正常换题。
+        dup = None if force else dup_check(qtext, conf.get("dup_window"))
+        if dup:
+            return fail("dup", "这题 %.0f 分钟前刚答过（%s）——换个话题再跑；"
+                               "确实要重答就带 --force / 勾「重新答」"
+                        % (dup["age"] / 60.0,
+                           "已提交" if dup["submitted"] else "只填未交"))
+
         wait_cooldown(port, conf)
         rate_gate(conf)                 # 提问间隔/每小时上限；这里的 DsRisk 不记次数
+        check_stop()
         write_state(phase="ask", stage="ask", msg="问 DeepSeek")
         prompt = str(conf["prompt"]).replace("{q}", qtext)
         try:
@@ -829,12 +988,17 @@ def run_once(conf, submit=None, dry=False, verbose=True):
         if dry:
             out.update(ok=True, stage="dry", msg="dry-run：没写进页面")
             write_state(phase="idle", stage="dry", msg="dry-run 完成", answer=ans)
+            # dry 没碰页面，刷课可以立刻回去
+            if should_resume(out.get("driver_prev"), "dry"):
+                resume_control()
             return out
 
         write_state(phase="fill", stage="fill", msg="写进输入框")
         f = uooc_fill(port, ans)
         out.update(stage="fill", fill=f)
         log("[填写] %s，回读 %d 字" % (f.get("method"), f.get("back_len")))
+        # 填成功就记账：填了也算「答过」，否则同一题点两次会各填一遍
+        history_add(fp_of(qtext), topic.get("title") or qtext[:40], bool(submit))
 
         if not submit:
             out.update(ok=True, stage="filled", msg="已填好，等你检查后自己点发表")
@@ -844,12 +1008,30 @@ def run_once(conf, submit=None, dry=False, verbose=True):
 
         write_state(phase="submit", stage="submit", msg="提交")
         s = uooc_submit(port)
-        out.update(ok=True, stage="submitted", submit=s,
-                   msg="已提交（%s）" % s.get("text"))
-        write_state(phase="idle", stage="submitted", msg="已提交",
+        # 提交后回读：点了按钮不等于发出去了。输入框被页面清空是最硬的信号，
+        # 没清空就说明校验没过（字数不够/内容重复），得让人去看一眼。
+        left = _composer_len(port)
+        if left < 0:
+            sent, msg2 = None, "已提交（%s），没能回读输入框" % s.get("text")
+        elif left == 0:
+            sent, msg2 = True, "已提交（%s），输入框已清空" % s.get("text")
+        else:
+            sent = False
+            msg2 = ("点了「%s」，但输入框还剩 %d 字 —— 可能被拦下了，去看一眼"
+                    % (s.get("text"), left))
+        out.update(ok=True, stage="submitted", submit=s, submit_ok=sent, msg=msg2)
+        write_state(phase="idle", stage="submitted",
+                    msg=msg2, submit_ok=sent,
                     answer=ans, last_post_at=time.time())
-        log("[提交] 点了「%s」" % s.get("text"))
+        log("[提交] %s" % msg2)
+        if sent is not False:
+            history_add(fp_of(qtext), topic.get("title") or qtext[:40], True)
+        if should_resume(out.get("driver_prev"), "submitted"):
+            resume_control()
         return out
+    except StopRequested as e:
+        out["stopped"] = True
+        return fail("stopped", str(e))
     except Exception as e:
         return fail(out.get("stage") or "run", str(e)[:300])
 
@@ -865,12 +1047,21 @@ def main(argv=None):
     ap.add_argument("--no-submit", action="store_true", help="只填不交（默认）")
     ap.add_argument("--ask", default="", help="直接把这段文字发给 DeepSeek 试通道")
     ap.add_argument("--state", action="store_true", help="看状态")
+    ap.add_argument("--history", action="store_true", help="看答过的话题")
+    ap.add_argument("--stop", action="store_true", help="让正在跑的那一轮停下")
+    ap.add_argument("--force", action="store_true", help="同一题也重答（跳过查重）")
     ap.add_argument("--rounds", type=int, default=0, help="--loop 最多几轮（0=不限）")
     a = ap.parse_args(argv)
 
     conf = load_conf()
     port = cdp_port()
 
+    if a.stop:
+        print("已请求停止" if request_stop() else "写不进状态文件")
+        return 0
+    if a.history:
+        print(json.dumps(history_read(), ensure_ascii=False, indent=2))
+        return 0
     if a.state:
         print(json.dumps(read_state(), ensure_ascii=False, indent=2))
         return 0
@@ -902,16 +1093,24 @@ def main(argv=None):
         return 1
 
     if a.once or a.dry_run:
-        r = run_once(conf, submit=submit, dry=a.dry_run)
+        r = run_once(conf, submit=submit, dry=a.dry_run, force=a.force)
         print(json.dumps({k: v for k, v in r.items()}, ensure_ascii=False, indent=2))
         return 0 if r.get("ok") else 2
 
     n = 0
     while True:
         n += 1
-        r = run_once(conf, submit=submit)
+        r = run_once(conf, submit=submit, force=a.force)
         log("[第 %d 轮] %s %s" % (n, "OK" if r.get("ok") else "失败", r.get("msg")))
         if a.rounds and n >= a.rounds:
+            break
+        # 同一页反复跑时，查重会把它拦下来（stage=dup）。这不是错误，
+        # 是「这题答过了」—— 继续循环只会每 3 秒刷一条同样的失败日志。
+        if r.get("stage") == "dup":
+            log("[第 %d 轮] 同一话题已答过，循环结束" % n)
+            break
+        if r.get("stopped"):
+            log("[第 %d 轮] 收到停止请求，循环结束" % n)
             break
         # 两轮之间留一点缓冲，别把冷却判断得太紧
         time.sleep(3)
