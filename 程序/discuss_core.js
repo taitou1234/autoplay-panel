@@ -11,8 +11,8 @@
  * dump() 打出来，再按实际命中情况收窄。
  */
 (function () {
-  if (window.__UC && window.__UC.version === "1.0") return;
-  window.__UC = { version: "1.0" };
+  if (window.__UC && window.__UC.version === "1.1") return;
+  window.__UC = { version: "1.1" };
 
   function vis(e) {
     if (!e) return false;
@@ -89,11 +89,18 @@
 
   /* 话题正文：先找标题类容器，再退化成「正文容器里最长的一段」。
      目的是把老师发的题目交给 DeepSeek，所以宁多勿少，多余的文字会由
-     Python 侧的 prompt 模板裁掉。 */
-  var TITLE_SEL = [".discuss-title", ".topic-title", ".theme-title", ".question-title",
-                   ".subject-title", ".tit", "h2", "h3", "h4"];
-  var BODY_SEL = [".discuss-content", ".topic-content", ".theme-content", ".question-content",
-                  ".detail-content", ".desc", ".layui-card-body", ".content", ".article"];
+     Python 侧的 prompt 模板裁掉。
+
+     2026-11-10 真机实测（优课 Java 语言程序设计 / 综合讨论）：
+     帖子详情页的真实结构是
+       div.thesis > h2.thesis-title + div.thesis-content + div.threads_bar(作者/时间)
+     原来的候选表里没有这两个类，.content 会命中整页容器（连导航和 21 条别人
+     的回复一起抓），等于把同学真名和别人的答案都发给 AI。真实类名放最前。 */
+  var TITLE_SEL = [".thesis-title", ".discuss-title", ".topic-title", ".theme-title",
+                   ".question-title", ".subject-title", ".tit", "h2", "h3", "h4"];
+  var BODY_SEL = [".thesis-content", ".discuss-content", ".topic-content", ".theme-content",
+                  ".question-content", ".detail-content", ".desc", ".layui-card-body",
+                  ".content", ".article"];
 
   function topic() {
     var title = "", body = "";
@@ -275,7 +282,7 @@
   }
 
   window.__UC = {
-    version: "1.0", composer: composer, topic: topic, cooldown: cooldown,
+    version: "1.1", composer: composer, topic: topic, cooldown: cooldown,
     setText: setText, submitBtn: submitBtn, submit: submit, dump: dump,
     hasComposer: function () { return !!composer(); }
   };

@@ -347,7 +347,8 @@ COURSE_PROGRESS_URL = ("https://mooc2-ans.chaoxing.com/mooc2-ans/visit/interacti
                        "?moocDomain=https://mooc1-1.chaoxing.com/mooc-ans")
 COURSE_PROGRESS_TTL = 600          # 10 分钟；面板上点刷新可强制重扫
 _PROGRESS_LOCK = threading.Lock()
-_PROGRESS_STATE = {"running": False, "last_try": 0.0, "err": ""}
+_PROGRESS_STATE = {"running": False, "last_try": 0.0, "err": "",
+                   "cooldown_until": 0.0}
 _PROGRESS_JS = r"""
 (function(){
   function txt(e){ return e ? ((e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim()) : ''; }
@@ -429,6 +430,16 @@ def _scan_course_progress():
                 if ((st or {}).get("result") or {}).get("value") == "complete":
                     break
                 time.sleep(0.4)
+            # 登录态失效时 mooc2-ans 会 302 到 passport2 登录页。这时课程卡永远
+            # 等不出来，继续往下跑只是白等十几秒再失败一次。更糟的是调用方会把
+            # 「items 为空」当成缓存过期，30 秒后再开一个标签页 —— 用户看到的就是
+            # 标签栏里学习通登录页反复弹出又消失（2026-11-10 现场确认）。
+            # 所以这里明确认出登录页，让上层直接进冷却，别再开标签。
+            _u = c.call("Runtime.evaluate",
+                        {"expression": "location.href", "returnByValue": True})
+            _hu = ((_u or {}).get("result") or {}).get("value") or ""
+            if "passport2" in _hu or "/login" in _hu:
+                raise RuntimeError("学习通登录已失效，请在那个浏览器里重新登录")
             for _ in range(20):
                 n = c.call("Runtime.evaluate",
                            {"expression": "document.querySelectorAll('.course.learnCourse').length",
@@ -663,9 +674,15 @@ def _progress_worker():
         os.replace(tmp, COURSE_PROGRESS_PATH)
         with _PROGRESS_LOCK:
             _PROGRESS_STATE["err"] = ""
+            _PROGRESS_STATE["cooldown_until"] = 0.0
     except Exception as e:
+        _msg = str(e)[:160]
         with _PROGRESS_LOCK:
-            _PROGRESS_STATE["err"] = str(e)[:160]
+            _PROGRESS_STATE["err"] = _msg
+            # 登录失效：别每 30 秒再去开一次标签页（用户会看到登录页反复弹）。
+            # 直接闭嘴 10 分钟，期间只在面板上提示「请重新登录学习通」。
+            if "登录" in _msg:
+                _PROGRESS_STATE["cooldown_until"] = time.time() + 180
     finally:
         with _PROGRESS_LOCK:
             _PROGRESS_STATE["running"] = False
@@ -686,6 +703,7 @@ def course_progress_tick(force=False):
         if _driver_running():
             note = "刷课中不刷新统计（暂停后自动统计）"
         elif not _PROGRESS_STATE["running"] and (force or stale) \
+                and (force or now >= _PROGRESS_STATE.get("cooldown_until", 0.0)) \
                 and (force or now - _PROGRESS_STATE["last_try"] > 30):
             _PROGRESS_STATE["running"] = True
             _PROGRESS_STATE["last_try"] = now
@@ -694,6 +712,9 @@ def course_progress_tick(force=False):
     with _PROGRESS_LOCK:
         running = _PROGRESS_STATE["running"]
         err = _PROGRESS_STATE["err"]
+        _cool = _PROGRESS_STATE.get("cooldown_until", 0.0)
+    if _cool > now and err:
+        note = err + "（3 分钟内不再自动刷新，登录后点刷新即可）"
     # 优课是另一套接口/缓存，合并到同一个响应里，看板不用再多拉一次。
     uo = uooc_progress_tick(force=force)
     return {"ok": True, "items": items, "updated": updated,

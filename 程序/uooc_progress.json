@@ -1,6 +1,6 @@
 {
- "updated": 1794045147.5285592,
- "updated_str": "2026-11-07 17:52:27",
+ "updated": 1794325754.5656672,
+ "updated_str": "2026-11-10 23:49:14",
  "items": [
   {
    "id": "1206288713",
@@ -9,7 +9,7 @@
    "done": 50,
    "total": 63,
    "pct": 79,
-   "weeks": "11/15",
+   "weeks": "12/15",
    "test_uncommit": 13,
    "homework_uncommit": 5
   },
@@ -20,7 +20,7 @@
    "done": 64,
    "total": 64,
    "pct": 100,
-   "weeks": "10/16",
+   "weeks": "11/16",
    "test_uncommit": 0,
    "homework_uncommit": 5
   },
@@ -31,7 +31,7 @@
    "done": 40,
    "total": 40,
    "pct": 100,
-   "weeks": "10/11",
+   "weeks": "11/11",
    "test_uncommit": 0,
    "homework_uncommit": 0
   }

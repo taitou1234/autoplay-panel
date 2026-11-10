@@ -916,8 +916,12 @@ def should_resume(prev, stage):
     return prev == "running" and stage != "filled"
 
 
-def run_once(conf, submit=None, dry=False, verbose=True, force=False):
-    """跑一轮：查重 → 抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。"""
+def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_driver=True):
+    """跑一轮：查重 → 抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。
+
+    manage_driver=False 用于批量模式（run_all）：外层整批只暂停/恢复一次，
+    不然每轮都写 control.json，驱动会在轮与轮之间翻身把讨论页切走。
+    """
     port = cdp_port()
     submit = conf["auto_submit"] if submit is None else submit
     out = {"ok": False, "stage": "", "msg": ""}
@@ -931,15 +935,16 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False):
         # 留个暂停态会让人以为程序坏了（"我点开始它不动"）。
         # 2026-11-10 实测踩到：serve 里先暂停过一次，这里读到的 prev 已经是
         # "paused"，旧判据 `!= "paused"` 永远不成立 → 讨论一失败刷课就卡死。
-        if should_resume(out.get("driver_prev"), stage):
+        if manage_driver and should_resume(out.get("driver_prev"), stage):
             resume_control()
         return out
 
     out["stage"] = "extract"
-    out["driver_prev"] = pause_driver()
-    out["driver_paused"] = out["driver_prev"] == "running"
-    if out["driver_paused"]:
-        log("[驱动] 已暂停自动刷课，免得它把讨论页切走")
+    if manage_driver:
+        out["driver_prev"] = pause_driver()
+        out["driver_paused"] = out["driver_prev"] == "running"
+        if out["driver_paused"]:
+            log("[驱动] 已暂停自动刷课，免得它把讨论页切走")
     try:
         write_state(phase="extract", stage="extract", msg="抓话题")
         uooc_check(port)                # 不是讨论页立刻失败，别白花一次提问
@@ -989,7 +994,7 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False):
             out.update(ok=True, stage="dry", msg="dry-run：没写进页面")
             write_state(phase="idle", stage="dry", msg="dry-run 完成", answer=ans)
             # dry 没碰页面，刷课可以立刻回去
-            if should_resume(out.get("driver_prev"), "dry"):
+            if manage_driver and should_resume(out.get("driver_prev"), "dry"):
                 resume_control()
             return out
 
@@ -1026,7 +1031,7 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False):
         log("[提交] %s" % msg2)
         if sent is not False:
             history_add(fp_of(qtext), topic.get("title") or qtext[:40], True)
-        if should_resume(out.get("driver_prev"), "submitted"):
+        if manage_driver and should_resume(out.get("driver_prev"), "submitted"):
             resume_control()
         return out
     except StopRequested as e:
@@ -1034,6 +1039,193 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False):
         return fail("stopped", str(e))
     except Exception as e:
         return fail(out.get("stage") or "run", str(e)[:300])
+
+
+# ---- 批量：把所有课程的讨论各答一条 -----------------------------------------
+# 2026-11-10 实测的真实路由（优课在线）：
+#   /home/course/<课程id>#/discusscom          综合讨论（列表）
+#   /home/course/<课程id>#/discussseminar      随堂讨论（列表，可能 0 条）
+#   列表项 <a href="#/discussdetail/com/<id>">  ← com = 综合讨论
+# 详情页：h2.thesis-title + div.thesis-content + textarea[placeholder=请输入内容]
+#         + button.replay-editor-btn（文字「回复」，可见）；「发送」那两个是隐藏的。
+BOARDS = [("discusscom", "综合讨论"), ("discussseminar", "随堂讨论")]
+COURSE_URL = "https://www.uooc.net.cn/home/course/%s"
+MY_COURSES_URL = "https://www.uooc.net.cn/home#/center/course/learn"
+
+
+def _ev(port, expr, timeout=20, wait=0.0):
+    """在优课标签页里求值（不注入适配层脚本，只做导航/读取）。"""
+    if wait:
+        time.sleep(wait)
+    t = uooc_tab(port)
+    c = cdp.connect(t["webSocketDebuggerUrl"])
+    try:
+        r = c.call("Runtime.evaluate",
+                   {"expression": expr, "returnByValue": True}, timeout=timeout)
+        if (r or {}).get("exceptionDetails"):
+            raise RuntimeError("页面脚本报错: %s"
+                               % str(r["exceptionDetails"].get("text"))[:160])
+        return ((r or {}).get("result") or {}).get("value")
+    finally:
+        try:
+            c.ws.close()
+        except Exception:
+            pass
+
+
+_COURSES_JS = r"""
+(function(){
+  var out=[], seen={};
+  document.querySelectorAll('a[href^="/home/course/"]').forEach(function(a){
+    var m=(a.getAttribute('href')||'').match(/\/home\/course\/(\d+)/);
+    if(!m || seen[m[1]]) return;
+    seen[m[1]]=1;
+    var card=a.closest('[class*=course]')||a.parentElement;
+    var nm=((card&&card.innerText)||'').replace(/\s+/g,' ').trim().slice(0,40);
+    out.push({id:m[1], name:nm});
+  });
+  return JSON.stringify(out);
+})()
+"""
+
+_TOPICS_JS = r"""
+(function(){
+  var out=[], seen={};
+  document.querySelectorAll('a[href*="discussdetail"]').forEach(function(a){
+    var h=a.getAttribute('href')||'';
+    if(h && !seen[h]){ seen[h]=1; out.push(h); }
+  });
+  return JSON.stringify(out.slice(0,5));
+})()
+"""
+
+
+def uooc_courses(port):
+    """我学的课：从个人中心抓课程 id（真实链接 /home/course/<id>）。"""
+    _ev(port, "location.href=%s" % json.dumps(MY_COURSES_URL))
+    time.sleep(5)
+    raw = _ev(port, _COURSES_JS) or "[]"
+    try:
+        items = json.loads(raw)
+    except Exception:
+        items = []
+    return [x for x in items if x.get("id")]
+
+
+def uooc_open_board(port, course_id, board):
+    """切到「某门课 + 某个讨论版块」，等列表渲染出来。"""
+    cur = _ev(port, "location.href") or ""
+    target = "/home/course/%s" % course_id
+    if target in cur:
+        _ev(port, "location.hash='#/%s'" % board)
+    else:
+        _ev(port, "location.href=%s"
+            % json.dumps(COURSE_URL % course_id + "#/" + board))
+    # 列表是 Angular 渲染的，4 秒够；再等一轮防止慢网抢跑
+    time.sleep(4.5)
+
+
+def uooc_topic_links(port):
+    raw = _ev(port, _TOPICS_JS) or "[]"
+    try:
+        return [h for h in json.loads(raw) if h]
+    except Exception:
+        return []
+
+
+def uooc_open_topic(port, href):
+    """打开某个话题详情页。href 形如 #/discussdetail/com/123。"""
+    h = href if href.startswith("#") else "#" + href
+    _ev(port, "location.hash=%s" % json.dumps(h))
+    time.sleep(4.5)
+
+
+def plan_all(port=None):
+    """规划：每门课 × 每个讨论版块，取列表里第一个话题。
+
+    返回 [{course_id, course, board, href, skip}]，skip 非空表示这个版块跳过。
+    这个函数只读页面、不写任何东西，可以先跑一遍看计划对不对。
+    """
+    port = port or cdp_port()
+    courses = uooc_courses(port)
+    plan = []
+    for c in courses:
+        for board, label in BOARDS:
+            uooc_open_board(port, c["id"], board)
+            links = uooc_topic_links(port)
+            plan.append({
+                "course_id": c["id"], "course": (c.get("name") or c["id"])[:18],
+                "board": label, "href": (links[0] if links else ""),
+                "skip": "" if links else "这个版块没有话题",
+            })
+    return plan
+
+
+def run_all(conf, submit=None, dry=False, on_step=None, plan=None):
+    """按 plan 逐条跑；整批只暂停/恢复刷课一次。
+
+    冷却由 run_once 内部负责（每次提交前等 cooldown 秒）。
+    on_step(i, total, item) 用来把进度写进状态文件给看板轮询。
+    """
+    port = cdp_port()
+    submit = conf["auto_submit"] if submit is None else submit
+    started = time.time()
+    plan = plan or plan_all(port)
+    prev = pause_driver()
+    out = {"ok": True, "total": len(plan), "done": 0, "results": [],
+           "driver_prev": prev, "driver_paused": prev == "running"}
+    if out["driver_paused"]:
+        log("[批量] 已暂停刷课，整批跑完再恢复")
+
+    def stopped():
+        st = read_state()
+        try:
+            return float(st.get("stop_ts") or 0) > started
+        except Exception:
+            return False
+
+    try:
+        for i, item in enumerate(plan):
+            if stopped():
+                log("[批量] 收到停止请求，第 %d/%d 条起不再跑" % (i + 1, len(plan)))
+                out.update(ok=False, stage="stopped", msg="已停止（跑到第 %d 条）" % i)
+                break
+            if on_step:
+                on_step(i, len(plan), item)
+            tag = "%s · %s" % (item["course"], item["board"])
+            if item.get("skip"):
+                log("[批量] %d/%d 跳过：%s（%s）" % (i + 1, len(plan), tag, item["skip"]))
+                out["results"].append({"tag": tag, "ok": True, "stage": "skipped",
+                                       "msg": item["skip"]})
+                continue
+            log("[批量] %d/%d 打开：%s" % (i + 1, len(plan), tag))
+            uooc_open_topic(port, item["href"])
+            r = run_once(conf, submit=submit, dry=dry, manage_driver=False)
+            r["tag"] = tag
+            out["results"].append(r)
+            out["done"] = i + 1
+            if r.get("ok"):
+                log("[批量] %d/%d 完成：%s" % (i + 1, len(plan), r.get("msg")))
+            elif r.get("stage") == "dup":
+                log("[批量] %d/%d 这题答过，跳过" % (i + 1, len(plan)))
+                # 查重不算失败，继续下一个版块
+                r["ok"] = True
+            else:
+                log("[批量] %d/%d 失败：%s" % (i + 1, len(plan), r.get("msg")))
+        last = out["results"][-1] if out["results"] else {}
+        out["msg"] = "跑完 %d/%d 条（最后一条：%s）" % (
+            out["done"], len(plan), last.get("msg") or last.get("stage") or "-")
+        write_state(phase="idle", stage="batch_done", msg=out["msg"],
+                    batch_done=out["done"], batch_total=len(plan))
+    except Exception as e:
+        out.update(ok=False, stage="batch", msg=str(e)[:300])
+        write_state(phase="error", stage="batch", msg=str(e)[:300])
+        log("[批量] 出错：%s" % str(e)[:200])
+    finally:
+        # 整批结束（成功/失败/停止）都要把刷课放回去
+        if should_resume(prev, "submitted"):
+            resume_control()
+    return out
 
 
 def main(argv=None):
@@ -1050,6 +1242,8 @@ def main(argv=None):
     ap.add_argument("--history", action="store_true", help="看答过的话题")
     ap.add_argument("--stop", action="store_true", help="让正在跑的那一轮停下")
     ap.add_argument("--force", action="store_true", help="同一题也重答（跳过查重）")
+    ap.add_argument("--plan", action="store_true", help="只列计划：哪些课哪些版块，不写页面")
+    ap.add_argument("--all", action="store_true", help="批量：所有课程的讨论各答一条")
     ap.add_argument("--rounds", type=int, default=0, help="--loop 最多几轮（0=不限）")
     a = ap.parse_args(argv)
 
@@ -1061,6 +1255,14 @@ def main(argv=None):
         return 0
     if a.history:
         print(json.dumps(history_read(), ensure_ascii=False, indent=2))
+        return 0
+    if a.plan:
+        try:
+            p = plan_all(port)
+        except Exception as e:
+            print("失败: %s" % e)
+            return 2
+        print(json.dumps(p, ensure_ascii=False, indent=2))
         return 0
     if a.state:
         print(json.dumps(read_state(), ensure_ascii=False, indent=2))
@@ -1088,6 +1290,16 @@ def main(argv=None):
             return 2
 
     submit = True if a.submit else (False if a.no_submit else conf["auto_submit"])
+
+    if a.all:
+        def on_step(i, total, item):
+            write_state(phase="batch", stage="batch",
+                        msg="第 %d/%d 条：%s · %s" % (i + 1, total, item["course"], item["board"]),
+                        batch_i=i + 1, batch_total=total)
+        r = run_all(conf, submit=submit, on_step=on_step)
+        print(json.dumps(r, ensure_ascii=False, indent=2))
+        return 0 if r.get("ok") else 2
+
     if not (a.once or a.loop or a.dry_run):
         ap.print_help()
         return 1
