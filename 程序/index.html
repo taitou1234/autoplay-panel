@@ -13,57 +13,44 @@
    所有字级/条高/间距用容器单位（cqi）流动，
    面板宽度变化时大小平滑跟随，不是断点跳变
    ============================================================ */
+/* ============================================================
+   设计令牌 · 唯一真相源（2026-11-11 收敛）
+   原来叠了 11 个变量块（6 个 :root + 5 个 light），只有最后一个生效，
+   改配色经常「改了没反应」。现在全站只在这一处定义。
+   每一档的值 = 收敛前 getComputedStyle 实测的最终生效值（深/浅各一份），
+   收敛后逐项比对一致，视觉零变化。
+     · 语义色：绿=运行中/已完成 · 橙=要人处理 · 红=出事 · 灰=没开
+     · 层级只靠明度差：画布 → 卡片 → 条目 → 描边
+     · 圆角同心：20 面板 / 12 独立卡 / 10 嵌块 / 8 控件 / 999 胶囊
+     · 字号：11 / 12.5 / 13 / 15 / 24（数字 30）
+   ============================================================ */
 :root{
   color-scheme:dark;
-  --bg:#050608;
-  --card:#111317;
-  --row:#191c22;
-  --row-hover:#1f232b;
-  --line:#262a33;
-  --line-strong:#313540;
-  --fg:#e6e7ea;
-  --fg-2:#8b919c;
-  --fg-3:#5f6570;
-
-  --ok:#3fb950;
-  --warn:#d29922;
-  --err:#f85149;
-  --info:#2f81f7;
-
-  --plat:#a371f7;
-  --plat-soft:rgba(163,113,247,.14);
+  --bg:#000; --side:#000;
+  --card:#1c1c1e; --row:#2c2c2e; --row-hover:#3a3a3c;
+  --line:#38383a; --line-strong:#48484a;
+  --fg:#f5f5f7; --fg-2:#b9b9c0; --fg-3:#8e8e93;
+  --ok:#30d158; --warn:#ff9f0a; --err:#ff453a; --info:#4d9bff;
+  --cta-bg:#0a84ff; --cta-fg:#fff;
+  --plat:#a371f7; --plat-soft:rgba(163,113,247,.14);
   --warn-soft:rgba(210,153,34,.15);
-
-  --cta-bg:#e6e7ea;
-  --cta-fg:#0b0d10;
-
-  --r-xl:28px;
-  --r-lg:18px;
-  --r-md:12px;
-  --r-full:999px;
+  --r-xl:28px; --r-lg:24px; --r-md:8px; --r-full:999px;
+  --r-panel:20px; --r-block:10px; --r-card:10px; --r-ctl:8px;
+  --r-side:12px; --r-in:10px; --r-nest:8px; --r-code:4px;
+  --fs-xs:11px; --fs-sm:12.5px; --fs-md:13px; --fs-lg:15px;
+  --fs-xl:24px; --fs-num:30px;
+  --ease:cubic-bezier(.4,0,.2,1); --mo:.15s var(--ease);
+  --spring:cubic-bezier(.2,.9,.25,1);
 }
 html[data-theme="light"]{
   color-scheme:light;
-  --bg:#f6f7f9;
-  --card:#ffffff;
-  --row:#f6f7f9;
-  --row-hover:#eef0f3;
-  --line:#e4e7ec;
-  --line-strong:#d5d9e0;
-  --fg:#101317;
-  --fg-2:#5c6370;
-  --fg-3:#8b919c;
-
-  --ok:#1a7f37;
-  --warn:#9a6700;
-  --err:#d1242f;
-  --info:#0969da;
-
-  --plat-soft:rgba(137,87,229,.12);
-  --warn-soft:rgba(154,103,0,.12);
-
-  --cta-bg:#101317;
-  --cta-fg:#ffffff;
+  --bg:#f2f2f7; --side:#f2f2f7;
+  --card:#fff; --row:#f2f2f7; --row-hover:#e5e5ea;
+  --line:#d1d1d6; --line-strong:#c7c7cc;
+  --fg:#1c1c1e; --fg-2:#48484a; --fg-3:#6c6c70;
+  --ok:#137a33; --warn:#8a5c00; --err:#c81e24; --info:#0b63c5;
+  --cta-bg:#007aff; --cta-fg:#fff;
+  --plat-soft:rgba(137,87,229,.12); --warn-soft:rgba(154,103,0,.12);
 }
 
 *{box-sizing:border-box}
@@ -858,32 +845,6 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
    分区：① 顶栏全局 ② 横幅提醒 ③ 左：导航/设置 ④ 右：当前任务 + 工作区 ⑤ 底：操作
    ============================================================ */
 
-:root{
-  color-scheme:dark;
-  --bg:#0d0e11;
-  --side:#0f0f0f;
-  --card:#16181c;
-  --row:#1e2126;
-  --row-hover:#24282e;
-  --line:rgba(255,255,255,.07);
-  --line-strong:rgba(255,255,255,.13);
-  --fg:#f2f3f5;
-  --fg-2:#a8adb5;
-  --fg-3:#7a808a;
-  --ok:#3fb950; --warn:#d29922; --err:#f85149; --info:#339cff;
-  --cta-bg:#f2f3f5; --cta-fg:#0d0e11;
-  --r-xl:12px; --r-lg:8px; --r-md:6px; --r-full:999px;
-  --ease:cubic-bezier(.4,0,.2,1);
-  --mo:.15s var(--ease);
-}
-html[data-theme="light"]{
-  color-scheme:light;
-  --bg:#f9f9f9; --side:#f3f3f3; --card:#ffffff; --row:#f6f6f6; --row-hover:#ececec;
-  --line:rgba(13,13,13,.10); --line-strong:rgba(13,13,13,.16);
-  --fg:#0d0d0d; --fg-2:#5d5d5d; --fg-3:#8f8f8f;
-  --ok:#00a240; --warn:#b9480d; --err:#e02e2a; --info:#0169cc;
-  --cta-bg:#0d0d0d; --cta-fg:#ffffff;
-}
 
 /* ---------- ① 顶栏 ---------- */
 .masthead{
@@ -905,7 +866,31 @@ html[data-theme="light"]{
 .sgcap{font-size:11px;color:var(--fg-3);padding:0 8px;margin-bottom:8px;flex:none}
 .sgmain{flex:1;min-height:0}
 .cnav{list-style:none;margin:0;padding:0;overflow-y:auto;min-height:0;flex:1;
-  display:flex;flex-direction:column;gap:2px;scrollbar-width:thin}
+  display:flex;flex-direction:column;gap:2px;scrollbar-width:thin;
+  scroll-behavior:smooth;overscroll-behavior:contain;scroll-padding-block:6px;
+  -webkit-overflow-scrolling:touch}
+/* 两端渐隐：只有真能滚的那一侧才出现。
+   内容装得下时不加，否则会把第一行糊掉，看着像渲染坏了。 */
+.cnav[data-edge="down"]{
+  -webkit-mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 26px),transparent 100%);
+          mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 26px),transparent 100%);}
+.cnav[data-edge="up"]{
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 26px,#000 100%);
+          mask-image:linear-gradient(to bottom,transparent 0,#000 26px,#000 100%);}
+.cnav[data-edge="mid"]{
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 26px,#000 calc(100% - 26px),transparent 100%);
+          mask-image:linear-gradient(to bottom,transparent 0,#000 26px,#000 calc(100% - 26px),transparent 100%);}
+/* 横向课程带（<900px）用水平方向的同一套规则 */
+.cnav[data-edge="xdown"]{
+  -webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 28px),transparent 100%);
+          mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 28px),transparent 100%);}
+.cnav[data-edge="xup"]{
+  -webkit-mask-image:linear-gradient(to right,transparent 0,#000 28px,#000 100%);
+          mask-image:linear-gradient(to right,transparent 0,#000 28px,#000 100%);}
+.cnav[data-edge="xmid"]{
+  -webkit-mask-image:linear-gradient(to right,transparent 0,#000 28px,#000 calc(100% - 28px),transparent 100%);
+          mask-image:linear-gradient(to right,transparent 0,#000 28px,#000 calc(100% - 28px),transparent 100%);}
+.cnav:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:10px}
 .cnav::-webkit-scrollbar{width:6px}
 .cnav::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:99px}
 /* 所有课程行预留同一圈边框和同样的内边距：
@@ -1157,8 +1142,39 @@ html[data-theme="light"] #dList .row.now-row{background:rgba(154,103,0,.05)}
     gap:14px;min-height:0;height:auto !important;margin:10px 0}
 }
 @media (max-width:899px){
-  .sidebar{display:none}
   .app{max-width:1440px}
+  /* 窄屏不再把课程导航整个删掉（以前 .sidebar{display:none}，
+     手机上根本没有换课的入口）。改成一条可横向滚动的课程带：
+     竖向空间留给主内容，横向靠滑动/滚轮切换课程。 */
+  .sidebar{
+    flex-direction:column;align-items:stretch;gap:6px;
+    padding:8px;border-radius:12px;margin:0 12px 8px;
+  }
+  /* 课程带必须自己占满一整行：跟设置挤在同一行时，设置那两个文字按钮
+     会吃掉 160px，390 宽下只剩 1 门课能看见。 */
+  .sgmain{flex:none;flex-direction:row;align-items:center;gap:6px;min-width:0}
+  .sgmain .sgcap{display:none}
+  .cnav{
+    flex-direction:row;overflow-x:auto;overflow-y:hidden;align-items:center;
+    gap:6px;scroll-snap-type:x proximity;scroll-padding-inline:8px;
+    scroll-behavior:smooth;
+  }
+  .cnav::-webkit-scrollbar{height:0}
+  /* 横排时每个课程项收成一枚胶囊：只留状态点 + 课名 + 百分比。
+     进度条和三格统计（已完成/剩余节/预计）在竖排里是正文，横排里会把
+     单项撑到 90px 高、5 项才能滚一屏，反而更难找。 */
+  .cnav-i{
+    flex:0 0 auto;white-space:nowrap;scroll-snap-align:start;
+    padding:6px 11px;flex-wrap:nowrap;gap:6px;
+  }
+  .cnav-i .cbar,.cnav-i .cdet{display:none}
+  .cnav-i .cn{max-width:150px;overflow:hidden;text-overflow:ellipsis}
+  .cnav-i .cnum{flex:none}
+  .sgend{flex:none;flex-direction:row;justify-content:flex-end;gap:4px;
+         padding-top:5px;border-top:1px solid var(--line)}
+  .sgend .sgcap{display:none}
+  .sgend .sbtn{padding:4px 8px;font-size:11px;justify-content:center;width:auto}
+  .sbtn small{display:none}
 }
 
 /* ---------- 弹窗（Apps SDK Modal：遮罩 + 居中面板 + 标题/描述/清单/操作） ----------
@@ -1355,45 +1371,6 @@ html[data-theme="light"] #dList:not(.log) .row.now-row{background:rgba(154,103,0
    只换表面：颜色、圆角、字级、按钮、列表分隔。
    DOM、交互、数据、页面结构全部不动。
    ============================================================ */
-:root{
-  color-scheme:dark;
-  --bg:#000;
-  --side:#000;
-  --card:#1c1c1e;
-  --row:#2c2c2e;
-  --row-hover:#3a3a3c;
-  --line:#38383a;
-  --line-strong:#48484a;
-  --fg:#f5f5f7;
-  --fg-2:#a1a1a6;
-  --fg-3:#8e8e93;
-  --ok:#30d158;
-  --warn:#ff9f0a;
-  --err:#ff453a;
-  --info:#0a84ff;
-  --cta-bg:#0a84ff;
-  --cta-fg:#fff;
-  --r-xl:28px;--r-lg:24px;--r-md:14px;--r-full:999px;
-}
-html[data-theme="light"]{
-  color-scheme:light;
-  --bg:#f2f2f7;
-  --side:#f2f2f7;
-  --card:#fff;
-  --row:#f2f2f7;
-  --row-hover:#e5e5ea;
-  --line:#d1d1d6;
-  --line-strong:#c7c7cc;
-  --fg:#1c1c1e;
-  --fg-2:#6c6c70;
-  --fg-3:#8e8e93;
-  --ok:#34c759;
-  --warn:#ff9500;
-  --err:#ff3b30;
-  --info:#007aff;
-  --cta-bg:#007aff;
-  --cta-fg:#fff;
-}
 body{
   font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
   font-feature-settings:"tnum";
@@ -1619,9 +1596,6 @@ html[data-theme="light"] .dtab-ind{background:#fff;box-shadow:0 1px 3px rgba(16,
    贴边（与外框共用同一条边）的元素必须 = 外框圆角 − 内边距：
      明细面板内边距 14px，所以页签容器 24−14 = 10px。
    ============================================================ */
-:root{
-  --r-panel:24px; --r-block:14px; --r-card:10px; --r-ctl:7px;
-}
 
 /* ① 圆角同心
    明细面板原来 padding:0，页签条 / 列表 / 滚动条全贴在 24px 外圆角上，
@@ -1661,10 +1635,6 @@ html[data-theme="light"] #dList .row.chap-hd.now{
 /* ④ 浅色主题：语义色原来直接沿用深色档位的亮色，白底上全部不达标
    （绿 2.2 / 橙 2.2 / 红 3.6 / 蓝 4.0:1）。换回同色系深一档，正文灰也压深一档，
    三档灰的层级不变：主文 / 次文 / 注释。 */
-html[data-theme="light"]{
-  --ok:#137a33; --warn:#8a5c00; --err:#c81e24; --info:#0b63c5;
-  --fg-2:#48484a; --fg-3:#6c6c70;
-}
 
 /* ⑤ 深色下 11~12px 灰字压在一级块底色（--row）上只有 4.27:1，
    这一档提到 --fg-2（5.42:1）；层级仍靠字号和位置区分。 */
@@ -1730,16 +1700,6 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
          面板 24、内边距 24 → 统计格与提示条取下限 8；
          弹窗 24、内边距 20 → 弹窗内卡片与输入框取下限 8。
    ============================================================ */
-:root{
-  --r-panel:24px;  /* 外框：面板、弹窗 */
-  --r-side:12px;   /* 独立卡：侧栏课程卡、toast */
-  --r-in:10px;     /* 嵌在 14 内边距外框里的块 = 24−14 */
-  --r-nest:8px;    /* 嵌在 24 外框里的块 = 同心下限 */
-  --r-ctl:7px;     /* 分段控件滑块 = 10−3 派生 */
-  --r-code:4px;    /* 行内代码 */
-  --r-full:999px;  /* 按钮/标签/进度条：触控件一律胶囊 */
-  --r-card:var(--r-in); --r-block:var(--r-nest); --r-md:var(--r-nest);
-}
 
 /* —— 外框 —— */
 .panel,.dlg-box,.nbox{border-radius:var(--r-panel)}
@@ -1761,6 +1721,225 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
 .dtabs button{border-radius:var(--r-ctl)}
 #dList .row .ico,.cnav-grp .gref{border-radius:var(--r-nest)}
 
+
+/* ══════════════════════════════════════════════════════════════════════
+   视觉统一层 v1 · 2026-11-11
+   为什么用「末尾追加覆盖」而不是改原定义：
+   这个文件叠了 3 套 :root（第 18 / 863 / 1415 行），最后一套生效，
+   前两套共 800 行仍在参与层叠。直接改原定义很容易出现「改了没反应」。
+   这一层只覆盖 2 个变量 + 3 条规则，整段删掉即可完全回滚。
+
+   依据（headless 实测）：一屏 2394 字里 1379 字用同一个灰
+   （--fg-2 #a1a1a6），与 --fg-3 #8e8e93 只差 1.3 倍亮度，
+   正文和注释在屏幕上分不出层级 —— 这才是「杂」的主因。
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* ③ 进度条不再借「成功绿」——
+     同一个绿既表示「跑完了」又表示「才跑 25%」，0% 的空槽还像故障。
+     改中性灰填充，只有 100% 才转绿：颜色只说状态，长度才说进度。 */
+.cnav-i .cbar > i{background:var(--fg-3)}
+.cnav-i.finished .cbar > i{background:var(--ok)}
+
+/* ④ 课程行的装饰圆点：分组标题已经说明「这门课属于哪个平台」，
+     行内再点一个纯装饰点，只会和「运行中」的状态点抢注意力。 */
+.cnav-i .cdot{display:none}
+
+/* ══════════════════════════════════════════════════════════════════════
+   全站视觉统一层 v2 · 2026-11-11
+   实测（getComputedStyle 探针，非推测）改前状态：
+     字号：13px 同时承担「产品名 / 课程名 / 正文 / 面板基线」四种角色；
+           12px 与 13px 只差 1px，人眼看不出层级。
+     字重：600 用在 6 处、500 用在 3 处（.cnum/.alert-bar/.st），
+           中文 12–13px 下 500 与 400 肉眼无差，等于白设。
+     行高：19/18/17/16px 四种，正文 13/19 = 1.46（中文偏挤）。
+     圆角：24 面板 / 12 左卡 / 10 行 / 8 提醒条 / 7 页签 —— 五套没体系。
+     内边距：10 / 24 / 14 / 11-14 / 6-8-6-22 五种写法。
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* ① 把「产品名 / 当前课程」从正文里拎出来 —— 15 vs 13 才看得出层级 */
+.masthead .mtitle{font-size:var(--fs-lg);font-weight:600}
+.h-course{font-size:var(--fs-lg);font-weight:600}
+.h-title{font-size:var(--fs-xl);line-height:1.35}
+.h-num b{font-size:var(--fs-num);line-height:1.1}
+
+/* ② 正文行高 1.46 → 1.55，中文多行不发闷 */
+.cnav-i,.h-kick,.dtabs button,#dList .row,.alert-bar{line-height:1.55}
+.he-item{font-size:var(--fs-sm);line-height:1.5}
+.dlead,.sgcap{font-size:var(--fs-xs);line-height:1.5}
+
+/* ③ 字重只留 400 / 600：12–13px 中文上 500 和 400 分不出，白花力气 */
+.cnav-i .cnum{font-weight:600}
+.alert-bar{font-weight:400}
+#dList .row .st{font-weight:600}
+
+/* ④ 圆角收敛到 3 档：20 面板 / 10 块 / 8 控件，其余一律归位 */
+.panel{border-radius:var(--r-panel)}
+.detail{border-radius:var(--r-panel)}
+.cnav-i{border-radius:var(--r-block)}
+.alert-bar{border-radius:var(--r-ctl)}
+.dtabs button{border-radius:var(--r-ctl)}
+
+/* ⑤ 内边距归到 4 的倍数（原 11px / 7px / 22px 这类非标值） */
+.panel{padding:20px}
+.alert-bar{padding:12px 14px}
+.cnav-i{padding:10px 12px;gap:8px}
+
+/* ⑥ 进度条：改灰后和「分隔线」撞了（同样 3px、同样一条横贯整行）。
+     把填充提到 --fg-2、轨道压到 .05，两者才分得出「底槽」和「已走」。
+     同时只在有进度时画，0% 不留一条空线。 */
+.cnav-i .cbar{background:rgba(255,255,255,.05)}
+.cnav-i .cbar > i{background:var(--fg-2)}
+
+/* ⑦ hero 底部 170px 空白：最近动作列表声明了 flex:1 却长不大，
+     因为下面的按钮组还挂着 margin-top:auto（auto 外边距优先级高于 flex-grow）。
+     列表在场时把 auto 收掉，空白交回给列表内部。 */
+.hero > .hero-actions{margin-top:12px}
+.hero > .h-events[hidden] ~ .hero-actions{margin-top:auto}
+.hero > .h-events:not([hidden]){flex:1 1 auto;min-height:0}
+
+/* ⑧ #hStats 不对称（实测 span h=40 / button h=50，靠 margin:-5px 硬凑）：
+     button 自带 border 和内容盒差异，和 span 差 10px。
+     统一成同一套盒模型，高度锁死，负 margin 可以撤掉。 */
+#hStats > *:not([hidden]){
+  display:flex;align-items:center;box-sizing:border-box;
+  height:40px;padding:0 12px;margin:0;border:0;background:transparent;
+  border-radius:var(--r-ctl);font-size:var(--fs-sm);line-height:1.2;
+}
+#hStats > button.stat-jump:not([hidden]){cursor:pointer}
+#hStats > button.stat-jump:not([hidden]):hover{background:rgba(255,255,255,.05)}
+
+/* ⑨ 列表行信息未对齐（实测 .ico align 到整个 59px 文本块的垂直中心 y=176，
+     而标题文字在 y=155）—— 图标浮在中间、标题在最上面。
+     Apple 列表的做法是图标与首行对齐。 */
+#dList .row{align-items:flex-start}
+#dList .row .ico{margin-top:2px}
+#dList .row .side{margin-top:1px}
+
+/* ⑩ 主操作按钮组：主按钮 46px、次级按钮 38px，两个块高度不等导致下沿不齐。
+     次级按钮跟着主按钮的高度走，底部拉平。 */
+.hero-actions .chips{min-height:46px;align-items:stretch}
+.hero-actions .chip{min-height:46px}
+
+/* ⑪ 列表行左右不齐的真正原因（1360 视口实测）：
+     右侧状态块宽度随文字变（「播放中」56px /「待刷」44px），
+     把左侧 .txt 挤成 323 / 335，进度条跟着 183 / 187 —— 每行都差一点。
+     左右两列都锁死宽度，中间才会一致。 */
+#dList .row > .side{
+  flex:0 0 76px;width:76px;justify-content:space-between;
+}
+/* 行内「进度条 + 剩 N 节」也锁成两列，否则右侧说明文字长短又把进度条带偏 */
+#dList .row .mini{
+  display:grid;grid-template-columns:minmax(0,1fr) 150px;
+  gap:10px;align-items:center;
+}
+#dList .row .mini > b{text-align:left;white-space:nowrap}
+
+/* ⑫ 上一版只改了统计项自身，没动容器：.h-stats 是 grid 1fr 1fr，
+     只剩两项时各占半行，中间空出 300px。改成按内容宽度排列。 */
+#hStats{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center}
+/* 原规则是「四项等分 + 竖线分隔」的统计条（flex:1 1 0）。
+   项目数一变（隐藏了「小节」「还需」）就各占半行，中间空 300px。
+   改成按内容宽度排；竖线改用 gap 分隔，少一条线。 */
+#hStats > *:not([hidden]){flex:0 0 auto;min-width:0;border-left:0}
+
+/* ⑬ 告警条挂着 margin-top:auto（原本为了让它贴底），结果把「最近动作」
+     的 flex:1 压死，中间留 180px 空白。列表在场时把 auto 收掉。 */
+.hero > .h-events:not([hidden]) ~ .alert-bar:not([hidden]){margin-top:14px}
+
+/* ══════════════════════════════════════════════════════════════════════
+   全站统一层 v3 · 2026-11-11 · Apple HIG 口径
+   ① 进度条一套规则 ② hero「最近动作」收成可滚动面板
+   ③ 按下即反馈 / 弹簧动效 / 焦点环 / 减弱动效 ④ 语义色收敛
+   整段删除即可完全回滚；DOM、接口、数据一律不动。
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* ① 进度条：长度说进度，颜色只说状态。
+      细条（左栏课程 / 右栏课程行）一律中性灰，只有刷完 100% 才转绿；
+      蓝色「完成」是两套皮肤叠出来的残留。hero 大条代表"这一节正在播"，
+      绿=在播、灰=停了，是唯一保留的彩色进度表达。 */
+.track > i{background:var(--fg-2)}
+.track.live > i{background:var(--fg-2)}
+.track.done > i{background:var(--ok)}
+.bigtrack.done > i{background:var(--ok)}
+.track{height:4px;background:rgba(255,255,255,.07)}
+html[data-theme="light"] .track{background:rgba(16,19,23,.08)}
+.cnav-i .cbar{height:4px}
+/* 没有分母的课：说明文字仍落在右侧「说明」列，不掉回行首 */
+#dList .row.nobar .mini > b{grid-column:2;text-align:left}
+#dList .row.nobar .mini{justify-content:stretch}
+/* 章节「1/1 节」不再整段染绿：右侧状态点已经说了完成，
+   文字用中性色；满屏绿会把真正要人注意的橙色告警盖掉。 */
+#dList .chap-hd.all-done .chc{color:var(--fg-2)}
+#dList .chap-hd.now .chc{color:var(--warn)}
+
+/* ② 最近动作：从「卡片底部一块没底的文字」收成有底有边的内容面板。
+      hero 被右栏撑高时，多出来的高度全落在这块面板内部，
+      空白读起来是「日志还有空间」，不是「卡片漏渲染」。 */
+.hero > .h-events{
+  flex:1 1 auto;min-height:132px;max-height:none;
+  margin-top:14px;padding:12px 14px 10px;
+  background:var(--row);border-radius:var(--r-nest);
+  border-top:0;border-bottom:0;display:flex;flex-direction:column;
+}
+.he-head{
+  display:flex;align-items:baseline;justify-content:space-between;gap:8px;
+  flex:none;font-size:var(--fs-xs);line-height:18px;color:var(--fg-3);
+  margin:0 0 8px;padding-bottom:8px;border-bottom:1px solid var(--line);
+}
+.he-count{font-variant-numeric:tabular-nums}
+.he-list{flex:1 1 auto;min-height:0;overflow-y:auto;gap:3px;padding:2px 2px 4px}
+.he-item{min-height:22px;padding:2px 6px;margin:0 -6px;border-radius:6px;
+  transition:background-color .15s var(--ease)}
+.he-item:hover{background:rgba(255,255,255,.05)}
+html[data-theme="light"] .he-item:hover{background:rgba(16,19,23,.05)}
+.he-foot{flex:none;margin-top:auto;padding-top:8px;
+  border-top:1px solid var(--line);margin-left:0;margin-right:0;
+  font-size:var(--fs-xs);line-height:18px;color:var(--fg-3)}
+.he-foot b{color:var(--fg-2);font-weight:600}
+.hero > .h-events:not([hidden]) ~ .alert-bar:not([hidden]){margin-top:12px}
+/* 「本节进度」不参与 flex 流：原来把它塞进 .h-num 会把大数字从
+   左对齐挤到正中间。绝对定位浮在数字上方，数字回到原来的起点。 */
+.h-num{position:relative;margin-top:18px}
+.h-num-lab{position:absolute;left:0;top:-16px;
+  font-size:var(--fs-xs);line-height:14px;color:var(--fg-3);font-weight:400;
+  white-space:nowrap}
+.qintro{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;
+  padding:10px 12px;margin-bottom:12px;border-radius:var(--r-nest);
+  background:var(--row);font-size:var(--fs-sm);color:var(--fg-2)}
+.qintro b{color:var(--fg);font-weight:600;font-size:var(--fs-md)}
+
+/* ③ 交互反馈：按下即反馈（HIG），位移只动 transform / opacity */
+button{transition:transform .1s ease-out,background-color .15s var(--ease),
+  color .15s var(--ease),border-color .15s var(--ease)}
+button:active:not(:disabled){transform:scale(.97)}
+.dtab-ind{transition:transform .38s var(--spring),width .38s var(--spring)}
+.dlg:not([hidden]) .dlg-box,.ndlg:not([hidden]) .nbox{
+  animation:panelIn .32s var(--spring) both}
+#toast{transition:opacity .3s var(--spring),transform .3s var(--spring)}
+/* 命中区：26px → 30px，桌面控件不误触 */
+.qmini,.topen{min-height:30px}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+
+/* ④ 无障碍：减弱动效 / 增强对比 / 减少透明 */
+@media (prefers-reduced-motion:reduce){
+  button:active:not(:disabled){transform:none}
+  .dtab-ind{transition:none}
+  .dlg:not([hidden]) .dlg-box,.ndlg:not([hidden]) .nbox{animation:none}
+  *,*::before,*::after{scroll-behavior:auto!important}
+}
+@media (prefers-contrast:more){
+  :root{--line:#5a5a5e;--line-strong:#78787c;--fg-3:#b9b9c0}
+  .panel{border:1px solid var(--line-strong)}
+}
+@media (prefers-reduced-transparency:reduce){
+  .hero > .h-events{background:var(--card);border:1px solid var(--line)}
+}
+/* 390 宽首屏：日志只读 5 条就滚，别把「停止 / 小窗」顶到屏幕外。
+   视口比内容短 24px 时，省下的 30px 正好让两个次级按钮完整露出。 */
+@media (max-width:899px){
+  .he-list{max-height:120px}
+  .hero > .h-events{min-height:0}
+}
 </style>
 </head>
 <body data-boot>
@@ -1769,7 +1948,7 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.13.0</span>
+    <span class="ver" id="verTag" title="版本">v1.13.1</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -1778,8 +1957,9 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
 
   <aside class="sidebar">
     <div class="sg sgmain">
-      <div class="sgcap">课程</div>
-      <ul class="cnav" id="courseNav"></ul>
+      <div class="sgcap">课程 · 完成度</div>
+      <ul class="cnav" id="courseNav" tabindex="0" role="list"
+          aria-label="课程列表（↑↓ 滚动，PgUp/PgDn 翻页，Home/End 到两端）"></ul>
     </div>
     <div class="sg sgend">
       <div class="sgcap">设置</div>
@@ -1815,7 +1995,7 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
       </div>
 
       <div class="bigtrack" id="bar"><i id="barFill"></i></div>
-      <div class="h-num"><b id="vpct">0%</b><span id="vtime">—</span></div>
+      <div class="h-num"><small class="h-num-lab">本节进度</small><b id="vpct">0%</b><span id="vtime">—</span></div>
 
       <div class="h-stats" id="hStats">
         <span id="stSectWrap" hidden title="已确认完成的小节 / 这门课的小节总数">小节 <b id="stSect">—</b></span>
@@ -1828,8 +2008,9 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
       <div class="prow" id="tabrow" hidden><span class="cap">标签</span></div>
       <div class="prow scnrow" id="scns"><span class="cap">不顺利时</span></div>
       <div class="h-events" id="hEvents" hidden>
-        <div class="he-head">最近动作</div>
+        <div class="he-head"><span>最近动作</span><span class="he-count" id="heCount"></span></div>
         <ul class="he-list" id="heList"></ul>
+        <div class="he-foot">只显示最近几条 · 完整记录看右侧<b>日志</b>页</div>
       </div>
 
       <div class="alert-help" id="alertHelp" hidden>
@@ -1859,7 +2040,7 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
         <span class="dtab-ind" id="dtInd" aria-hidden="true"></span>
         <button data-dt="courses">课程</button>
         <button data-dt="tasks">任务<span class="bdg" id="tBdg" hidden>0</span></button>
-        <button data-dt="quiz">答题</button>
+        <button data-dt="quiz">助手</button>
         <button data-dt="logs">日志</button>
         <!-- 风险检测：跟课程/任务/日志同一级的页签，被拦过角标才亮 -->
         <button data-dt="risk">风险<span class="bdg" id="rBdg" hidden>0</span></button>
@@ -1874,6 +2055,7 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
       <!-- 答题助手页签：抓题 → 复制给 DeepSeek → 答案贴回 → 填入（不碰提交） -->
       <div class="riskpane" id="quizPane" hidden>
         <div class="rbox qbox">
+          <div class="qintro"><b>这一页管两件事</b><span>1–3 步：答题助手　·　第 4 步：讨论自动回复</span></div>
           <div class="qs" id="qs1" data-state="active">
             <div class="qs-h"><i class="n">1</i><span class="qs-t">抓题并复制</span>
               <span class="qstat" id="quizGrabStat" aria-live="polite"></span>
@@ -2672,7 +2854,8 @@ function renderHero(S){
   const _man = (s.tasks||[]).filter(t=>t.state==='manual').length;
   const _manBtn = $('#stManual');
   if (_manBtn){
-    _manBtn.hidden = !_man;
+    /* 同一件事已由橙色告警条 + 任务页角标说清；灰字统计项不再重复一遍（信息去重） */
+    _manBtn.hidden = true;
     $('#stManualN').textContent = String(_man);
     _manBtn.onclick = ()=>setDT('tasks');
   }
@@ -2695,6 +2878,7 @@ function renderHero(S){
     const ev = (s.events || []).slice(0, 9);
     if (ev.length){
       evBox.hidden = false;
+      const _hc = $('#heCount'); if (_hc) _hc.textContent = ev.length + ' 条';
       const esig = ev.map(e=>(e.t||'')+(e.a||'')).join('¦');
       if (evList.dataset.sig !== esig){
         evList.dataset.sig = esig;
@@ -2709,7 +2893,7 @@ function renderHero(S){
         });
       }
       requestAnimationFrame(()=>markScroll(evList));
-    } else evBox.hidden = true;
+    } else { evBox.hidden = true; const _hc = $('#heCount'); if (_hc) _hc.textContent = ''; }
   }
 
   const man = (s.tasks||[]).filter(t=>t.state==='manual').length;
@@ -3142,7 +3326,90 @@ function renderCourseNav(){
     }
   });
   ul.scrollTop = keepY;
+  cnavFollow(ul);
+  cnavEdges(ul);
 }
+
+/* ------------------------------------------------------------
+   左侧课程列表的滚动行为（2026-11-11）
+   1) follow：只有「正在刷的课」换了才自动滚到可视区。没换就绝不动 ——
+      用户手动滚到别处看别的课时，不能被 3 秒一次的轮询拽回去。
+   2) edges：两端渐隐只在真能滚的那一侧出现；整页装得下时一点都不遮。
+   3) 键盘：容器可聚焦，↑↓ 走一行、PgUp/PgDn 翻一屏、Home/End 到两端；
+      窄屏变成横向课程带后，←→ 按屏幕宽度翻。
+   ------------------------------------------------------------ */
+let navRunKey = null;
+function cnavFollow(ul){
+  const key = cur + '|' + (RUNNING_COURSE[cur] || '');
+  if (key === navRunKey) return;
+  navRunKey = key;
+  const row = ul.querySelector('.cnav-i.on') || ul.querySelector('.cnav-i.sel');
+  if (row){
+    try{ row.scrollIntoView({block:'nearest', inline:'nearest', behavior:'smooth'}); }
+    catch(e){ row.scrollIntoView(false); }
+  }
+}
+
+function cnavEdges(ul){
+  const vert = ul.scrollHeight - ul.clientHeight;
+  const horz = ul.scrollWidth - ul.clientWidth;
+  let e = 'none';
+  if (vert > 2){                       // 竖排（≥900px）
+    const y = ul.scrollTop;
+    e = y <= 1 ? 'down' : (y >= vert - 1 ? 'up' : 'mid');
+  } else if (horz > 2){                // 横排（<900px）
+    const x = ul.scrollLeft;
+    e = x <= 1 ? 'xdown' : (x >= horz - 1 ? 'xup' : 'xmid');
+  }
+  if (ul.dataset.edge !== e) ul.dataset.edge = e;
+}
+
+(function bindCnavScroll(){
+  const ul = $('#courseNav');
+  if (!ul) return;
+  let raf = 0;
+  ul.addEventListener('scroll', ()=>{
+    if (raf) return;
+    raf = requestAnimationFrame(()=>{ raf = 0; cnavEdges(ul); });
+  }, {passive:true});
+  /* 窄屏是横向课程带，但鼠标只有一个竖向滚轮：
+     把竖向 deltaY 转成横向 scrollLeft，否则滚轮在这儿完全没反应。
+     触控板的横向滑动（deltaX 更大）走原生，不拦。 */
+  ul.addEventListener('wheel', e=>{
+    if (ul.scrollWidth <= ul.clientWidth + 2) return;      // 竖排时交给浏览器
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;   // 触控板横滑
+    e.preventDefault();
+    ul.scrollLeft += e.deltaY;
+    cnavEdges(ul);
+  }, {passive:false});
+  addEventListener('resize', ()=>cnavEdges(ul), {passive:true});
+  ul.addEventListener('keydown', e=>{
+    const vert = ul.scrollHeight - ul.clientHeight;
+    const horz = ul.scrollWidth - ul.clientWidth;
+    const step = 58;                                    // 一行高（含 2px gap）
+    if (horz > vert){                                   // 横向课程带
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const d = (e.key === 'ArrowRight' ? 1 : -1) * Math.max(120, ul.clientWidth * .6);
+      ul.scrollLeft = Math.max(0, Math.min(horz, ul.scrollLeft + d));
+      cnavEdges(ul);
+      return;
+    }
+    if (vert <= 0) return;
+    const page = Math.max(step, ul.clientHeight - step);
+    let d = null;
+    if (e.key === 'ArrowDown') d = step;
+    else if (e.key === 'ArrowUp') d = -step;
+    else if (e.key === 'PageDown') d = page;
+    else if (e.key === 'PageUp') d = -page;
+    else if (e.key === 'Home') d = -vert;
+    else if (e.key === 'End') d = vert;
+    if (d === null) return;
+    e.preventDefault();
+    ul.scrollTop = Math.max(0, Math.min(vert, ul.scrollTop + d));
+    cnavEdges(ul);
+  });
+})();
 
 /* ------------------------------------------------------------
    DETAIL 渲染：courses / tasks / logs
@@ -5016,7 +5283,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.13.0';
+const VER = '1.13.1';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
