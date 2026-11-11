@@ -195,6 +195,7 @@ def stop(quiet=False):
     state = _read_state()
     procs = state.get("instances") or {}
     done = []
+    signalled = False
     for key, rec in procs.items():
         pid = rec.get("pid")
         if not pid or not _pid_alive(pid):
@@ -207,8 +208,15 @@ def stop(quiet=False):
                 subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
                                capture_output=True)
             done.append("%s 已发停止（pid %s）" % (key, pid))
+            signalled = True
         except Exception as e:
             done.append("%s 停不掉：%s" % (key, str(e)[:60]))
+    # 没给任何进程发过停止信号就直接收工：单实例看板（或别的软件）占着 8787
+    # 跟双实例无关，不该在这里白等 15 秒再误报「端口还占着」。
+    if not signalled:
+        if not quiet:
+            print("\n".join(done) or "没有在跑的双实例")
+        return 0
     # 等端口释放
     for _ in range(15):
         if not any(_port_busy(it["port"]) for it in INSTANCES):

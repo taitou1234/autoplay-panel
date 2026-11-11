@@ -728,6 +728,24 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .rrow-ans{margin:4px 0 0;padding:8px 9px;border-radius:6px;background:var(--bg);
   font-size:12.5px;line-height:19px;color:var(--fg-2);white-space:pre-wrap;word-break:break-word}
 .rrow-ans[hidden]{display:none}
+/* —— 讨论回复独立页签（2026-11-11 从答题第4步拆出来）——
+   里面只有一张卡，不再套「步骤卡」的边框；编号也去掉（没有第几步了）。
+   两块列表给足高度但仍在窗口内滚，页面不随记录数变长。 */
+#discussPane .rbox{gap:10px;padding:12px 14px;height:100%;box-sizing:border-box}
+#discussPane .qs[data-state=active]{border:0;background:transparent;padding:0}
+#discussPane .qs-h{cursor:default}
+#discussPane .dbox{max-height:clamp(200px,38dvh,420px)}
+#discussPane .qs-b{gap:10px}
+/* 内容少时最后那块「执行流水」吃掉剩余高度，面板底下不留黑；
+   它自己滚，记录再多也不会把页面拉长。整条链都要 min-height:0。 */
+#discussPane .qs,#discussPane .qs-b{flex:1 1 auto;min-height:0}
+#discussPane .dsec:last-child{flex:1 1 auto;min-height:0}
+#discussPane .dsec:last-child .dbox{flex:1 1 auto;max-height:none;min-height:140px}
+/* 六个页签在窄屏平分时字号收一点，角标才不会把文字挤没 */
+@media (max-width:420px){
+  .dtabs button{font-size:12px;padding:0 3px}
+  .dtabs .bdg{margin-left:2px}
+}
 .rb-top{display:flex;gap:10px;align-items:flex-start;min-width:0}
 .rb-ico{flex:none;width:34px;height:34px;border-radius:10px;display:flex;
   align-items:center;justify-content:center;color:#d29922;
@@ -1998,7 +2016,7 @@ button:active:not(:disabled){transform:scale(.97)}
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.13.3</span>
+    <span class="ver" id="verTag" title="版本">v1.13.4</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2090,7 +2108,8 @@ button:active:not(:disabled){transform:scale(.97)}
         <span class="dtab-ind" id="dtInd" aria-hidden="true"></span>
         <button data-dt="courses">课程</button>
         <button data-dt="tasks">任务<span class="bdg" id="tBdg" hidden>0</span></button>
-        <button data-dt="quiz">助手</button>
+        <button data-dt="quiz">答题</button>
+        <button data-dt="discuss">讨论</button>
         <button data-dt="logs">日志</button>
         <!-- 风险检测：跟课程/任务/日志同一级的页签，被拦过角标才亮 -->
         <button data-dt="risk">风险<span class="bdg" id="rBdg" hidden>0</span></button>
@@ -2105,7 +2124,7 @@ button:active:not(:disabled){transform:scale(.97)}
       <!-- 答题助手页签：抓题 → 复制给 DeepSeek → 答案贴回 → 填入（不碰提交） -->
       <div class="riskpane" id="quizPane" hidden>
         <div class="rbox qbox">
-          <div class="qintro"><b>这一页管两件事</b><span>1–3 步：答题助手　·　第 4 步：讨论自动回复</span></div>
+          <div class="qintro"><b>答题助手</b><span>抓题 → 问 DeepSeek → 填答案，不碰提交</span></div>
           <div class="qs" id="qs1" data-state="active">
             <div class="qs-h"><i class="n">1</i><span class="qs-t">抓题并复制</span>
               <span class="qstat" id="quizGrabStat" aria-live="polite"></span>
@@ -2162,17 +2181,22 @@ button:active:not(:disabled){transform:scale(.97)}
               <p class="qhint warn">程序只点选项 / 写填空，不碰提交按钮；填空答案格式不一致时要手动改。</p>
             </div>
           </div>
-          <!-- 讨论自动回复：优课讨论页抓话题 → DeepSeek 网页问 → 填回输入框（默认不发表） -->
-          <div class="qs" id="qs4" data-state="idle">
-            <div class="qs-h"><i class="n">4</i><span class="qs-t">讨论自动回复</span>
+        </div>
+      </div>
+      <!-- 讨论回复助手：独立页签，不再挂在答题的第 4 步（2026-11-11 拆） -->
+      <div class="riskpane" id="discussPane" hidden>
+        <div class="rbox dbox-panel">
+          <div class="qs" id="qs4" data-state="active">
+            <div class="qs-h"><span class="qs-t">讨论回复</span>
               <span class="qstat" id="dsStat" aria-live="polite"></span>
               <span class="qs-acts">
                 <button class="qmini qmini-cta" id="dsGo" type="button">自动回复</button>
               </span></div>
             <div class="qs-b">
-              <p class="qhint">停在优课<b>讨论页</b>点「自动回复」：抓话题 → 去 DeepSeek 网页提问 →
-                自动读回答 → 填回输入框。冷却没到会自动等，跑起来随时能停。
-                下面的「讨论成绩」按课算还差几条，<b>刷到满</b>按差额真发帖
+              <p class="qhint">点「自动回复」：读当前话题 → 去 DeepSeek 网页问 → 把回答填进输入框。
+                默认只填不发，要真发帖把「发表」打开。
+                <b>前提</b>：优课停在某一帖的详情页，另一个标签页开着 DeepSeek 并已登录。
+                「只读成绩」看每门课还差几条；「刷到满」按差额真发帖
                 （1 分/条那类只发到参与档，不刷屏）。
                 <span class="qhist" id="dsHist"></span></p>
               <div class="qrow qrow-wrap">
@@ -3614,13 +3638,16 @@ function chapHeadEl(ownerKey, ch, doneN, totalN, defOpen, extra, unit, flags){
 function renderDetail(){
   const ul = $('#dList');
   const S = V || DEMOS[cur];
-  /* 风险页签：列表区让位给一张被拦记录卡 */
+  /* 风险 / 答题 / 讨论三个页签都是「列表区让位给独立面板」 */
   const inRisk = dTab === 'risk';
   const inQuiz = dTab === 'quiz';
+  const inDiscuss = dTab === 'discuss';
   $('#riskPane').hidden = !inRisk;
   $('#quizPane').hidden = !inQuiz;
-  $('#dList').hidden = inRisk || inQuiz;
-  $('#dLead').hidden = inRisk || inQuiz;
+  $('#discussPane').hidden = !inDiscuss;
+  $('#dList').hidden = inRisk || inQuiz || inDiscuss;
+  $('#dLead').hidden = inRisk || inQuiz || inDiscuss;
+  $('#dFoot').hidden = inRisk || inQuiz || inDiscuss;
   /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
   let sig = 'd|' + dTab + (dTab === 'tasks' ? '/' + tFilter + '/' + tGCourse : '');
   if (dTab === 'courses'){
@@ -4149,6 +4176,8 @@ function setDT(t){
   const dl = $('#dList');
   if (dl && t !== 'tasks' && t !== 'course') dl.scrollTop = 0;
   syncTabIndicator();
+  /* 切进讨论页就刷一次执行流水（渲染函数在讨论那段的闭包里，用事件解耦） */
+  if (t === 'discuss') document.dispatchEvent(new CustomEvent('discuss:open'));
 }
 function findRunningCourse(){
   return COURSES.find(c=>c.plat === cur && c.name === RUNNING_COURSE[cur]) || null;
@@ -4625,10 +4654,10 @@ async function openQuizItem(name, btn){
   if (!runBtn) return;
   let auto = false, busy = false, srvBusy = false, prevSrv = false;
 
-  /* 展开/收起第4步。setStep 在答题那一段的闭包里，这里拿不到，直接改 dataset。 */
-  const openStep = (on)=>{
-    if (!qs4) return;
-    qs4.dataset.state = on ? 'active' : 'idle';
+  /* 独立页签：内容恒展开，不再有「第4步折叠」这回事（2026-11-11 拆出来）。
+     留着这个函数是为了兼容 setRun / 旧调用点，它只做一件事：保证是展开态。 */
+  const openStep = ()=>{
+    if (qs4) qs4.dataset.state = 'active';
   };
 
   const fetchT = (url, opt, ms)=>{
@@ -4730,19 +4759,10 @@ async function openQuizItem(name, btn){
 
   runBtn.onclick = ()=>go(false);
   dryBtn.onclick = ()=>go(true);
-  // 折叠态标题行那颗「自动回复」：直接跑，跑起来会自动展开
-  if (goBtn) goBtn.onclick = ()=>go(false);
-  // 点标题展开完整第4步（只试通道 / 发表开关 / 结果预览）
+  // 独立页签里标题行不再折叠：点标题不做事，避免一戳把整页内容收起来
+  if (goBtn) goBtn.onclick = (e)=>{ e.stopPropagation(); go(false); };
   const head4 = qs4 && qs4.querySelector('.qs-h');
-  if (head4){
-    head4.style.cursor = 'pointer';
-    head4.onclick = (e)=>{
-      if (e.target.closest('button')) return;   // 标题行里的按钮自己处理
-      const on = qs4.dataset.state !== 'active';
-      openStep(on);
-      if (on) loadRuns();
-    };
-  }
+  if (head4) head4.style.cursor = 'default';
   /* 重答这题：跳过两小时查重，会真的再发一条，所以问一句 */
   forceBtn.onclick = ()=>{
     if (!confirm('这会跳过查重，同一话题再答一遍并可能重复发帖。确定？')) return;
@@ -4936,6 +4956,8 @@ async function openQuizItem(name, btn){
 
   setAuto(false);
   setInterval(tick, 2000);
+  /* 切进「讨论」页签时刷一次流水：setDT 派事件，这里接，互不引用 */
+  document.addEventListener('discuss:open', loadRuns);
   loadRuns();
   tick();
 })();
@@ -5333,7 +5355,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.13.3';
+const VER = '1.13.4';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

@@ -138,14 +138,24 @@ def main():
         label = ev("(document.querySelector('#oldClear')||{}).textContent")
         check("旧版按钮文案是「移到废纸篓」", label == "移到废纸篓", label)
 
-        # ---- 第4步新增的两块：讨论成绩 + 执行流水（2026-11-11）----
+        # ---- 讨论回复独立页签（2026-11-11 从答题第4步拆出来）----
         ok = ev("(function(){try{"
-                "var t=document.querySelector('[data-dt=quiz]'); if(t) t.click();"
-                "var q=document.querySelector('#qs4'); q.dataset.state='active';"
-                "return [!!document.querySelector('#dsGrades'),!!document.querySelector('#dsFull'),"
+                "var t=document.querySelector('[data-dt=discuss]'); if(!t) return 'no-tab'; t.click();"
+                "var dp=document.querySelector('#discussPane'), qp=document.querySelector('#quizPane');"
+                "var q=document.querySelector('#qs4');"
+                "return [!dp.hidden, qp.hidden, dp.contains(q), q.dataset.state==='active',"
+                "!!document.querySelector('#dsGrades'),!!document.querySelector('#dsFull'),"
                 "!!document.querySelector('#dsGradeBox'),!!document.querySelector('#dsRunBox')].join(',')}"
                 "catch(e){return 'ERR:'+e.message}})()")
-        check("第4步有「成绩/流水」两块", ok == "true,true,true,true", ok)
+        check("「讨论」页签独立、内容恒展开", ok == "true,true,true,true,true,true,true,true", ok)
+        back = ev("(function(){document.querySelector('[data-dt=quiz]').click();"
+                  "return [document.querySelector('#quizPane').hidden,"
+                  "document.querySelector('#discussPane').hidden,"
+                  "document.querySelectorAll('#quizPane .qs').length].join(',')})()")
+        check("切回「答题」只剩三步", back == "false,true,3", back)
+        # 回到讨论页继续验流水
+        ev("document.querySelector('[data-dt=discuss]').click(); 1")
+        time.sleep(0.6)
 
         ev("document.querySelector('#dsRuns2').click(); 1")
         time.sleep(1.5)
@@ -157,11 +167,17 @@ def main():
                     "return (a && !a.hidden && a.textContent.length > 20) ? 'ok' : 'bad'})()")
         check("点一条能看到完整答案", opened == "ok", opened)
 
-        # 没连浏览器时点「只读成绩」：要给人话提示，不能空白、不能抛异常
+        # 「只读成绩」失败时给的是人话提示：用假响应，跟本机有没有浏览器解耦
+        ev("(function(){window.__of=window.fetch; window.fetch=function(u,o){"
+           "if(String(u).indexOf('/discuss/grades')===0) return Promise.resolve(new Response("
+           "JSON.stringify({ok:false,msg:'测试桩：连不上调试浏览器'}),"
+           "{status:200,headers:{'Content-Type':'application/json'}}));"
+           "return window.__of(u,o)}; return 1})()")
         ev("document.querySelector('#dsGrades').click(); 1")
-        time.sleep(2.5)
+        time.sleep(0.8)
         gtxt = ev("(document.querySelector('#dsGradeBox')||{}).innerText||''")
-        check("只读成绩失败也有说明", bool(gtxt.strip()) and "ERROR" not in gtxt, gtxt[:60])
+        check("只读成绩失败也有说明", "连不上调试浏览器" in gtxt, gtxt[:60])
+        ev("window.fetch=window.__of; 1")
 
         # 390px（手机宽度）下两块不横向溢出
         c.call("Emulation.setDeviceMetricsOverride",
