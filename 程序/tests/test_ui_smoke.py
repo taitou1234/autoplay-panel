@@ -138,6 +138,44 @@ def main():
         label = ev("(document.querySelector('#oldClear')||{}).textContent")
         check("旧版按钮文案是「移到废纸篓」", label == "移到废纸篓", label)
 
+        # ---- 第4步新增的两块：讨论成绩 + 执行流水（2026-11-11）----
+        ok = ev("(function(){try{"
+                "var t=document.querySelector('[data-dt=quiz]'); if(t) t.click();"
+                "var q=document.querySelector('#qs4'); q.dataset.state='active';"
+                "return [!!document.querySelector('#dsGrades'),!!document.querySelector('#dsFull'),"
+                "!!document.querySelector('#dsGradeBox'),!!document.querySelector('#dsRunBox')].join(',')}"
+                "catch(e){return 'ERR:'+e.message}})()")
+        check("第4步有「成绩/流水」两块", ok == "true,true,true,true", ok)
+
+        ev("document.querySelector('#dsRuns2').click(); 1")
+        time.sleep(1.5)
+        cnt = ev("document.querySelectorAll('#dsRunBox .rrow').length")
+        check("执行流水能列出记录", isinstance(cnt, int) and cnt >= 1, cnt)
+        opened = ev("(function(){var r=document.querySelector('#dsRunBox .rrow');"
+                    "if(!r) return 'none'; r.click();"
+                    "var a=r.querySelector('.rrow-ans');"
+                    "return (a && !a.hidden && a.textContent.length > 20) ? 'ok' : 'bad'})()")
+        check("点一条能看到完整答案", opened == "ok", opened)
+
+        # 没连浏览器时点「只读成绩」：要给人话提示，不能空白、不能抛异常
+        ev("document.querySelector('#dsGrades').click(); 1")
+        time.sleep(2.5)
+        gtxt = ev("(document.querySelector('#dsGradeBox')||{}).innerText||''")
+        check("只读成绩失败也有说明", bool(gtxt.strip()) and "ERROR" not in gtxt, gtxt[:60])
+
+        # 390px（手机宽度）下两块不横向溢出
+        c.call("Emulation.setDeviceMetricsOverride",
+               {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True})
+        time.sleep(0.8)
+        over = ev("(function(){var d=document.documentElement;"
+                  "var boxes=['#dsGradeBox','#dsRunBox'].map(function(s){"
+                  "var e=document.querySelector(s); return e? e.scrollWidth-e.clientWidth : 0});"
+                  "return {page: d.scrollWidth-d.clientWidth, box: Math.max.apply(null,boxes)}})()")
+        check("390px 下成绩/流水不横向溢出",
+              isinstance(over, dict) and over.get("page", 99) <= 1 and over.get("box", 99) <= 1, over)
+        c.call("Emulation.clearDeviceMetricsOverride")
+        time.sleep(0.4)
+
         # 页面自己发的同源 GET /control 要放行（Origin 门不能误伤正常按钮）
         st = c.call("Runtime.evaluate",
                     {"expression": "fetch('/control?cmd=__probe__').then(r=>r.status)",

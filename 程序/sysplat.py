@@ -62,7 +62,17 @@ def app_dir():
       Windows → %LOCALAPPDATA%\挂机助手
       macOS   → ~/Library/Application Support/挂机助手
       Linux   → ~/.local/share/挂机助手
+
+    AUTOPLAY_DATA_DIR 可以强指定数据目录 —— 双实例同时跑时每个实例一个，
+    否则两个进程会抢同一个 progress.json / status.json / control.json。
     """
+    forced = (os.environ.get("AUTOPLAY_DATA_DIR") or "").strip()
+    if forced:
+        try:
+            os.makedirs(forced, exist_ok=True)
+            return forced
+        except Exception:
+            pass                       # 建不出来就走原来的兜底，别让程序崩
     key = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False)
                                           else __file__))
     if key in _appdir_cache:
@@ -370,7 +380,14 @@ def find_chrome():
 
 
 def default_profile_dir(home=None):
-    """独立调试浏览器配置目录（书签/登录/扩展都为空）——隔离模式才用。"""
+    """独立调试浏览器配置目录（书签/登录/扩展都为空）——隔离模式才用。
+
+    AUTOPLAY_PROFILE_DIR 可以指向别的目录（双实例各用一份配置，
+    否则两个浏览器抢同一个 user-data-dir，第二个起不来）。
+    """
+    forced = (os.environ.get("AUTOPLAY_PROFILE_DIR") or "").strip()
+    if forced:
+        return forced
     base = home or os.path.expanduser("~")
     if IS_WIN:
         root = os.environ.get("LOCALAPPDATA") or os.path.join(base, "AppData", "Local")
@@ -504,6 +521,17 @@ def browser_profile_mode():
     return os.environ.get("AUTOPLAY_BROWSER_PROFILE", "shared").strip().lower()
 
 
+def multi_mode():
+    """双实例模式：AUTOPLAY_MULTI=1。
+
+    唯一的区别是**不去关别人开着的浏览器** —— 正常模式下 launch_browser 会先把
+    已开的 Edge 请出去（避免出现两个窗口），双实例时这一关会把另一个实例的
+    浏览器直接踢掉，两个实例互相杀。
+    """
+    return os.environ.get("AUTOPLAY_MULTI", "").strip().lower() in ("1", "true", "yes")
+
+
+
 def launch_browser(url, port=9222, profile=None, exe=None, size=None):
     """用调试端口拉起浏览器，返回子进程（失败返回 None）。
 
@@ -521,7 +549,9 @@ def launch_browser(url, port=9222, profile=None, exe=None, size=None):
         seed_profile_from_user(profile, exe)
         # 同一时间只留一个浏览器窗口：如果你的 Edge 正开着（没带调试端口），
         # 先让它体面退出，再带着端口把这份配置拉起来，避免出现两个窗口。
-        quit_browser_gracefully(exe)
+        # 双实例时绝不能这么干（会把另一个实例的浏览器踢掉）。
+        if not multi_mode():
+            quit_browser_gracefully(exe)
     os.makedirs(profile, exist_ok=True)
     # 13 寸 MacBook 逻辑分辨率约 1440×900，给 1360×860 才不会顶到屏幕边缘
     size = size or os.environ.get("AUTOPLAY_WINDOW", "1360,860")
@@ -535,7 +565,7 @@ def launch_browser(url, port=9222, profile=None, exe=None, size=None):
     args = [exe, "--remote-debugging-port=%d" % port,
             "--user-data-dir=%s" % profile,
             "--window-size=%s" % size,
-            "--window-position=60,40",
+            "--window-position=%s" % (os.environ.get("AUTOPLAY_WINDOW_POS") or "60,40"),
             "--no-first-run", "--no-default-browser-check",
              "--disable-background-timer-throttling",
              "--disable-backgrounding-occluded-windows",

@@ -665,6 +665,9 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 #qs4[data-state=active] .qs-acts{display:none}
 .qmini-cta{background:var(--cta-bg);color:var(--cta-fg);border-color:var(--cta-bg)}
 .qmini-cta:hover{color:var(--cta-fg);opacity:.88;border-color:var(--cta-bg)}
+/* 「刷到满」会真的发帖：橙色描边表示要人留意，不再加第二个实底按钮 */
+.qmini-warn{color:var(--warn);border-color:var(--warn)}
+.qmini-warn:hover{color:var(--warn);border-color:var(--warn);opacity:.8}
 .qstat{flex:1;min-width:0;font-size:12px;color:var(--fg-2);text-align:right;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .qstat.ok{color:var(--ok)}
@@ -695,6 +698,49 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .qresult li b{flex:none;font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums}
 .qresult li.ok b{color:var(--ok)}
 .qresult li.err b{color:var(--err)}
+/* —— 第4步里的两块：讨论成绩（按课）+ 执行流水（可滚动、点开看答案）——
+   两块都用「列表窗口」而不是把页面拉长：max-height 用 clamp，内部自己滚。
+   状态只用语义色：绿=已满分 / 橙=参与档（单条分值太低，刷不满）/ 灰=可刷。 */
+.dsec{display:flex;flex-direction:column;gap:6px;min-width:0;margin-top:2px}
+.dsec-h{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.dsec-t{flex:none;font-size:12px;color:var(--fg-3)}
+.dsec-meta{margin-left:auto;flex:none;font-size:11.5px;color:var(--fg-3);
+  font-variant-numeric:tabular-nums}
+.dsec-h .qmini{margin-left:0}
+.dsec-h .dsec-meta + .qmini{margin-left:0}
+.dsec-h .qmini ~ .qmini{margin-left:0}
+.dbox{display:flex;flex-direction:column;gap:4px;min-width:0;
+  max-height:clamp(180px,32dvh,320px);overflow-y:auto;overscroll-behavior:contain;
+  padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.dbox[hidden]{display:none}
+.dbox-hint{padding:8px 4px;font-size:12px;line-height:17px;color:var(--fg-3)}
+.grow{display:flex;flex-direction:column;gap:2px;padding:7px 9px;border-radius:7px;
+  background:var(--row);min-width:0}
+.grow-l1{display:flex;align-items:baseline;gap:8px;min-width:0}
+.grow-l1 b{flex:1 1 auto;min-width:0;font-size:12.5px;font-weight:500;color:var(--fg);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grow-l1 .gval{flex:none;font-size:12px;font-weight:600;color:var(--fg-2);
+  font-variant-numeric:tabular-nums}
+.grow.full .gval{color:var(--ok)}
+.grow.part .gval{color:var(--warn)}
+.grow-l2{font-size:11.5px;line-height:16px;color:var(--fg-3);
+  font-variant-numeric:tabular-nums}
+.grow-l2 b{font-weight:500;color:var(--fg-2)}
+.rrow{display:flex;flex-direction:column;gap:2px;padding:7px 9px;border-radius:7px;
+  background:var(--row);cursor:pointer;min-width:0;
+  transition:background var(--mo)}
+.rrow:hover{background:var(--line)}
+.rrow-l1{display:flex;align-items:baseline;gap:8px;min-width:0}
+.rrow-l1 b{flex:1 1 auto;min-width:0;font-size:12.5px;font-weight:500;color:var(--fg);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rrow-l1 .rt{flex:none;font-size:11px;color:var(--fg-3);font-variant-numeric:tabular-nums}
+.rrow-l2{font-size:11.5px;line-height:16px;color:var(--fg-3);
+  font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rrow-l2 .up{color:var(--ok)}
+.rrow-l2 .flat{color:var(--fg-3)}
+.rrow-ans{margin:4px 0 0;padding:8px 9px;border-radius:6px;background:var(--bg);
+  font-size:12.5px;line-height:19px;color:var(--fg-2);white-space:pre-wrap;word-break:break-word}
+.rrow-ans[hidden]{display:none}
 .rb-top{display:flex;gap:10px;align-items:flex-start;min-width:0}
 .rb-ico{flex:none;width:34px;height:34px;border-radius:10px;display:flex;
   align-items:center;justify-content:center;color:#d29922;
@@ -1723,7 +1769,7 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.12.1</span>
+    <span class="ver" id="verTag" title="版本">v1.13.0</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -1894,6 +1940,8 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
             <div class="qs-b">
               <p class="qhint">停在优课<b>讨论页</b>点「自动回复」：抓话题 → 去 DeepSeek 网页提问 →
                 自动读回答 → 填回输入框。冷却没到会自动等，跑起来随时能停。
+                下面的「讨论成绩」按课算还差几条，<b>刷到满</b>按差额真发帖
+                （1 分/条那类只发到参与档，不刷屏）。
                 <span class="qhist" id="dsHist"></span></p>
               <div class="qrow qrow-wrap">
                 <button class="qbtn qbtn-main" id="dsRun">自动回复</button>
@@ -1904,6 +1952,30 @@ html[data-theme="light"] .nfoot{box-shadow:0 -14px 18px -16px rgba(16,19,23,.28)
                 <button class="qmini" id="dsDump" type="button">看页面结构</button>
               </div>
               <pre class="qpreview" id="dsPreview" hidden></pre>
+
+              <!-- 讨论成绩：按课列出权重/已发/累计/单条分值/还差几条。
+                   「只读成绩」只读页面；「刷到满」按差额真发帖（橙色=会真发，要留意） -->
+              <div class="dsec">
+                <div class="dsec-h">
+                  <span class="dsec-t">讨论成绩</span>
+                  <span class="dsec-meta" id="dsGradeMeta"></span>
+                  <button class="qmini" id="dsGrades" type="button">只读成绩</button>
+                  <button class="qmini qmini-warn" id="dsFull" type="button">刷到满</button>
+                </div>
+                <div class="dbox" id="dsGradeBox" hidden></div>
+              </div>
+
+              <!-- 执行流水：每发一条一行，点开看完整答案 -->
+              <div class="dsec">
+                <div class="dsec-h">
+                  <span class="dsec-t">执行流水</span>
+                  <span class="dsec-meta" id="dsRunsMeta"></span>
+                  <button class="qmini" id="dsRuns2" type="button">刷新</button>
+                </div>
+                <div class="dbox" id="dsRunBox">
+                  <div class="dbox-hint">还没有记录。发过一条就会出现在这里。</div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -4234,7 +4306,7 @@ async function openQuizItem(name, btn){
         dumpBtn = $('#dsDump'), stat = $('#dsStat'), preview = $('#dsPreview'),
         hist = $('#dsHist'), qs4 = $('#qs4');
   if (!runBtn) return;
-  let auto = false, busy = false, srvBusy = false;
+  let auto = false, busy = false, srvBusy = false, prevSrv = false;
 
   /* 展开/收起第4步。setStep 在答题那一段的闭包里，这里拿不到，直接改 dataset。 */
   const openStep = (on)=>{
@@ -4283,6 +4355,9 @@ async function openQuizItem(name, btn){
       if (!s || s.ok === false && !s.phase) return;
       if (s.conf) setAuto(s.conf.auto_submit);
       setRun(s.busy);
+      // 一轮跑完就把执行流水刷一次：不用等用户自己点「刷新」
+      if (prevSrv && !s.busy) loadRuns();
+      prevSrv = !!s.busy;
       if (hist){
         const n = Number(s.history_count || 0);
         hist.textContent = n ? ' · 已答 ' + n + ' 帖' : '';
@@ -4316,16 +4391,18 @@ async function openQuizItem(name, btn){
     }catch(e){ /* 看板没起来时静默，别在界面上刷红字 */ }
   };
 
-  const go = async (dry, force)=>{
+  const go = async (dry, force, mode)=>{
     if (busy || srvBusy) return;
     busy = true; setRun(false);
-    setStat(dry ? '试通道…' : '开始…');
+    setStat(dry ? '试通道…' : (mode === 'to_full' ? '按成绩刷…' : '开始…'));
     try{
       const r = await fetchT('/discuss/run', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({dry: !!dry, submit: !dry && auto, force: !!force})
+        body: JSON.stringify({dry: !!dry, submit: mode === 'to_full' ? true : (!dry && auto),
+                              force: !!force, mode: mode || 'once'})
       }, 8000).then(x=>x.json());
       setStat(r.msg || (r.ok ? '已开始' : '没能开始'), r.ok ? '' : 'err');
+      if (r.ok && mode === 'to_full') loadRuns();
     }catch(e){
       setStat(errText(e), 'err');
     }finally{
@@ -4344,7 +4421,9 @@ async function openQuizItem(name, btn){
     head4.style.cursor = 'pointer';
     head4.onclick = (e)=>{
       if (e.target.closest('button')) return;   // 标题行里的按钮自己处理
-      openStep(qs4.dataset.state !== 'active');
+      const on = qs4.dataset.state !== 'active';
+      openStep(on);
+      if (on) loadRuns();
     };
   }
   /* 重答这题：跳过两小时查重，会真的再发一条，所以问一句 */
@@ -4397,8 +4476,150 @@ async function openQuizItem(name, btn){
     }
   };
 
+  /* ---------- 讨论成绩（按课）+ 执行流水 ---------- */
+  const gBtn = $('#dsGrades'), fullBtn = $('#dsFull'), gBox = $('#dsGradeBox'),
+        gMeta = $('#dsGradeMeta'), rBtn = $('#dsRuns2'), rBox = $('#dsRunBox'),
+        rMeta = $('#dsRunsMeta');
+  let gBusy = false;
+
+  const el = (tag, cls, txt)=>{
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (txt !== undefined && txt !== null) n.textContent = txt;
+    return n;
+  };
+  const num = (v, dflt)=>
+    (v === null || v === undefined || v === '') ? (dflt === undefined ? '—' : dflt)
+                                                : Math.round(Number(v) * 100) / 100;
+  const cname = (c)=> ((c.course || '').trim() || ('课程 ' + c.course_id));
+
+  const renderGrades = (courses)=>{
+    gBox.innerHTML = '';
+    gBox.hidden = false;
+    if (!courses || !courses.length){
+      gBox.appendChild(el('div', 'dbox-hint', '没读到课程。先确认优课标签页是登录状态，再点一次。'));
+      gMeta.textContent = '';
+      return;
+    }
+    let fulls = 0, parts = 0;
+    courses.forEach(c=>{
+      const p = c.discuss;
+      const row = el('div', 'grow');
+      const l1 = el('div', 'grow-l1');
+      l1.appendChild(el('b', '', cname(c)));
+      if (!p){
+        row.classList.add('part');
+        l1.appendChild(el('span', 'gval', '没有讨论项'));
+        row.appendChild(l1);
+        row.appendChild(el('div', 'grow-l2', '这门课的成绩页里没有「讨论」这一项'));
+        gBox.appendChild(row);
+        return;
+      }
+      if (p.full){ row.classList.add('full'); fulls++; }
+      else if (p.policy === 'participate'){ row.classList.add('part'); parts++; }
+      l1.appendChild(el('span', 'gval',
+        p.full ? '已满分'
+               : (p.policy === 'participate'
+                  ? '参与档 ' + p.done + '/' + num(p.participate_posts, 0) + ' 条'
+                  : '还差 ' + num(p.target_posts, 0) + ' 条')));
+      row.appendChild(l1);
+      row.appendChild(el('div', 'grow-l2',
+        '权重 ' + num(p.weight) + ' · 已发 ' + num(p.done, 0) + ' 条 · 累计 '
+        + num(p.score) + '/' + num(p.cap) + ' 分 · 每条 ' + num(p.per_post) + ' 分'
+        + ' · 刷满还差 ' + num(p.need_posts, 0) + ' 条'
+        + (p.policy === 'participate'
+           ? '（单条分值低，按参与档发到 ' + num(p.participate_posts, 0) + ' 条）' : '')));
+      gBox.appendChild(row);
+    });
+    gMeta.textContent = '满分 ' + fulls + ' 门' + (parts ? ' · 参与档 ' + parts + ' 门' : '');
+  };
+
+  const loadGrades = async ()=>{
+    if (gBusy) return;
+    gBusy = true; gBtn.disabled = true; fullBtn.disabled = true;
+    gMeta.textContent = '读成绩…每门约 15 秒';
+    try{
+      const r = await fetchT('/discuss/grades', null, 180000).then(x=>x.json());
+      if (!r.ok){
+        gBox.hidden = false; gBox.innerHTML = '';
+        gBox.appendChild(el('div', 'dbox-hint', r.msg || '读不到成绩'));
+        gMeta.textContent = '';
+        setStat(r.msg || '读不到成绩', 'err');
+        return;
+      }
+      renderGrades(r.courses);
+      setStat('成绩已读取', 'ok');
+    }catch(e){
+      gMeta.textContent = '';
+      gBox.hidden = false; gBox.innerHTML = '';
+      gBox.appendChild(el('div', 'dbox-hint', errText(e)));
+      setStat(errText(e), 'err');
+    }finally{
+      gBusy = false; gBtn.disabled = false; fullBtn.disabled = false;
+    }
+  };
+
+  const fmtTs = (s)=> (s && s.length >= 16) ? s.slice(5, 16) : (s || '');
+
+  const renderRuns = (rows)=>{
+    rBox.innerHTML = '';
+    if (!rows || !rows.length){
+      rBox.appendChild(el('div', 'dbox-hint', '还没有记录。发过一条就会出现在这里。'));
+      rMeta.textContent = '';
+      return;
+    }
+    rows.slice().reverse().forEach(r=>{
+      const row = el('div', 'rrow');
+      const l1 = el('div', 'rrow-l1');
+      l1.appendChild(el('b', '', r.title || '(没抓到标题)'));
+      l1.appendChild(el('span', 'rt', fmtTs(r.ts)));
+      row.appendChild(l1);
+      const l2 = el('div', 'rrow-l2',
+        (r.board || '—') + ' · ' + num(r.chars, 0) + ' 字 · '
+        + (r.submitted ? '已发表' : '只填未发')
+        + (r.score_after === undefined ? '' : ' · ' + num(r.score_before) + '→' + num(r.score_after) + ' 分'));
+      const d = Number(r.delta_score);
+      if (r.delta_score !== undefined && r.delta_score !== null && !isNaN(d)){
+        l2.appendChild(el('span', d > 0 ? 'up' : 'flat', d > 0 ? (' · +' + d) : ' · 没涨分'));
+      }
+      row.appendChild(l2);
+      const ans = el('p', 'rrow-ans', r.answer || '（这条没记到答案）');
+      ans.hidden = true;
+      row.appendChild(ans);
+      row.onclick = ()=>{ ans.hidden = !ans.hidden; };
+      rBox.appendChild(row);
+    });
+    rMeta.textContent = '最近 ' + rows.length + ' 条 · 点开看答案';
+  };
+
+  const loadRuns = async ()=>{
+    try{
+      const r = await fetchT('/discuss/runs?limit=60', null, 8000).then(x=>x.json());
+      if (r && r.ok) renderRuns(r.runs || []);
+    }catch(e){ /* 看板没起来就静默，别在界面上刷红字 */ }
+  };
+
+  gBtn.onclick = ()=>loadGrades();
+  rBtn.onclick = ()=>loadRuns();
+  /* 刷到满：真发帖，先确认；顺手把发表开关打开，否则只会填不发 */
+  fullBtn.onclick = async ()=>{
+    if (busy || srvBusy) return;
+    if (!confirm('按成绩页的差额真发帖：单条分值高的课刷满，1 分/条那类只发到参与档。开始？')) return;
+    if (!auto){
+      setAuto(true);
+      try{
+        await fetchT('/discuss/config', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({auto_submit: true})
+        }, 6000);
+      }catch(e){ /* 开关没存上也不挡这一轮，submit 由 /discuss/run 直接带 */ }
+    }
+    go(false, false, 'to_full');
+  };
+
   setAuto(false);
   setInterval(tick, 2000);
+  loadRuns();
   tick();
 })();
 addEventListener('resize', ()=>{
@@ -4795,7 +5016,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.12.1';
+const VER = '1.13.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

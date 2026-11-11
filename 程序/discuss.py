@@ -52,6 +52,13 @@ LOG_PATH = os.path.join(HERE, "discuss.log")
 HISTORY_PATH = os.path.join(HERE, "discuss_history.json")
 HISTORY_MAX = 80
 
+# 逐条讨论的执行流水（jsonl）。每发一条写一行，用来事后核对：
+# 哪门课哪个板块、哪个话题、答了什么、提交了没、成绩从多少涨到多少。
+# 和 discuss.log（面向过程的滚动日志）分工不同：那个是排障用的，
+# 这个是验收用的，字段固定、不会被行数冲掉。
+RUNLOG_PATH = os.path.join(HERE, "discuss_runs.jsonl")
+RUNLOG_MAX = 600
+
 # ---- 默认配置（可被 discuss.json 覆盖）--------------------------------------
 DEFAULT_CONF = {
     # 讨论帖的冷却时间（秒）。页面提示会覆盖它，这个只是页面不提示时的兜底。
@@ -82,6 +89,9 @@ DEFAULT_CONF = {
     "dup_window": 7200,
     # 填完之后是否把输入框滚到可见
     "focus_ds": False,
+    # 整批（按成绩刷满）跑完把「涨了多少分」推到手机（走 netnotify.py）。
+    # 没配手机通道时静默跳过；只有真发了帖才推，不发空通知。
+    "notify_batch": True,
 }
 # 模型拒答的典型开头，命中就不往页面里写
 BAD_ANSWER_RE = re.compile(r"^(抱歉|对不起|我无法|作为一个?AI|我不能|无法回答|很抱歉)")
@@ -95,6 +105,42 @@ def log(*a):
             f.write(msg + "\n")
     except Exception:
         pass
+
+
+def notify_phone(title, body, level="info"):
+    """推一条到手机。没配通道、推送失败都不抛异常，只记一行日志。
+
+    走的是刷课那套 netnotify（Bark / Server酱 / 企业微信 / PushDeer），
+    所以不用在讨论这边再配一遍密钥。同一条文案 5 分钟内只发一次（那边自带去重）。
+    """
+    try:
+        import netnotify
+        if not netnotify.available():
+            log("[通知] 没配手机通道，跳过推送")
+            return False
+        netnotify.send(title, body, level=level)
+        return True
+    except Exception as e:
+        log("[通知] 推送失败：%s" % str(e)[:100])
+        return False
+
+
+def _batch_notify_text(out, delta_total, names=None):
+    """整批结果的推送文案：标题一句话 + 每门课一行。"""
+    names = names or {}
+    lines = []
+    for c in out.get("courses") or []:
+        if not c.get("posted"):
+            continue
+        cid = str(c.get("course_id"))
+        nm = (names.get(cid) or ("课程 %s" % cid)).replace("优课在线-", "")[:16]
+        lines.append("%s：发 %d 条，%s→%s 分"
+                     % (nm, c["posted"], c.get("score_before", "-"), c.get("score", "-")))
+    if delta_total:
+        title = "讨论刷分完成 · +%s 分" % delta_total
+    else:
+        title = "讨论发了 %d 条（分数还没变）" % out.get("posted", 0)
+    return title, "\n".join(lines[:8]) or "本轮没有新增"
 
 
 def load_conf():
@@ -171,6 +217,44 @@ def history_read():
     except Exception:
         pass
     return {"items": {}}
+
+
+def run_log(**kw):
+    """往 discuss_runs.jsonl 追加一条执行记录（验收用，字段固定）。"""
+    rec = {"ts": time.strftime("%Y-%m-%d %H:%M:%S")}
+    rec.update(kw)
+    try:
+        with open(RUNLOG_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        try:
+            with open(RUNLOG_PATH, "r", encoding="utf-8") as f:
+                lines = f.readlines()
+            if len(lines) > RUNLOG_MAX:
+                with open(RUNLOG_PATH, "w", encoding="utf-8") as f:
+                    f.writelines(lines[-RUNLOG_MAX // 2:])
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def run_log_read(limit=50):
+    """读最近几条执行记录（给看板/命令行核对用）。"""
+    try:
+        with open(RUNLOG_PATH, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+        out = []
+        for ln in lines[-limit:]:
+            ln = ln.strip()
+            if not ln:
+                continue
+            try:
+                out.append(json.loads(ln))
+            except Exception:
+                pass
+        return out
+    except Exception:
+        return []
 
 
 def history_add(fp, title, submitted):
@@ -916,7 +1000,8 @@ def should_resume(prev, stage):
     return prev == "running" and stage != "filled"
 
 
-def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_driver=True):
+def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_driver=True,
+             meta=None, log_run=True):
     """跑一轮：查重 → 抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。
 
     manage_driver=False 用于批量模式（run_all）：外层整批只暂停/恢复一次，
@@ -1009,6 +1094,10 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
             out.update(ok=True, stage="filled", msg="已填好，等你检查后自己点发表")
             write_state(phase="waiting", stage="filled", msg="已填，等人工发表",
                         answer=ans, question=qtext[:200])
+            if log_run:
+                run_log(action="fill", **(meta or {}),
+                        title=(topic.get("title") or "")[:60],
+                        answer=ans, chars=len(ans), submitted=False)
             return out
 
         write_state(phase="submit", stage="submit", msg="提交")
@@ -1031,6 +1120,11 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
         log("[提交] %s" % msg2)
         if sent is not False:
             history_add(fp_of(qtext), topic.get("title") or qtext[:40], True)
+        if log_run:
+            run_log(action="submit", **(meta or {}),
+                    title=(topic.get("title") or "")[:60],
+                    answer=ans, chars=len(ans), submitted=(sent is not False),
+                    submit_ok=sent)
         if manage_driver and should_resume(out.get("driver_prev"), "submitted"):
             resume_control()
         return out
@@ -1089,13 +1183,36 @@ _COURSES_JS = r"""
 """
 
 _TOPICS_JS = r"""
-(function(){
+(function(limit){
   var out=[], seen={};
   document.querySelectorAll('a[href*="discussdetail"]').forEach(function(a){
     var h=a.getAttribute('href')||'';
     if(h && !seen[h]){ seen[h]=1; out.push(h); }
   });
-  return JSON.stringify(out.slice(0,5));
+  return JSON.stringify(out.slice(0, limit));
+})(%d)
+"""
+
+# 列表是懒加载的：只抓 DOM 里现有的链接，刷 10 条以上往往不够。
+# 这个脚本把「装话题链接的那个容器」滚到底，触发下一批渲染。
+_SCROLL_TOPICS_JS = r"""
+(function(){
+  var a=document.querySelector('a[href*="discussdetail"]');
+  if(!a) return "no-topic";
+  var box=a, target=null;
+  while(box && box!==document.body){
+    var st=getComputedStyle(box);
+    if((st.overflowY==='auto'||st.overflowY==='scroll') && box.scrollHeight>box.clientHeight+20){
+      target=box; break;
+    }
+    box=box.parentElement;
+  }
+  var t=target||document.scrollingElement||document.documentElement;
+  var before=t.scrollTop;
+  t.scrollTop=t.scrollHeight;
+  return JSON.stringify({container: target? 'inner':'page',
+                         scrolled: t.scrollTop!==before,
+                         top: t.scrollTop, h: t.scrollHeight});
 })()
 """
 
@@ -1125,8 +1242,8 @@ def uooc_open_board(port, course_id, board):
     time.sleep(4.5)
 
 
-def uooc_topic_links(port):
-    raw = _ev(port, _TOPICS_JS) or "[]"
+def uooc_topic_links(port, limit=5):
+    raw = _ev(port, _TOPICS_JS % int(max(1, limit))) or "[]"
     try:
         return [h for h in json.loads(raw) if h]
     except Exception:
@@ -1228,6 +1345,198 @@ def run_all(conf, submit=None, dry=False, on_step=None, plan=None):
     return out
 
 
+def topic_pool(port, course_id, want=0, max_per_board=40, rounds=3):
+    """收集某门课所有板块的话题链接（去重，按板块顺序）。
+
+    一条讨论只回复一个话题。同一话题回复两次在平台上就是刷屏，
+    所以池子里的 href 是消耗品，用过就不再取。
+
+    want>0 时抓到够数就收工；不够就把列表滚到底再抓一轮（Angular 懒加载），
+    最多 rounds 轮。原来写死只取前 5 条，刷 10 条以上就不够了（2026-11-11 改）。
+    """
+    pool, seen = [], set()
+    for board, label in BOARDS:
+        try:
+            uooc_open_board(port, course_id, board)
+        except Exception as e:
+            log("[话题池] %s 打开失败：%s" % (label, str(e)[:80]))
+            continue
+        cap = max_per_board
+        if want:
+            cap = min(max_per_board, max(10, want - len(pool)))
+        got = 0
+        for rd in range(max(1, rounds)):
+            links = uooc_topic_links(port, cap)
+            fresh = [h for h in links if h and h not in seen]
+            for h in fresh:
+                seen.add(h)
+                pool.append({"board": label, "href": h})
+            got += len(fresh)
+            if want and len(pool) >= want:
+                break
+            if not fresh and rd > 0:
+                break          # 滚过了还是没有新的 → 这个板块到头了
+            _ev(port, _SCROLL_TOPICS_JS)
+            time.sleep(1.5)
+        log("[话题池] %s：%d 条（累计 %d）" % (label, got, len(pool)))
+    return pool
+
+
+def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts=30):
+    """按成绩页算出来的差额，把每门课的讨论分值刷到满。
+
+    每门课独立：
+      1. 读该课成绩页的「讨论」行（权重 / 已发条数 / 累计分）
+      2. 推单条分值：课程配置 > 两次采样差值 > 累计分/条数 > 兜底1分
+      3. 差额 = (100 - 累计分) / 单条分值 条
+      4. 若单条分值来源不可靠，先发 1 条实测校准，再回读重算
+    """
+    import grades
+    port = cdp_port()
+    submit = conf["auto_submit"] if submit is None else submit
+    gconf = grades.load_conf()
+    hist = grades.hist_read()
+    started = time.time()
+    prev = pause_driver()
+    out = {"ok": True, "courses": [], "posted": 0, "driver_prev": prev,
+           "driver_paused": prev == "running"}
+    if out["driver_paused"]:
+        log("[刷满] 已暂停刷课，整批跑完再恢复")
+
+    def stopped():
+        try:
+            return float(read_state().get("stop_ts") or 0) > started
+        except Exception:
+            return False
+
+    try:
+        ids = only or [c["id"] for c in uooc_courses(port)]
+        for ci, cid in enumerate(ids):
+            if stopped():
+                out.update(ok=False, stage="stopped", msg="已停止")
+                break
+            d = grades.read_course(port, cid)
+            item = d["by_name"].get("讨论")
+            if not item:
+                log("[刷满] %s 成绩页没有讨论项，跳过" % cid)
+                out["courses"].append({"course_id": str(cid), "skip": "无讨论项"})
+                continue
+            plan = grades.plan_discuss(cid, item, gconf, hist)
+            grades.hist_write(hist)
+            tag = "课程%s" % cid
+            score0 = plan["score"] or 0.0
+            done0 = plan["done"] or 0
+            log("[刷满] %s 累计 %s/%s 分，每条 %s 分（%s），刷满还差 %d 条，本轮计划 %d 条（%s）"
+                % (tag, plan["score"], plan["cap"], plan["per_post"],
+                   plan["per_post_src"], plan["need_posts"], plan["target_posts"],
+                   "满档" if plan["policy"] == "full" else "参与档"))
+            if plan["full"]:
+                out["courses"].append(dict(plan, posted=0, delta_score=0))
+                continue
+            if not plan.get("target_posts"):
+                # 参与档已发够（1 分/条那类课）—— 再发就是刷屏，停手
+                log("[刷满] %s 参与档已发满 %d 条，不再发"
+                    % (tag, plan.get("participate_posts") or 0))
+                out["courses"].append(dict(plan, posted=0, delta_score=0,
+                                           skip="参与档已达标"))
+                continue
+
+            pool = topic_pool(port, cid, want=plan["target_posts"])
+            if not pool:
+                log("[刷满] %s 所有板块都没有话题，跳过" % tag)
+                out["courses"].append(dict(plan, skip="无话题", posted=0, delta_score=0))
+                continue
+
+            need = plan["target_posts"]
+            calibrated = plan["per_post_src"] != "兜底下限"
+            posting = 0
+            i = 0
+            while i < len(pool) and posting < need and posting < max_posts:
+                if stopped():
+                    break
+                it = pool[i]
+                i += 1
+                if on_step:
+                    on_step({"course_id": cid, "index": posting + 1,
+                             "total": need, "board": it["board"]})
+                log("[刷满] %s 第 %d/%d 条 → %s" % (tag, posting + 1, need, it["board"]))
+                uooc_open_topic(port, it["href"])
+                r = run_once(conf, submit=submit, dry=dry, force=True,
+                             manage_driver=False, log_run=False)
+                if r.get("stage") == "dup":
+                    log("[刷满] 这条话题答过，换下一个")
+                    continue
+                if not r.get("ok"):
+                    log("[刷满] 失败：%s" % str(r.get("msg"))[:120])
+                    if r.get("stage") in ("extract", "cdp"):
+                        break
+                    continue
+                posting += 1
+                out["posted"] += 1
+                rec = {"course_id": str(cid), "board": it["board"], "href": it["href"],
+                       "title": ((r.get("topic") or {}).get("title") or "")[:60],
+                       "answer": r.get("answer", ""),
+                       "chars": len(r.get("answer") or ""),
+                       "submitted": bool(r.get("submit_ok")),
+                       "done_before": plan["done"], "score_before": plan["score"],
+                       "per_post_used": plan["per_post"]}
+                # 第一条发完必须回读：单条分值是猜的就校准，猜对的也确认没白干。
+                # 之后每 3 条抽检一次，避免每条都等 20 秒把整批拖长。
+                if posting == 1 or posting % 3 == 0:
+                    d2, hit = grades.read_until_changed(
+                        port, cid, (plan["done"] or 0) + posting)
+                    it2 = d2["by_name"].get("讨论") if d2 else None
+                    if it2:
+                        plan2 = grades.plan_discuss(cid, it2, gconf, hist)
+                        grades.hist_write(hist)
+                        rec.update(done_after=plan2["done"], score_after=plan2["score"],
+                                   delta_score=round((plan2["score"] or 0)
+                                                     - (plan["score"] or 0), 2),
+                                   per_post_real=plan2["per_post"],
+                                   per_post_src=plan2["per_post_src"],
+                                   grade_updated=hit)
+                        if plan2["per_post"] != plan["per_post"]:
+                            log("[刷满] %s 校准：每条 %s→%s 分，差额改为 %d 条"
+                                % (tag, plan["per_post"], plan2["per_post"],
+                                   posting + (plan2["need_posts"] or 0)))
+                        plan = plan2
+                        need = posting + (plan2["target_posts"] or 0)
+                        calibrated = True
+                        if plan2["full"]:
+                            run_log(**rec)
+                            log("[刷满] %s 已经满分，停止" % tag)
+                            break
+                run_log(**rec)
+            out["courses"].append(dict(plan, posted=posting,
+                                       score_before=score0, done_before=done0,
+                                       delta_score=round((plan.get("score") or 0) - score0, 2)))
+
+        total_posted = out["posted"]
+        done_full = sum(1 for c in out["courses"] if c.get("full"))
+        delta_total = round(sum((c.get("delta_score") or 0) for c in out["courses"]), 2)
+        out["delta_score"] = delta_total
+        out["msg"] = "共发 %d 条，讨论分 %s，%d 门课已满分" % (
+            total_posted, ("+%s" % delta_total) if delta_total else "没变化", done_full)
+        write_state(phase="idle", stage="to_full_done", msg=out["msg"],
+                    batch_done=total_posted, batch_delta=delta_total)
+        log("[刷满] %s" % out["msg"])
+        # 整批跑完推一条到手机：只在真发了帖时推，别发空通知
+        if total_posted > 0 and conf.get("notify_batch", True):
+            try:
+                title, body = _batch_notify_text(out, delta_total, grades.local_names())
+                notify_phone(title, body, level="info" if out.get("ok") else "warn")
+            except Exception as e:
+                log("[通知] 组文案失败：%s" % str(e)[:80])
+    except Exception as e:
+        out.update(ok=False, stage="to_full", msg=str(e)[:300])
+        write_state(phase="error", stage="to_full", msg=str(e)[:300])
+        log("[刷满] 出错：%s" % str(e)[:200])
+    finally:
+        if should_resume(prev, "submitted"):
+            resume_control()
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="优课讨论自动作答（第一版）")
     ap.add_argument("--dump", action="store_true", help="打印优课讨论页结构")
@@ -1240,10 +1549,16 @@ def main(argv=None):
     ap.add_argument("--ask", default="", help="直接把这段文字发给 DeepSeek 试通道")
     ap.add_argument("--state", action="store_true", help="看状态")
     ap.add_argument("--history", action="store_true", help="看答过的话题")
+    ap.add_argument("--runs", action="store_true",
+                    help="看逐条执行记录（课程/话题/答案/涨分），配 --max 控制条数")
     ap.add_argument("--stop", action="store_true", help="让正在跑的那一轮停下")
     ap.add_argument("--force", action="store_true", help="同一题也重答（跳过查重）")
     ap.add_argument("--plan", action="store_true", help="只列计划：哪些课哪些版块，不写页面")
     ap.add_argument("--all", action="store_true", help="批量：所有课程的讨论各答一条")
+    ap.add_argument("--to-full", action="store_true",
+                    help="按成绩页差额，把每门课的讨论分刷到满（会真提交）")
+    ap.add_argument("--course", default="", help="--to-full 时只跑这些课程 id，逗号分隔")
+    ap.add_argument("--max", type=int, default=30, help="--to-full 每门课最多发几条")
     ap.add_argument("--rounds", type=int, default=0, help="--loop 最多几轮（0=不限）")
     a = ap.parse_args(argv)
 
@@ -1255,6 +1570,18 @@ def main(argv=None):
         return 0
     if a.history:
         print(json.dumps(history_read(), ensure_ascii=False, indent=2))
+        return 0
+    if a.runs:
+        rows = run_log_read(max(1, a.max))
+        for r in rows:
+            print("%s  %-10s %-8s %-24s %s字 提交:%s 分数:%s→%s(%s)" % (
+                r.get("ts", ""), r.get("course_id", "-"), r.get("board", "-"),
+                (r.get("title") or "")[:24], r.get("chars", "-"),
+                "是" if r.get("submitted") else "否",
+                r.get("score_before", "-"), r.get("score_after", "-"),
+                r.get("delta_score", "-")))
+        if not rows:
+            print("还没有执行记录（%s）" % RUNLOG_PATH)
         return 0
     if a.plan:
         try:
@@ -1297,6 +1624,18 @@ def main(argv=None):
                         msg="第 %d/%d 条：%s · %s" % (i + 1, total, item["course"], item["board"]),
                         batch_i=i + 1, batch_total=total)
         r = run_all(conf, submit=submit, on_step=on_step)
+        print(json.dumps(r, ensure_ascii=False, indent=2))
+        return 0 if r.get("ok") else 2
+
+    if a.to_full:
+        def on_step(cur):
+            write_state(phase="batch", stage="to_full",
+                        msg="课程%s 第 %d/%d 条（%s）" % (
+                            cur["course_id"], cur["index"], cur["total"], cur["board"]),
+                        batch_i=cur["index"], batch_total=cur["total"])
+        only = [x.strip() for x in a.course.split(",") if x.strip()] or None
+        r = run_to_full(conf, submit=submit, on_step=on_step, only=only,
+                        max_posts=max(1, a.max))
         print(json.dumps(r, ensure_ascii=False, indent=2))
         return 0 if r.get("ok") else 2
 

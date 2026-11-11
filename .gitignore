@@ -31,6 +31,16 @@ caffeinate.log
 # ---- 本机状态（端口/地址，跟这台机器绑定，入库只会让仓库每次运行都变脏）----
 程序/panel-url.txt
 程序/cdp-port.txt
+# 讨论逐条流水：每台机器的发帖记录，不入库
+程序/discuss_runs.jsonl
+程序/grades_hist.json
+程序/grades.json
+程序/uooc_progress.json
+
+# ---- 双实例（multi.py）的分身数据，全是本机运行状态 ----
+程序/multi.json
+程序/multi-data/
+程序/multi-profile/
 
 # ---- 调试残留 ----
 .codebuddy/

@@ -102,6 +102,15 @@ DEFAULT_CONF = {
     "per_post": None,
     # 单条分也不会低于这个值，防止采样偶发 0 分把计划算飞
     "min_per_post": 1,
+    # ---- 刷多少条：满档 / 参与档 --------------------------------------------
+    # full        = 照差额刷满
+    # participate = 只保证参与（累计发到 participate_posts 条就停）
+    # auto        = 需要条数 > auto_full_limit 时自动降成参与档
+    # 实测 1249260683 每条只 +1 分，刷满要 94 条 —— 那已经不是学习，
+    # 是刷屏，平台侧也有被判异常的风险，所以默认不干。
+    "policy": "auto",
+    "auto_full_limit": 30,
+    "participate_posts": 5,
 }
 
 
@@ -144,6 +153,27 @@ def hist_write(d):
             json.dump(d, f, ensure_ascii=False, indent=2)
     except Exception:
         pass
+
+
+def local_names():
+    """本地课程名表：courses.json（扫到的）先垫，course_names.json（手工登记）覆盖。
+
+    只取「键是数字、值是字符串」的项，course_names.json 里那两条说明/例子不会被当成课程。
+    """
+    out = {}
+    for fn in ("courses.json", "course_names.json"):
+        try:
+            with open(os.path.join(HERE, fn), "r", encoding="utf-8") as f:
+                d = json.load(f)
+        except Exception:
+            continue
+        if not isinstance(d, dict):
+            continue
+        for k, v in d.items():
+            k = str(k)
+            if k.isdigit() and isinstance(v, str) and v.strip():
+                out[k] = v.strip()
+    return out
 
 
 def infer_per_post(hist, course_id, item):
@@ -191,6 +221,19 @@ def plan_discuss(course_id, item, conf, hist=None):
 
     left_score = max(0.0, cap - score)
     need = int(math.ceil(left_score / per_post)) if per_post else None
+
+    # 刷多少条：满档照差额刷；参与档只保证累计到 participate_posts 条。
+    # auto 在「刷满要发的条数 > auto_full_limit」时降成参与档（1 分/条那门课）。
+    policy = str(rule.get("policy") or "auto").lower()
+    limit = int(rule.get("auto_full_limit") or 30)
+    part = int(rule.get("participate_posts") or 5)
+    if policy == "auto":
+        policy = "participate" if (need or 0) > limit else "full"
+    if policy == "participate":
+        target = max(0, min(need or 0, part - done))
+    else:
+        target = need or 0
+
     return {
         "course_id": str(course_id),
         "weight": weight,
@@ -202,7 +245,12 @@ def plan_discuss(course_id, item, conf, hist=None):
         "weighted": round(score / 100.0 * weight, 2),
         "weighted_max": round(cap / 100.0 * weight, 2),
         "left_score": round(left_score, 2),
+        # need_posts = 刷满还差几条（只用于显示），target_posts = 本轮实际打算发几条
         "need_posts": need,
+        "target_posts": target,
+        "policy": policy,
+        "policy_auto": str(rule.get("policy") or "auto").lower() == "auto",
+        "participate_posts": part,
         "full": left_score <= 0,
     }
 
@@ -227,28 +275,70 @@ def read_course(port, course_id):
     return d
 
 
+def read_until_changed(port, course_id, want_done, tries=3, gap=20):
+    """发完一条后等成绩页刷新。
+
+    实测：提交后 10 秒内成绩页可能还是旧值（服务端异步算分），
+    所以按「完成数是否达到预期」轮询，而不是读一次就信。
+    返回 (成绩, 是否达到预期)
+    """
+    import time as _t
+    d = None
+    for i in range(max(1, tries)):
+        d = read_course(port, course_id)
+        it = d["by_name"].get("讨论")
+        got = None
+        if it:
+            got = it.get("done_v")
+        if got is not None and want_done is not None and got >= want_done:
+            return d, True
+        if i + 1 < tries:
+            _t.sleep(gap)
+    return d, False
+
+
 def all_courses(port=None, ids=None):
     port = port or discuss.cdp_port()
-    if not ids:
-        discuss._ev(port, "location.href=%s" % json.dumps(MY_COURSES_URL))
-        import time as _t
-        _t.sleep(6)
-        raw = discuss._ev(port, COURSES_JS) or "[]"
-        try:
-            ids = [x["id"] for x in json.loads(raw) if x.get("id")]
-        except Exception:
-            ids = []
-    conf = load_conf()
-    hist = hist_read()
-    out = []
-    for cid in ids:
-        d = read_course(port, cid)
-        item = d["by_name"].get("讨论")
-        plan = plan_discuss(cid, item, conf, hist) if item else None
-        out.append({"course_id": cid, "total": d["total"],
-                    "items": d["items"], "discuss": plan})
-    hist_write(hist)
-    return out
+    names = local_names()
+    # 读成绩要逐课跳成绩页，读完把标签页放回原来的地址 ——
+    # 否则用户点完「只读成绩」再点「自动回复」就会报「没找到讨论输入框」。
+    try:
+        back = discuss._ev(port, "location.href") or ""
+    except Exception:
+        back = ""
+    try:
+        if not ids:
+            discuss._ev(port, "location.href=%s" % json.dumps(MY_COURSES_URL))
+            import time as _t
+            _t.sleep(6)
+            raw = discuss._ev(port, COURSES_JS) or "[]"
+            try:
+                items = [x for x in json.loads(raw) if x.get("id")]
+            except Exception:
+                items = []
+            ids = [x["id"] for x in items]
+            # 页面上的课名补进名字表（本地表里手工登记过的优先，不覆盖）
+            for x in items:
+                nm = (x.get("name") or "").strip()
+                if nm and not names.get(str(x["id"])):
+                    names[str(x["id"])] = nm
+        conf = load_conf()
+        hist = hist_read()
+        out = []
+        for cid in ids:
+            d = read_course(port, cid)
+            item = d["by_name"].get("讨论")
+            plan = plan_discuss(cid, item, conf, hist) if item else None
+            out.append({"course_id": cid, "course": names.get(str(cid), ""),
+                        "total": d["total"], "items": d["items"], "discuss": plan})
+        hist_write(hist)
+        return out
+    finally:
+        if back.startswith("http"):
+            try:
+                discuss._ev(port, "location.href=%s" % json.dumps(back))
+            except Exception:
+                pass
 
 
 def render(res):
@@ -265,8 +355,10 @@ def render(res):
             lines.append("  ---- 讨论: 权重%s 已发%s条 累计%s/%s 分（每条%s，来源：%s）"
                          % (p["weight"], p["done"], p["score"], p["cap"],
                             p["per_post"], p["per_post_src"] or "未知"))
-            lines.append("       当前加权 %.2f / 满分 %.2f，还差 %d 条"
-                         % (p["weighted"], p["weighted_max"], p["need_posts"]))
+            lines.append("       当前加权 %.2f / 满分 %.2f，刷满还差 %d 条；本轮计划 %d 条（%s）"
+                         % (p["weighted"], p["weighted_max"], p["need_posts"],
+                            p["target_posts"],
+                            "满档" if p["policy"] == "full" else "参与档"))
     return "\n".join(lines)
 
 
@@ -281,9 +373,17 @@ def main(argv=None):
         kv = argv[i + 2]
         k, v = kv.split("=", 1)
         conf = load_conf()
-        conf.setdefault("courses", {}).setdefault(str(cid), {})[k] = float(v)
+        cell = conf.setdefault("courses", {}).setdefault(str(cid), {})
+        # policy 是字符串（full / participate / auto），其余是数字
+        if k == "policy":
+            if v not in ("full", "participate", "auto"):
+                print("policy 只能是 full / participate / auto")
+                return 2
+            cell[k] = v
+        else:
+            cell[k] = float(v)
         save_conf(conf)
-        print("已保存：课程 %s 的 %s = %s" % (cid, k, v))
+        print("已保存：课程 %s 的 %s = %s" % (cid, k, cell[k]))
         return 0
 
     port = discuss.cdp_port()

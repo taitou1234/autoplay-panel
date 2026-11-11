@@ -1432,7 +1432,7 @@ def discuss_state():
     return st
 
 
-def _discuss_worker(submit, dry, force=False):
+def _discuss_worker(submit, dry, force=False, mode="once", courses=None):
     import discuss
     try:
         # 驱动会把讨论页当成「无视频任务」抢着切走，暂停由 run_once 自己做。
@@ -1440,10 +1440,17 @@ def _discuss_worker(submit, dry, force=False):
         # run_once 读到的暂停前状态永远是 "paused"，失败后就不会把刷课放回去
         # （刷课卡在暂停态，用户点开始以为坏了）。
         conf = discuss.load_conf()
-        r = discuss.run_once(conf, submit=submit, dry=dry, force=force)
-        _DISCUSS["last"] = {k: v for k, v in r.items() if k in
-                            ("ok", "stage", "msg", "answer", "question",
-                             "driver_paused", "submit_ok", "stopped")}
+        if mode == "to_full":
+            r = discuss.run_to_full(conf, submit=submit, dry=dry,
+                                    only=courses or None)
+            _DISCUSS["last"] = {k: v for k, v in r.items() if k in
+                                ("ok", "stage", "msg", "driver_paused",
+                                 "posted", "delta_score")}
+        else:
+            r = discuss.run_once(conf, submit=submit, dry=dry, force=force)
+            _DISCUSS["last"] = {k: v for k, v in r.items() if k in
+                                ("ok", "stage", "msg", "answer", "question",
+                                 "driver_paused", "submit_ok", "stopped")}
     except Exception as e:
         _DISCUSS["last"] = {"ok": False, "stage": "worker", "msg": str(e)[:300]}
         try:
@@ -1455,8 +1462,8 @@ def _discuss_worker(submit, dry, force=False):
             _DISCUSS["busy"] = False
 
 
-def discuss_run(submit=False, dry=False, force=False):
-    """起后台线程跑一轮。正在跑就不重复起（防连点）。"""
+def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None):
+    """起后台线程跑一轮（或整批按成绩刷满）。正在跑就不重复起（防连点）。"""
     with _DISCUSS_LOCK:
         if _DISCUSS["busy"]:
             return {"ok": False, "msg": "上一轮还没跑完，等它结束"}
@@ -1464,8 +1471,11 @@ def discuss_run(submit=False, dry=False, force=False):
         _DISCUSS["started"] = time.time()
         _DISCUSS["round"] += 1
         _DISCUSS["last"] = {}
-    threading.Thread(target=_discuss_worker, args=(bool(submit), bool(dry), bool(force)),
+    threading.Thread(target=_discuss_worker,
+                     args=(bool(submit), bool(dry), bool(force), mode, courses),
                      daemon=True).start()
+    if mode == "to_full":
+        return {"ok": True, "msg": "已开始（按成绩刷，单条分值低的课只保证参与）"}
     return {"ok": True, "msg": "已开始（%s）" % ("只试通道，不写页面" if dry else
                                                 ("填完自动发表" if submit else "填完停手"))}
 
@@ -1724,6 +1734,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(discuss_state())
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/discuss/runs":
+            # 逐条执行流水（jsonl）。?limit=N 控制条数，默认 50。
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            try:
+                import discuss
+                q = urllib.parse.parse_qs(parsed.query)
+                n = int((q.get("limit") or ["50"])[0])
+                rows = discuss.run_log_read(max(1, min(n, 500)))
+                return self._json({"ok": True, "count": len(rows), "runs": rows})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/discuss/grades":
+            # 各课程成绩 + 讨论还差几条。?ids=1,2 只读指定课程。
+            # 这个接口要开浏览器逐课读页面（每门约 15 秒），
+            # 所以前端别轮询，点一下读一次。
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            try:
+                import grades
+                q = urllib.parse.parse_qs(parsed.query)
+                ids = [x.strip() for x in (q.get("ids") or [""])[0].split(",") if x.strip()]
+                res = grades.all_courses(_cdp_port(), ids=ids or None)
+                return self._json({"ok": True, "courses": res})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/discuss/stop":
             # 让正在跑的那一轮停下（协作式，最多 1.2 秒）
             if not self._origin_ok():
@@ -1782,7 +1818,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             dry = bool(body.get("dry"))
             submit = bool(body.get("submit"))
             force = bool(body.get("force"))
-            return self._json(discuss_run(submit=submit, dry=dry, force=force))
+            mode = "to_full" if body.get("mode") == "to_full" else "once"
+            courses = body.get("courses")
+            if not isinstance(courses, list) or not courses:
+                courses = None
+            else:
+                courses = [str(x) for x in courses if str(x).isdigit()][:40] or None
+            return self._json(discuss_run(submit=submit, dry=dry, force=force,
+                                          mode=mode, courses=courses))
         if parsed.path == "/discuss/config":
             # 只认这几个键，别的一律不进盘
             try:

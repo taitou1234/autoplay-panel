@@ -505,6 +505,7 @@
     for (var i = 0; i < res.questions.length; i++) {
       var q = res.questions[i];
       var head = q.num + ". [" + (TYPE_CN[q.type] || q.type) + "] " + q.stem;
+      if (q.hasImage) head += "（题干含图片/代码，请结合图片作答）";
       lines.push(head);
       for (var j = 0; j < q.options.length; j++) {
         var o = q.options[j];
