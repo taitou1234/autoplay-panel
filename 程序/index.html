@@ -1940,6 +1940,59 @@ button:active:not(:disabled){transform:scale(.97)}
   .he-list{max-height:120px}
   .hero > .h-events{min-height:0}
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   竖屏优化层 v4 · 2026-11-11
+   目标：首屏就能看见「现在在刷什么 + 主操作 + 明细页签」。
+   做法：把 hero 里价值最低的「最近动作」默认折成一行（点开才展开），
+        顶部三条（门头 / 课程带 / 设置）收紧，明细列表底部留够不切行。
+   全部锁在 max-width:899px，桌面端一行都不影响；整段删除可回滚。
+   ══════════════════════════════════════════════════════════════════════ */
+.he-toggle{display:none}
+@media (max-width:899px){
+  /* ① 顶部：三条合成紧凑的一块，省出约 20px */
+  .masthead{padding:2px 2px 8px}
+  .sidebar{padding:6px 8px 7px;margin:0 8px 6px;gap:4px}
+  .cnav-i{padding:5px 10px}
+  .sgend{padding-top:4px}
+  .sgend .sbtn{padding:3px 7px}
+  .grid{gap:10px}
+  .panel{padding:16px}
+
+  /* ② hero：次要信息压缩，主状态（标题/进度/告警/按钮）不受影响 */
+  .prow{margin-top:6px;gap:6px}
+  .h-stats{margin-top:10px;padding-top:9px}
+  .hero > .h-events{margin-top:10px}
+  .hero-actions{margin-top:10px}
+
+  /* ③ 最近动作默认折叠：约 200px → 42px，明细页签整体提前一截 */
+  .he-toggle{
+    display:inline-flex;align-items:center;justify-content:center;
+    min-height:28px;min-width:44px;padding:0 10px;margin:-5px -6px -5px auto;
+    border-radius:var(--r-ctl);background:transparent;color:var(--fg-2);
+    font-size:var(--fs-xs);
+  }
+  .he-toggle:hover{background:rgba(255,255,255,.06)}
+  html[data-theme="light"] .he-toggle:hover{background:rgba(16,19,23,.06)}
+  .hero > .h-events:not(.expanded){flex:0 0 auto;min-height:0;padding-bottom:4px}
+  .hero > .h-events:not(.expanded) .he-head{
+    margin:0;padding:0;border-bottom:0;
+  }
+  .hero > .h-events:not(.expanded) .he-list,
+  .hero > .h-events:not(.expanded) .he-foot{display:none}
+
+  /* ④ 明细：最后一行不被滚动窗口切一半 */
+  .drows{padding-bottom:14px}
+  .detail{padding-bottom:14px}
+  .dlead{margin-bottom:6px}
+  /* ⑤ 竖屏不套「页面滚 + 列表再滚」两层：原来 .drows 挂着 52px 底部渐隐，
+       列表滚不动时 .atend 永远不加，最后一行就一直淡出、底下还留一截黑。
+       改成整页滚动承载，8 门课完整铺开，滚到底就是真到底。 */
+  .drows,.riskpane{
+    max-height:none;overflow:visible;
+    -webkit-mask-image:none;mask-image:none;
+  }
+}
 </style>
 </head>
 <body data-boot>
@@ -1948,7 +2001,7 @@ button:active:not(:disabled){transform:scale(.97)}
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.13.1</span>
+    <span class="ver" id="verTag" title="版本">v1.13.2</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2008,7 +2061,7 @@ button:active:not(:disabled){transform:scale(.97)}
       <div class="prow" id="tabrow" hidden><span class="cap">标签</span></div>
       <div class="prow scnrow" id="scns"><span class="cap">不顺利时</span></div>
       <div class="h-events" id="hEvents" hidden>
-        <div class="he-head"><span>最近动作</span><span class="he-count" id="heCount"></span></div>
+        <div class="he-head"><span>最近动作</span><span class="he-count" id="heCount"></span><button class="he-toggle" id="heToggle" type="button" aria-expanded="false">展开</button></div>
         <ul class="he-list" id="heList"></ul>
         <div class="he-foot">只显示最近几条 · 完整记录看右侧<b>日志</b>页</div>
       </div>
@@ -5283,7 +5336,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.13.1';
+const VER = '1.13.2';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5453,6 +5506,16 @@ addEventListener('resize', fitSoon);
 
 /* 右侧列表滚动时重算"还有更多"渐隐（列表元素是常驻的，监听挂一次就够） */
 $('#dList').addEventListener('scroll', e=>markScroll(e.currentTarget), {passive:true});
+/* 竖屏：最近动作默认收成一行，点「展开」看完整日志（桌面端按钮不显示） */
+(function(){
+  const t = $('#heToggle'), box = $('#hEvents');
+  if (!t || !box) return;
+  t.addEventListener('click', ()=>{
+    const on = box.classList.toggle('expanded');
+    t.textContent = on ? '收起' : '展开';
+    t.setAttribute('aria-expanded', on ? 'true' : 'false');
+  });
+})();
 addEventListener('resize', ()=>markScroll($('#dList')));
 
 /* ---------- 小窗（置顶） ---------- */
