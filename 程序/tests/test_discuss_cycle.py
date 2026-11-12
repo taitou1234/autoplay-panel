@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""discuss_cycle.py 离线验证：方向遍历 / 每学生一条 / 反转第二轮 / 进度与记录一致。
+
+不连浏览器、不真发帖。所有外部动作（成绩抓取、开帖、run_once、写盘）都换成假的，
+文件走 tempfile 隔离，跑完还原。
+用法：python3 tests/test_discuss_cycle.py
+"""
+import json
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+
+import discuss  # noqa: E402
+import discuss_cycle as dc  # noqa: E402
+import grades  # noqa: E402
+
+LINES = []
+FAILS = [0]
+
+
+def ck(name, cond, extra=""):
+    LINES.append(("PASS  " if cond else "FAIL  ") + name
+                 + (("  -> %s" % (extra,)) if extra != "" else ""))
+    if not cond:
+        FAILS[0] += 1
+
+
+def items():
+    return [
+        {"href": "#/d/1", "author": "卢金凤", "title": "封装", "time": "2026-11-12 10:48", "dom_index": 0},
+        {"href": "#/d/2", "author": "谢影", "title": "getter", "time": "2026-11-12 10:46", "dom_index": 1},
+        {"href": "#/d/3", "author": "谢影", "title": "继承", "time": "2026-11-12 10:45", "dom_index": 2},
+        {"href": "#/d/4", "author": "邵思涵", "title": "接口", "time": "2026-11-12 10:44", "dom_index": 3},
+        {"href": "#/d/5", "author": "卢金凤", "title": "多态前提", "time": "2026-11-12 10:40", "dom_index": 4},
+        {"href": "#/d/6", "author": "沈蜜", "title": "回调", "time": "2026-11-08 09:00", "dom_index": 5},
+    ]
+
+
+def fake_plan(done, need, score=40.0):
+    return {"done": done, "score": score, "cap": 100, "per_post": 10,
+            "per_post_src": "累计均摊", "policy": "full", "full": need <= 0,
+            "need_posts": need, "target_posts": need, "weight": 10}
+
+
+def main():
+    # ---- 1. 方向排序 --------------------------------------------------------
+    a = dc.sort_items(items(), "new_first")
+    b = dc.sort_items(items(), "old_first")
+    ck("新→旧 第一条是最新的", a[0]["title"] == "封装", a[0]["title"])
+    ck("旧→新 第一条是最旧的", b[0]["title"] == "回调", b[0]["title"])
+    ck("两个方向条数一致", len(a) == len(b) == 6)
+    ck("反转后顺序正好相反（时间互异时）",
+       [x["href"] for x in a] == [x["href"] for x in b][::-1])
+    no_time = [{"href": "#/x%d" % i, "author": "A%d" % i, "title": "t",
+                "time": "", "dom_index": i} for i in range(3)]
+    ck("缺时间时保持 DOM 顺序",
+       [x["href"] for x in dc.sort_items(no_time, "old_first")] ==
+       ["#/x0", "#/x1", "#/x2"])
+
+    # ---- 2. 每学生每轮一条、位置可核对 --------------------------------------
+    p1 = dc.pass_picks(items(), "new_first")
+    p2 = dc.pass_picks(items(), "old_first")
+    ck("一轮内每名学生只发 1 条", len(p1) == 4, str([x[0]["author"] for x in p1]))
+    ck("作者不重复", len(set(x[0]["author"] for x in p1)) == 4)
+    ck("帖子的 href 不重复", len(set(x[0]["href"] for x in p1)) == 4)
+    ck("位置是方向列表里的真实位置",
+       all(x[1] == [y["href"] for y in a].index(x[0]["href"]) + 1 for x in p1))
+    ck("列表总数带在返回值里", all(x[2] == 6 for x in p1))
+    ck("反转方向后同一学生换到另一条帖",
+       next(x[0]["title"] for x in p2 if x[0]["author"] == "卢金凤") == "多态前提")
+    ck("只有一条帖的学生，第二轮允许再发（用户选的规则）",
+       any(x[0]["title"] == "接口" for x in p1) and
+       any(x[0]["title"] == "接口" for x in p2))
+    ck("换方向函数正确", dc.flip("new_first") == "old_first" and
+       dc.flip("old_first") == "new_first")
+
+    # ---- 3. 课程排序与进度口径 ----------------------------------------------
+    cs = [{"course_id": "1", "pct0": 20}, {"course_id": "2", "pct0": 80},
+          {"course_id": "3", "pct0": 50}]
+    ck("升序 = 进度少的先", [x["course_id"] for x in dc.order_courses(cs, "asc")] ==
+       ["1", "3", "2"])
+    ck("降序 = 进度多的先", [x["course_id"] for x in dc.order_courses(cs, "desc")] ==
+       ["2", "3", "1"])
+    t = dc.total_of([{"done": 4, "target": 8, "need": 4, "posted": 0},
+                     {"done": 2, "target": 4, "need": 2, "posted": 1}])
+    ck("总进度 = 累计已发/目标", t["pct"] == 50, str(t))
+    ck("本轮剩余 = 需发-已发", t["left"] == 5, str(t))
+    ck("课程总数", t["courses"] == 2)
+
+    # ---- 4. 重抓成绩重算分母，不沿用旧值 ------------------------------------
+    tmpdir = tempfile.mkdtemp(prefix="cyc-test-")
+    old_progress, old_runlog = dc.PROGRESS_PATH, discuss.RUNLOG_PATH
+    dc.PROGRESS_PATH = os.path.join(tmpdir, "progress.json")
+    discuss.RUNLOG_PATH = os.path.join(tmpdir, "runs.jsonl")
+    orig = (grades.all_courses, discuss.pause_driver, discuss.resume_control,
+            discuss.should_resume, discuss.begin_run, discuss.write_state,
+            discuss.read_state, discuss.check_stop, discuss.cdp_port,
+            discuss.uooc_open_topic, discuss.run_once, discuss.run_log,
+            discuss.notify_phone, discuss.log, dc.topic_items, dc.refresh_courses)
+    calls = {"refresh": 0, "once": 0, "open": 0, "order": [], "stop_reset": []}
+    fake_rows = [
+        {"course_id": "101", "course": "Java", "discuss": fake_plan(2, 5, 20.0)},
+        {"course_id": "102", "course": "生物", "discuss": fake_plan(8, 1, 80.0)},
+    ]
+
+    def fake_refresh(port, only=None):
+        calls["refresh"] += 1
+        return dc._real_refresh_shim(fake_rows)
+
+    try:
+        dc.refresh_courses = fake_refresh
+        discuss.cdp_port = lambda: 9222
+        discuss.pause_driver = lambda: ""
+        discuss.resume_control = lambda: True
+        discuss.should_resume = lambda prev, stage: False
+        discuss.begin_run = lambda: None
+        discuss.write_state = lambda **kw: kw
+        discuss.read_state = lambda: {"stop_ts": 0, "run_started": 0}
+        discuss.check_stop = lambda: None
+        discuss.uooc_open_topic = lambda port, href: calls.__setitem__("open", calls["open"] + 1)
+        dc.topic_items = lambda port, cid: (calls["order"].append(cid), items())[1]
+        discuss.log = lambda *a, **kw: None
+
+        def fake_once(conf, **kw):
+            calls["once"] += 1
+            calls["stop_reset"].append(kw.get("reset_stop"))
+            return {"ok": True, "stage": "submitted", "submit_ok": True,
+                    "answer": "这是一条完整的讨论回复内容，用来验证记录里的完整内容字段。",
+                    "topic": {"title": "题目"}}
+
+        discuss.run_once = fake_once
+        discuss.notify_phone = lambda *a, **kw: True
+        conf = {"notify_batch": False}
+
+        r = dc.run_cycle(conf, submit=True, order="asc", direction="new_first")
+        ck("整批正常结束", r.get("ok") is True, str(r.get("msg"))[:80])
+        ck("启动时只重抓一次成绩", calls["refresh"] == 1, str(calls["refresh"]))
+        ck("升序：进度少的 Java 先处理",
+           calls["order"] == ["101", "102"], str(calls["order"]))
+        ck("run_once 没重置批次停止标记",
+           bool(calls["stop_reset"]) and all(x is False for x in calls["stop_reset"]),
+           str(calls["stop_reset"]))
+        ck("本轮共发满 6 条（5+1）", r.get("posted") == 6, str(r.get("posted")))
+        ck("剩余归零作为结束依据", r.get("left") == 0, str(r.get("left")))
+
+        d = dc.progress_read()
+        ck("进度文件已落盘且回读一致", d.get("round") == 1 and
+           d.get("phase") == "done", str(d.get("phase")))
+        ck("每门课进度随发表更新", d["courses"][0]["posted"] == 5 and
+           d["courses"][1]["posted"] == 1,
+           str([(c["course"], c["posted"]) for c in d["courses"]]))
+        ck("总进度 = 发表记录条数", d["total"]["posted"] == 6)
+        ck("进度快照记下了排序与方向",
+           d["order"] == "asc" and d["direction"] == "new_first")
+
+        rows = [json.loads(x) for x in open(discuss.RUNLOG_PATH, encoding="utf-8")
+                if x.strip()]
+        ck("流水条数 = 进度已发条数", len(rows) == d["total"]["posted"], str(len(rows)))
+        need_fields = ("round", "course_id", "course", "author", "list_index",
+                       "list_total", "direction", "pass", "ts", "answer",
+                       "submitted", "counted", "posted_after", "total_posted")
+        ck("每条记录字段齐全", all(all(k in x for k in need_fields) for x in rows),
+           str([k for k in need_fields if k not in rows[0]]))
+        ck("记录含完整内容", all(len(x["answer"]) > 20 for x in rows))
+        ck("记录带所属课程与目标学生",
+           all(x["course"] and x["author"] for x in rows))
+        ck("发表位置 = 方向列表中的 1-based 位置",
+           all(1 <= x["list_index"] <= x["list_total"] for x in rows))
+        ck("记录与进度同源：最后一条 total_posted = 6",
+           rows[-1]["total_posted"] == 6, str(rows[-1]["total_posted"]))
+        ck("第二轮确实反转了方向",
+           any(x["pass"] == 2 and x["direction"] == "old_first" for x in rows),
+           str([(x["pass"], x["direction"]) for x in rows]))
+        ck("同一轮内不重复发同一学生的同一帖",
+           len(set((x["pass"], x["course_id"], x["href"]) for x in rows)) == len(rows))
+
+        # 第二次启动：模拟成绩已变（分数涨了、差额变了），必须重算而非沿用
+        fake_rows2 = [
+            {"course_id": "101", "course": "Java", "discuss": fake_plan(5, 1, 50.0)},
+            {"course_id": "102", "course": "生物", "discuss": fake_plan(9, 0, 90.0)},
+        ]
+        def fake_refresh2(port, only=None):
+            calls["refresh"] += 1
+            return dc._real_refresh_shim(fake_rows2)
+
+        dc.refresh_courses = fake_refresh2
+        r2 = dc.run_cycle(conf, submit=True, order="desc", direction="old_first")
+        d2 = dc.progress_read()
+        java2 = next(c for c in d2["courses"] if c["course_id"] == "101")
+        ck("第二次启动 round 递增", d2["round"] == 2, str(d2["round"]))
+        ck("第二次启动重算分母（不沿用上轮 need=5）",
+           java2["need"] == 1, str(java2["need"]))
+        ck("第二次按降序与旧→新生效",
+           d2["order"] == "desc" and d2["direction"] == "old_first")
+        ck("第二次只发 1 条就结束", r2["posted"] == 1, str(r2["posted"]))
+        ck("重抓成绩每次都调用", calls["refresh"] == 2, str(calls["refresh"]))
+    finally:
+        (grades.all_courses, discuss.pause_driver, discuss.resume_control,
+         discuss.should_resume, discuss.begin_run, discuss.write_state,
+         discuss.read_state, discuss.check_stop, discuss.cdp_port,
+         discuss.uooc_open_topic, discuss.run_once, discuss.run_log,
+         discuss.notify_phone, discuss.log, dc.topic_items, dc.refresh_courses) = orig
+        dc.PROGRESS_PATH, discuss.RUNLOG_PATH = old_progress, old_runlog
+        for f in (os.path.join(tmpdir, "progress.json"),
+                  os.path.join(tmpdir, "runs.jsonl")):
+            try:
+                os.remove(f)
+            except Exception:
+                pass
+        try:
+            os.rmdir(tmpdir)
+        except Exception:
+            pass
+
+    print("\n".join(LINES))
+    print("\n结果：%s（%d 项）" % ("全部通过" if FAILS[0] == 0 else
+                                "有 %d 项失败" % FAILS[0], len(LINES)))
+    return 1 if FAILS[0] else 0
+
+
+# 用真实的 refresh_courses 逻辑处理假成绩行，保证「重抓」走的是同一套算法
+def _real_refresh_shim(rows):
+    saved = grades.all_courses
+    grades.all_courses = lambda port=None, ids=None: rows
+    try:
+        return dc._refresh_courses_orig(9222)
+    finally:
+        grades.all_courses = saved
+
+
+dc._refresh_courses_orig = dc.refresh_courses
+dc._real_refresh_shim = _real_refresh_shim
+
+if __name__ == "__main__":
+    sys.exit(main())

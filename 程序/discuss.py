@@ -92,6 +92,10 @@ DEFAULT_CONF = {
     # 整批（按成绩刷满）跑完把「涨了多少分」推到手机（走 netnotify.py）。
     # 没配手机通道时静默跳过；只有真发了帖才推，不发空通知。
     "notify_batch": True,
+    # 综合讨论自动发表（discuss_cycle.py）：课程顺序与帖子遍历方向。
+    # 放在默认配置里，load_conf() 才会把看板上的选择读回来。
+    "cycle_order": "asc",
+    "cycle_direction": "new_first",
 }
 # 模型拒答的典型开头，命中就不往页面里写
 BAD_ANSWER_RE = re.compile(r"^(抱歉|对不起|我无法|作为一个?AI|我不能|无法回答|很抱歉)")
@@ -1001,16 +1005,19 @@ def should_resume(prev, stage):
 
 
 def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_driver=True,
-             meta=None, log_run=True):
+             meta=None, log_run=True, reset_stop=True):
     """跑一轮：查重 → 抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。
 
     manage_driver=False 用于批量模式（run_all）：外层整批只暂停/恢复一次，
     不然每轮都写 control.json，驱动会在轮与轮之间翻身把讨论页切走。
+    reset_stop=False 用于批量模式：整批只在开头清一次停止标记，否则每发一条
+    都把用户刚点的「停止」抹掉（discuss_cycle 的整批停止靠这个才生效）。
     """
     port = cdp_port()
     submit = conf["auto_submit"] if submit is None else submit
     out = {"ok": False, "stage": "", "msg": ""}
-    begin_run()
+    if reset_stop:
+        begin_run()
 
     def fail(stage, msg):
         out.update(ok=False, stage=stage, msg=msg)

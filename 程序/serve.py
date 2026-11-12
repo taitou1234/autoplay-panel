@@ -1429,10 +1429,18 @@ def discuss_state():
     except Exception:
         st["history_count"] = 0
     st["round"] = _DISCUSS["round"]
+    # 综合讨论自动发表的进度快照（课程数 / 每课进度 / 总进度 / 本轮配置）。
+    # 和上面的状态一起轮询，前端拿同一份数据画进度条、和发表记录对数。
+    try:
+        import discuss_cycle
+        st["progress"] = discuss_cycle.progress_read()
+    except Exception:
+        st["progress"] = {}
     return st
 
 
-def _discuss_worker(submit, dry, force=False, mode="once", courses=None):
+def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
+                    order="asc", direction="new_first"):
     import discuss
     try:
         # 驱动会把讨论页当成「无视频任务」抢着切走，暂停由 run_once 自己做。
@@ -1440,7 +1448,17 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None):
         # run_once 读到的暂停前状态永远是 "paused"，失败后就不会把刷课放回去
         # （刷课卡在暂停态，用户点开始以为坏了）。
         conf = discuss.load_conf()
-        if mode == "to_full":
+        if mode == "cycle":
+            # 综合讨论自动发表：重抓成绩 → 按进度排序 → 按方向逐名学生发，
+            # 进度和发表记录由 discuss_cycle 自己写盘，前端轮询 /discuss/state。
+            import discuss_cycle
+            r = discuss_cycle.run_cycle(conf, submit=True, dry=dry,
+                                        order=order, direction=direction,
+                                        only=courses or None)
+            _DISCUSS["last"] = {k: v for k, v in r.items() if k in
+                                ("ok", "stage", "msg", "driver_paused",
+                                 "posted", "left", "pct", "stopped")}
+        elif mode == "to_full":
             r = discuss.run_to_full(conf, submit=submit, dry=dry,
                                     only=courses or None)
             _DISCUSS["last"] = {k: v for k, v in r.items() if k in
@@ -1462,8 +1480,9 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None):
             _DISCUSS["busy"] = False
 
 
-def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None):
-    """起后台线程跑一轮（或整批按成绩刷满）。正在跑就不重复起（防连点）。"""
+def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None,
+                order="asc", direction="new_first"):
+    """起后台线程跑一轮 / 整批刷满 / 综合讨论循环发表。正在跑就不重复起。"""
     with _DISCUSS_LOCK:
         if _DISCUSS["busy"]:
             return {"ok": False, "msg": "上一轮还没跑完，等它结束"}
@@ -1472,8 +1491,11 @@ def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None)
         _DISCUSS["round"] += 1
         _DISCUSS["last"] = {}
     threading.Thread(target=_discuss_worker,
-                     args=(bool(submit), bool(dry), bool(force), mode, courses),
+                     args=(bool(submit), bool(dry), bool(force), mode, courses,
+                           order, direction),
                      daemon=True).start()
+    if mode == "cycle":
+        return {"ok": True, "msg": "已开始（重抓成绩 → 按进度顺序自动发表）"}
     if mode == "to_full":
         return {"ok": True, "msg": "已开始（按成绩刷，单条分值低的课只保证参与）"}
     return {"ok": True, "msg": "已开始（%s）" % ("只试通道，不写页面" if dry else
@@ -1734,6 +1756,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(discuss_state())
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/discuss/progress":
+            # 综合讨论自动发表的进度快照：课程总数 / 每课进度 / 总进度。
+            # 和 /discuss/state 是同一份数据，单独开一个口方便核对与排障。
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            try:
+                import discuss_cycle
+                return self._json({"ok": True, "progress": discuss_cycle.progress_read()})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/discuss/runs":
             # 逐条执行流水（jsonl）。?limit=N 控制条数，默认 50。
             if not self._origin_ok():
@@ -1818,14 +1850,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
             dry = bool(body.get("dry"))
             submit = bool(body.get("submit"))
             force = bool(body.get("force"))
-            mode = "to_full" if body.get("mode") == "to_full" else "once"
+            mode = str(body.get("mode") or "once")
+            if mode not in ("once", "to_full", "cycle"):
+                mode = "once"
+            import discuss
+            conf = discuss.load_conf()
+            order = str(body.get("order") or conf.get("cycle_order") or "asc")
+            direction = str(body.get("direction") or conf.get("cycle_direction") or "new_first")
+            if order not in ("asc", "desc"):
+                order = "asc"
+            if direction not in ("new_first", "old_first"):
+                direction = "new_first"
             courses = body.get("courses")
             if not isinstance(courses, list) or not courses:
                 courses = None
             else:
                 courses = [str(x) for x in courses if str(x).isdigit()][:40] or None
             return self._json(discuss_run(submit=submit, dry=dry, force=force,
-                                          mode=mode, courses=courses))
+                                          mode=mode, courses=courses,
+                                          order=order, direction=direction))
         if parsed.path == "/discuss/config":
             # 只认这几个键，别的一律不进盘
             try:
@@ -1834,6 +1877,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 conf = discuss.load_conf()
                 if "auto_submit" in body:
                     conf["auto_submit"] = bool(body.get("auto_submit"))
+                # 综合讨论自动发表的两个选择，存进 discuss.json 下次打开还在
+                if body.get("cycle_order") in ("asc", "desc"):
+                    conf["cycle_order"] = body["cycle_order"]
+                if body.get("cycle_direction") in ("new_first", "old_first"):
+                    conf["cycle_direction"] = body["cycle_direction"]
                 for k, lo, hi in (("cooldown", 0, 3600), ("max_wait", 10, 3600),
                                   ("ds_timeout", 20, 600), ("min_answer", 0, 2000),
                                   ("ds_min_gap", 0, 600), ("ds_jitter", 0, 300),

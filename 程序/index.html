@@ -728,6 +728,38 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .rrow-ans{margin:4px 0 0;padding:8px 9px;border-radius:6px;background:var(--bg);
   font-size:12.5px;line-height:19px;color:var(--fg-2);white-space:pre-wrap;word-break:break-word}
 .rrow-ans[hidden]{display:none}
+/* —— 发表进度：照侧栏「课程 · 完成度」的口径：课名 + 已发/目标 + 细进度条 ——
+   状态色只用语义色：绿=发满 / 橙=待发 / 灰=不计；列表自己滚，页面不长高。 */
+.psec{display:flex;flex-direction:column;gap:6px;min-width:0;margin-top:2px}
+.ptotal{display:flex;align-items:baseline;gap:8px;min-width:0}
+.ptotal b{flex:1 1 auto;min-width:0;font-size:13px;font-weight:500;color:var(--fg);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ptotal .pv{flex:none;font-size:12px;font-weight:600;color:var(--fg-2);
+  font-variant-numeric:tabular-nums}
+.pbar{height:4px;border-radius:999px;background:var(--line);overflow:hidden;flex:none}
+.pbar>i{display:block;height:100%;width:0;border-radius:999px;background:var(--ok);
+  transition:width var(--mo)}
+.pbox{display:flex;flex-direction:column;gap:4px;min-width:0;
+  max-height:clamp(140px,24dvh,240px);overflow-y:auto;overscroll-behavior:contain;
+  padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.pset{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.pset label{flex:none;font-size:11.5px;color:var(--fg-3)}
+.pset select{appearance:none;background:var(--row);color:var(--fg);
+  border:1px solid var(--line);border-radius:7px;padding:5px 9px;
+  font-size:11.5px;font-family:inherit;cursor:pointer}
+.prow{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border-radius:7px;
+  background:var(--row);min-width:0}
+.prow-l1{display:flex;align-items:baseline;gap:8px;min-width:0}
+.prow-l1 b{flex:1 1 auto;min-width:0;font-size:12.5px;font-weight:500;color:var(--fg);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prow-l1 .pv{flex:none;font-size:12px;font-weight:600;color:var(--fg-2);
+  font-variant-numeric:tabular-nums}
+.prow.done .pv{color:var(--ok)}
+.prow.wait .pv{color:var(--warn)}
+.prow-l2{font-size:11.5px;line-height:16px;color:var(--fg-3);
+  font-variant-numeric:tabular-nums;word-break:break-word}
+.pcheck{font-size:11px;color:var(--ok)}
+.pcheck.bad{color:var(--err)}
 /* —— 讨论回复独立页签（2026-11-11 从答题第4步拆出来）——
    里面只有一张卡，不再套「步骤卡」的边框；编号也去掉（没有第几步了）。
    两块列表给足高度但仍在窗口内滚，页面不随记录数变长。 */
@@ -2045,6 +2077,151 @@ button:active:not(:disabled){transform:scale(.97)}
 html[data-theme="light"] .crumb button:hover{background:rgba(16,19,23,.06)}
 .crumb span{min-width:0;overflow:hidden;text-overflow:ellipsis;
   white-space:nowrap;color:var(--fg);font-weight:600}
+
+/* ══════════════════════════════════════════════════════════════════════
+   Apple 排版重排 v7 · 2026-11-12
+   只改视觉：字号层级 / 行距 / 对齐 / 间距留白 / 材质。
+   DOM 顺序、文案、数据、功能一律不动；未启用内容收进侧边隐藏区。
+   HIG 取值：Large Title 34/41 · Title 1 28/34 · Headline 17/22 ·
+             Subhead 15/20 · Footnote 13/18 · Caption 12/16
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* ① 字号层级：正文从 13px 提到 15/17px，注释回 13/12px，字重只留 400/600 */
+.hero .h-title{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.015em}
+.hero .h-course{font-size:13px;line-height:18px}
+.hero .h-kick,.hero .h-note,.hero .h-state{font-size:13px;line-height:20px}
+.hero .h-num b{font-size:34px;line-height:41px;font-weight:600;letter-spacing:-.02em}
+.hero .h-num span,.hero .h-num-lab{font-size:13px;line-height:18px}
+.hero .h-stats,#hStats > *{font-size:13px;line-height:20px}
+.hero .he-head,.hero .he-item,.hero .he-foot{font-size:13px;line-height:20px}
+.hero .he-item{min-height:24px;gap:12px}
+.hero .alert-bar{font-size:13px;line-height:20px}
+.hero-actions .cta{font-size:16px;height:48px}
+.hero-actions .chip{font-size:14px;min-height:44px}
+.dtabs button{font-size:14px;line-height:20px;font-weight:600}
+.dlead{font-size:13px;line-height:18px;color:var(--fg-2)}
+#dList .row .t1{font-size:17px;line-height:22px;font-weight:600;letter-spacing:-.01em}
+#dList .row .t2,#dList .row .mini b,#dList .row .st{font-size:13px;line-height:18px}
+#dList .chap-hd .chc,#dList .grphd .gc{font-size:13px;line-height:18px}
+.crumb,.crumb button,.qintro,.qhint,.dbox{font-size:13px;line-height:20px}
+.sgcap{font-size:12px;line-height:16px;font-weight:600;letter-spacing:.04em}
+
+/* ② 对齐：行内三列（图标 / 正文 / 状态）统一垂直居中，数字等宽 */
+#dList .row{align-items:center}
+#dList .row .ico,#dList .row .side{margin-top:0}
+#dList .row .side{flex:0 0 88px;width:88px}
+#dList .row .txt{min-width:0}
+#dList .row .st,#dList .row .mini b,.cnum,.chc,.gc{font-variant-numeric:tabular-nums}
+.prow .cap{font-size:12px;line-height:16px;color:var(--fg-3)}
+
+/* ③ 视觉克制：进度条一律 4px 中性灰，只有完成态转绿 */
+.track,.cnav-i .cbar{height:4px}
+#dList .row .st.off,#dList .row .st.pending{color:var(--fg-3)}
+#dList .row .st{font-weight:600}
+
+/* ④ 桌面：拉开的间距与留白（竖屏另设，不碰顶部课程带） */
+@media (min-width:900px){
+  .app{column-gap:20px}
+  .grid{gap:20px}
+  .panel{padding:24px}
+  .masthead{padding-bottom:16px}
+  .dtabs{height:40px;padding:4px}
+  .dtabs button{height:32px}
+  .dlead{margin:16px 0 12px}
+  #dList{gap:8px}
+  #dList .row{padding:12px 14px;gap:12px}
+  #dList .row .mini{margin-top:8px;gap:10px}
+  .hero > .h-events{margin-top:20px;padding:14px 16px 12px}
+  .hero .he-head{margin-bottom:10px;padding-bottom:10px}
+  .hero .he-list{gap:6px}
+  .hero .he-foot{padding-top:10px}
+  .hero > .alert-bar{margin-top:16px;padding:14px 16px}
+  .hero > .hero-actions{margin-top:16px}
+  #dFoot{margin-top:16px}
+  .sidebar{gap:24px;padding:4px 2px}
+  .sgcap{padding:0 10px 8px}
+  .cnav{gap:6px}
+  .cnav-i{padding:12px;gap:10px}
+  .cnav-i .cn{font-size:15px;line-height:20px;font-weight:600}
+  .cnav-i .cnum,.cnav-i .cstat{font-size:13px;line-height:18px}
+  .cnav-i .cbar{margin-top:8px}
+  .sbtn{font-size:14px;line-height:20px;min-height:44px;padding:10px 12px}
+  .sbtn small{font-size:12px;line-height:16px}
+}
+
+/* ⑤ 未启用 / 没有进度记录：默认不占主视图，按原顺序收进侧边隐藏区 */
+#dList .row.quiet,#pills .pill.nix{display:none}
+
+/* ⑥ 侧边隐藏区入口 */
+.quiet-toggle{
+  display:flex;align-items:center;gap:8px;width:100%;min-height:44px;
+  padding:10px 12px;margin-top:4px;border-radius:10px;
+  background:var(--row);color:var(--fg-2);font-size:13px;line-height:18px;
+  text-align:left;
+}
+.quiet-toggle[hidden]{display:none}
+.quiet-toggle b{font-variant-numeric:tabular-nums;color:var(--fg);font-weight:600}
+.quiet-toggle svg{margin-left:auto;opacity:.7}
+.quiet-toggle:hover{background:var(--row-hover);color:var(--fg)}
+
+/* ⑦ 侧边抽屉：材质只给控件层，位移用临界阻尼弹簧，进出同路径 */
+.qdrawer{position:fixed;inset:0;z-index:85;pointer-events:none}
+.qdrawer.open{pointer-events:auto}
+.qd-scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);
+  opacity:0;transition:opacity .3s var(--spring)}
+.qdrawer.open .qd-scrim{opacity:1}
+.qd-panel{
+  position:absolute;left:0;top:0;bottom:0;width:min(340px,86vw);
+  display:flex;flex-direction:column;min-width:0;
+  padding:24px 20px calc(24px + env(safe-area-inset-bottom));
+  background:rgba(28,28,30,.88);
+  -webkit-backdrop-filter:blur(24px) saturate(180%);
+  backdrop-filter:blur(24px) saturate(180%);
+  border-right:1px solid rgba(255,255,255,.12);
+  transform:translateX(-100%);
+  transition:transform .4s var(--spring);
+}
+html[data-theme="light"] .qd-panel{
+  background:rgba(255,255,255,.88);border-right-color:rgba(16,19,23,.12)}
+.qdrawer.open .qd-panel{transform:none}
+.qd-head{display:flex;align-items:center;justify-content:space-between;flex:none}
+.qd-head b{font-size:22px;line-height:28px;font-weight:600;color:var(--fg)}
+.qd-head .icon-btn{margin-left:0;width:32px;height:32px}
+.qd-list{
+  list-style:none;margin:20px 0 0;padding:0;flex:1;min-height:0;overflow-y:auto;
+  display:flex;flex-direction:column;gap:8px;
+}
+.qd-list li{
+  display:flex;align-items:center;gap:12px;min-height:44px;
+  padding:10px 12px;border-radius:10px;background:var(--row);
+  cursor:pointer;min-width:0;
+}
+.qd-list li:hover{background:var(--row-hover)}
+.qd-list li.qd-static{cursor:default;opacity:.8}
+.qd-list li.qd-static:hover{background:var(--row)}
+.qd-name{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:15px;line-height:20px;color:var(--fg)}
+.qd-st{flex:none;font-size:13px;line-height:18px;color:var(--fg-3)}
+@media (prefers-reduced-motion:reduce){
+  .qd-panel,.qd-scrim{transition:none}
+}
+@media (prefers-reduced-transparency:reduce){
+  .qd-panel{background:var(--card);
+    -webkit-backdrop-filter:none;backdrop-filter:none}
+}
+
+/* ⑧ 竖屏：只降一档字号，顶部课程带尺寸保持不动 */
+@media (max-width:899px){
+  .panel{padding:20px}
+  .grid{gap:12px}
+  .hero .h-title{font-size:24px;line-height:30px}
+  .hero .h-num b{font-size:30px;line-height:36px}
+  #dList .row .t1{font-size:16px;line-height:21px}
+  #dList .row{padding:10px 12px;gap:10px}
+  #dList .row .side{flex:0 0 76px;width:76px}
+  .dtabs button{font-size:13px}
+  .dlead{margin:12px 0 10px}
+}
 </style>
 </head>
 <body data-boot>
@@ -2053,7 +2230,7 @@ html[data-theme="light"] .crumb button:hover{background:rgba(16,19,23,.06)}
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.13.6</span>
+    <span class="ver" id="verTag" title="版本">v1.13.7</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2066,6 +2243,10 @@ html[data-theme="light"] .crumb button:hover{background:rgba(16,19,23,.06)}
       <ul class="cnav" id="courseNav" tabindex="0" role="list"
           aria-label="课程列表（↑↓ 滚动，PgUp/PgDn 翻页，Home/End 到两端）"></ul>
     </div>
+    <button class="quiet-toggle" id="quietToggle" type="button" aria-expanded="false" hidden>
+      <span>已收起</span><b id="quietCount">0</b>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+    </button>
     <div class="sg sgend">
       <div class="sgcap">设置</div>
       <button class="sbtn" id="btnNotify" title="设置手机通知">
@@ -2251,6 +2432,33 @@ html[data-theme="light"] .crumb button:hover{background:rgba(16,19,23,.06)}
               </div>
               <pre class="qpreview" id="dsPreview" hidden></pre>
 
+              <!-- 发表进度：每次启动重抓成绩算分母，课程总数 / 每课进度 / 总进度，
+                   和侧栏「课程 · 完成度」同一套展示口径。两个下拉决定本轮顺序与方向。 -->
+              <div class="psec">
+                <div class="dsec-h">
+                  <span class="dsec-t">发表进度</span>
+                  <span class="dsec-meta" id="dsProgMeta">还没开始</span>
+                </div>
+                <div class="ptotal"><b id="dsProgTitle">—</b><span class="pv" id="dsProgPct">0%</span></div>
+                <div class="pbar"><i id="dsProgFill"></i></div>
+                <div class="pset">
+                  <label for="dsOrder">课程顺序</label>
+                  <select id="dsOrder">
+                    <option value="asc">进度少的先</option>
+                    <option value="desc">进度多的先</option>
+                  </select>
+                  <label for="dsDirection">帖子方向</label>
+                  <select id="dsDirection">
+                    <option value="new_first">新 → 旧</option>
+                    <option value="old_first">旧 → 新</option>
+                  </select>
+                  <button class="qmini qmini-warn" id="dsCycle" type="button">开始自动发表</button>
+                </div>
+                <div class="pbox" id="dsProgBox">
+                  <div class="dbox-hint">点「开始自动发表」会先重抓一遍成绩，再按上面两个选择逐课发。</div>
+                </div>
+              </div>
+
               <!-- 讨论成绩：按课列出权重/已发/累计/单条分值/还差几条。
                    「只读成绩」只读页面；「刷到满」按差额真发帖（橙色=会真发，要留意） -->
               <div class="dsec">
@@ -2435,6 +2643,19 @@ html[data-theme="light"] .crumb button:hover{background:rgba(16,19,23,.06)}
       <button class="btn-main danger" id="cfOk">确定</button>
     </div>
   </div>
+</div>
+
+<!-- 侧边隐藏区：没有进度记录 / 未启用的内容按原顺序收在这里，默认不占主视图 -->
+<div class="qdrawer" id="quietDrawer" aria-hidden="true">
+  <div class="qd-scrim" id="quietScrim"></div>
+  <aside class="qd-panel" role="dialog" aria-modal="true" aria-label="已收起的内容">
+    <div class="qd-head"><b>已收起</b>
+      <button class="icon-btn" id="quietClose" title="关闭" aria-label="关闭">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <ul class="qd-list" id="quietList"></ul>
+  </aside>
 </div>
 
 <div id="toast"></div>
@@ -3677,6 +3898,56 @@ function chapHeadEl(ownerKey, ch, doneN, totalN, defOpen, extra, unit, flags){
   return {li, open};
 }
 
+/* 侧边隐藏区：条目直接读原行的文案，按 DOM 顺序呈现，点击触发原行本身的 onclick。
+   不搬 DOM、不改数据、不改文案，主视图只是把 .quiet 行藏起来。 */
+function syncQuietDrawer(){
+  const tog = $('#quietToggle'), cnt = $('#quietCount'), list = $('#quietList');
+  if (!tog || !cnt || !list) return;
+  const rows = [...document.querySelectorAll('#dList .row.quiet')];
+  const nix = [...document.querySelectorAll('#pills .pill.nix')];
+  cnt.textContent = String(rows.length + nix.length);
+  tog.hidden = (rows.length + nix.length) === 0;
+  list.innerHTML = '';
+  /* 规划中的平台：纯状态灯，本来也不可点，抽屉里只列出来不伪造交互 */
+  nix.forEach(b=>{
+    const item = document.createElement('li');
+    item.className = 'qd-static';
+    const n = document.createElement('span'); n.className = 'qd-name';
+    const sm = b.querySelector('small');
+    n.textContent = b.textContent.replace((sm ? sm.textContent : '') || '', '').trim();
+    const st = document.createElement('span'); st.className = 'qd-st';
+    st.textContent = sm ? sm.textContent : '';
+    item.appendChild(n); item.appendChild(st);
+    list.appendChild(item);
+  });
+  rows.forEach(li=>{
+    const item = document.createElement('li');
+    item.tabIndex = 0;
+    const n = document.createElement('span'); n.className = 'qd-name';
+    n.textContent = (li.querySelector('.t1') || {}).textContent || '';
+    const st = document.createElement('span'); st.className = 'qd-st';
+    st.textContent = (li.querySelector('.st') || {}).textContent || '';
+    item.appendChild(n); item.appendChild(st);
+    const go = ()=>{ closeQuiet(); li.click(); };
+    item.onclick = go;
+    item.onkeydown = e=>{ if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); go(); } };
+    list.appendChild(item);
+  });
+}
+function openQuiet(){
+  const d = $('#quietDrawer'), t = $('#quietToggle');
+  if (!d) return;
+  syncQuietDrawer();
+  d.classList.add('open'); d.setAttribute('aria-hidden','false');
+  if (t) t.setAttribute('aria-expanded','true');
+  const c = $('#quietClose'); if (c) c.focus();
+}
+function closeQuiet(){
+  const d = $('#quietDrawer'), t = $('#quietToggle');
+  if (!d) return;
+  d.classList.remove('open'); d.setAttribute('aria-hidden','true');
+  if (t) t.setAttribute('aria-expanded','false');
+}
 function renderDetail(){
   const ul = $('#dList');
   const S = V || DEMOS[cur];
@@ -3732,6 +4003,10 @@ function renderDetail(){
       const isRunning = x.plat===cur && x.name===RUNNING_COURSE[cur];
       const li = document.createElement('li');
       li.className = 'row crow';
+      /* 没有进度记录 / 还没启用的课：主视图不摆，按原顺序收进侧边隐藏区 */
+      const _quiet = (x.ptCounted === false) || CP.planned ||
+        (!x.ptCounted && !x.total && !x.done);
+      li.classList.toggle('quiet', _quiet);
       li.style.cursor = 'pointer';
       li.innerHTML =
         '<div class="ico">'+svgOf('book')+'</div>' +
@@ -3787,6 +4062,7 @@ function renderDetail(){
       ul.appendChild(li);
     });
     $('#dFoot').hidden = true;
+    syncQuietDrawer();
   }
 
   else if (dTab === 'course' && selCourse){
@@ -4700,6 +4976,7 @@ async function openQuizItem(name, btn){
         hist = $('#dsHist'), qs4 = $('#qs4');
   if (!runBtn) return;
   let auto = false, busy = false, srvBusy = false, prevSrv = false;
+  let lastProgress = null, confLoaded = false;
 
   /* 独立页签：内容恒展开，不再有「第4步折叠」这回事（2026-11-11 拆出来）。
      留着这个函数是为了兼容 setRun / 旧调用点，它只做一件事：保证是展开态。 */
@@ -4719,7 +4996,7 @@ async function openQuizItem(name, btn){
   const setStat = (txt, cls)=>{ stat.textContent = txt; stat.className = 'qstat' + (cls ? ' ' + cls : ''); };
   const PHASE = {extract:'抓话题…', ask:'问 DeepSeek…', fill:'填进输入框…',
                  submit:'发表中…', cooldown:'等冷却', pacing:'等提问间隔',
-                 stopping:'停止中…',
+                 stopping:'停止中…', refresh:'重抓成绩…', cycle:'自动发表中…',
                  waiting:'已填好，等你点发表', idle:'完成', error:'出错'};
 
   /* 跑起来就把「自动回复」锁住、把「停止」露出来：一轮最长几分钟，
@@ -4747,6 +5024,16 @@ async function openQuizItem(name, btn){
       const s = await fetchT('/discuss/state', null, 4000).then(x=>x.json());
       if (!s || s.ok === false && !s.phase) return;
       if (s.conf) setAuto(s.conf.auto_submit);
+      if (s.conf && !confLoaded){
+        confLoaded = true;
+        const o = $('#dsOrder'), d = $('#dsDirection');
+        if (o && s.conf.cycle_order) o.value = s.conf.cycle_order;
+        if (d && s.conf.cycle_direction) d.value = s.conf.cycle_direction;
+      }
+      if (s.progress && s.progress.total){
+        lastProgress = s.progress;
+        renderProgress(s.progress);
+      }
       setRun(s.busy);
       // 一轮跑完就把执行流水刷一次：不用等用户自己点「刷新」
       if (prevSrv && !s.busy) loadRuns();
@@ -4787,15 +5074,20 @@ async function openQuizItem(name, btn){
   const go = async (dry, force, mode)=>{
     if (busy || srvBusy) return;
     busy = true; setRun(false);
-    setStat(dry ? '试通道…' : (mode === 'to_full' ? '按成绩刷…' : '开始…'));
+    setStat(dry ? '试通道…' : (mode === 'cycle' ? '重抓成绩…'
+            : (mode === 'to_full' ? '按成绩刷…' : '开始…')));
     try{
+      const o = $('#dsOrder'), d = $('#dsDirection');
       const r = await fetchT('/discuss/run', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({dry: !!dry, submit: mode === 'to_full' ? true : (!dry && auto),
-                              force: !!force, mode: mode || 'once'})
+        body: JSON.stringify({dry: !!dry,
+                              submit: (mode === 'to_full' || mode === 'cycle') ? true : (!dry && auto),
+                              force: !!force, mode: mode || 'once',
+                              order: (o && o.value) || 'asc',
+                              direction: (d && d.value) || 'new_first'})
       }, 8000).then(x=>x.json());
       setStat(r.msg || (r.ok ? '已开始' : '没能开始'), r.ok ? '' : 'err');
-      if (r.ok && mode === 'to_full') loadRuns();
+      if (r.ok && (mode === 'to_full' || mode === 'cycle')) loadRuns();
     }catch(e){
       setStat(errText(e), 'err');
     }finally{
@@ -4864,6 +5156,10 @@ async function openQuizItem(name, btn){
   const gBtn = $('#dsGrades'), fullBtn = $('#dsFull'), gBox = $('#dsGradeBox'),
         gMeta = $('#dsGradeMeta'), rBtn = $('#dsRuns2'), rBox = $('#dsRunBox'),
         rMeta = $('#dsRunsMeta');
+  const progTitle = $('#dsProgTitle'), progPct = $('#dsProgPct'),
+        progFill = $('#dsProgFill'), progMeta = $('#dsProgMeta'),
+        progBox = $('#dsProgBox'), ordSel = $('#dsOrder'),
+        dirSel = $('#dsDirection'), cycleBtn = $('#dsCycle');
   let gBusy = false;
 
   const el = (tag, cls, txt)=>{
@@ -4876,6 +5172,43 @@ async function openQuizItem(name, btn){
     (v === null || v === undefined || v === '') ? (dflt === undefined ? '—' : dflt)
                                                 : Math.round(Number(v) * 100) / 100;
   const cname = (c)=> ((c.course || '').trim() || ('课程 ' + c.course_id));
+  const pctClamp = (v)=> Math.max(0, Math.min(100, Number(v) || 0));
+
+  const renderProgress = (p)=>{
+    if (!progBox || !progTitle) return;
+    const t = p.total || {}, cs = p.courses || [];
+    progTitle.textContent = (t.courses || cs.length || 0) + ' 门课 · 已发 '
+      + (t.done || 0) + '/' + (t.target || 0) + ' 条';
+    progPct.textContent = pctClamp(t.pct) + '%';
+    progFill.style.width = pctClamp(t.pct) + '%';
+    progMeta.textContent = p.refreshed_at
+      ? ('第 ' + (p.round || 1) + ' 轮 · 成绩抓于 ' + String(p.refreshed_at).slice(5,16)
+         + ' · 还剩 ' + (t.left || 0) + ' 条')
+      : (p.msg || '还没开始');
+    progBox.innerHTML = '';
+    if (!cs.length){
+      progBox.appendChild(el('div','dbox-hint',
+        '点「开始自动发表」会先重抓一遍成绩，再按上面两个选择逐课发。'));
+      return;
+    }
+    cs.forEach(c=>{
+      const done = (c.status === '已满分' || c.status === '已发满' || c.left <= 0);
+      const row = el('div', 'prow' + (done ? ' done' : (c.need > 0 ? ' wait' : '')));
+      const l1 = el('div','prow-l1');
+      l1.appendChild(el('b','', cname(c)));
+      l1.appendChild(el('span','pv', pctClamp(c.pct) + '%'));
+      row.appendChild(l1);
+      const bar = el('div','pbar'), fill = el('i');
+      fill.style.width = pctClamp(c.pct) + '%';
+      bar.appendChild(fill); row.appendChild(bar);
+      row.appendChild(el('div','prow-l2',
+        '已发 ' + (c.done || 0) + '/' + (c.target || 0) + ' 条 · 本轮需 '
+        + (c.need || 0) + ' 条 · ' + (c.status || '—')
+        + (c.topics ? (' · ' + c.topics + ' 帖 / ' + c.students + ' 人') : '')
+        + (c.left > 0 ? (' · 还差 ' + c.left + ' 条') : '')));
+      progBox.appendChild(row);
+    });
+  };
 
   const renderGrades = (courses)=>{
     gBox.innerHTML = '';
@@ -5402,7 +5735,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.13.6';
+const VER = '1.13.7';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5572,6 +5905,17 @@ addEventListener('resize', fitSoon);
 
 /* 右侧列表滚动时重算"还有更多"渐隐（列表元素是常驻的，监听挂一次就够） */
 $('#dList').addEventListener('scroll', e=>markScroll(e.currentTarget), {passive:true});
+(function(){
+  const tog = $('#quietToggle'), dr = $('#quietDrawer');
+  if (!tog || !dr) return;
+  tog.onclick = openQuiet;
+  const sc = $('#quietScrim'), cl = $('#quietClose');
+  if (sc) sc.onclick = closeQuiet;
+  if (cl) cl.onclick = closeQuiet;
+  document.addEventListener('keydown', e=>{
+    if (e.key === 'Escape' && dr.classList.contains('open')) closeQuiet();
+  });
+})();
 /* 竖屏：最近动作默认收成一行，点「展开」看完整日志（桌面端按钮不显示） */
 (function(){
   const t = $('#heToggle'), box = $('#hEvents');

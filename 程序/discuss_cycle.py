@@ -1,0 +1,360 @@
+# -*- coding: utf-8 -*-
+"""优课「综合讨论」自动发表 + 进度追踪。
+
+和旧的 run_to_full（按成绩差额逐帖刷满）分开，是因为这里的遍历维度不一样：
+  · 列表 = 学生发的主题帖，每条带作者与「最后更新」时间
+  · 一轮之内，每名学生只在自己当前那条讨论下发 1 条，随即换下一个学生
+  · 一个方向走到底后反转方向再完整走一轮（第二轮是新一轮，允许对同一帖再发）
+  · 结束依据 = 本轮剩余需发表数量归零；两轮走完仍没归零也如实停下
+
+每次启动都重抓一遍成绩页，用新的「已发条数」和「还差几条」重算进度分母，
+不沿用上一轮的数字。进度与发表记录写同一份数据，前端可以逐条核对。
+"""
+import json
+import os
+import time
+
+import discuss
+import grades
+
+PROGRESS_PATH = os.path.join(discuss.HERE, "discuss_progress.json")
+BOARD_KEY, BOARD_NAME = "discusscom", "综合讨论"
+DIRECTION_LABEL = {"new_first": "新→旧", "old_first": "旧→新"}
+ORDER_LABEL = {"asc": "进度少的先", "desc": "进度多的先"}
+MAX_PASSES = 2
+
+# 列表项：作者名在 .discuzData-item-name，时间在「最后更新：」后面。
+# 抓不到作者时给个占位，避免把无名帖全都当成同一个学生。
+_TOPIC_ITEMS_JS = r"""
+(function(){
+  var as=[].slice.call(document.querySelectorAll('a[href*="discussdetail"]'));
+  return JSON.stringify(as.map(function(a,i){
+    var g=function(s){var e=a.querySelector(s);return e?(e.innerText||'').replace(/\s+/g,' ').trim():''};
+    var txt=(a.innerText||'').replace(/\s+/g,' ').trim();
+    var m=txt.match(/(?:最后更新|发表于)[：:]\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})/);
+    return {href:a.getAttribute('href')||'', author:g('.discuzData-item-name'),
+            title:g('.discuzData-item-subject')||txt.slice(0,50),
+            time:m?m[1]:'', dom_index:i};
+  }));
+})()
+"""
+
+
+def now_h():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def flip(direction):
+    return "old_first" if direction == "new_first" else "new_first"
+
+
+def progress_read():
+    try:
+        with open(PROGRESS_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            return d
+    except Exception:
+        pass
+    return {}
+
+
+def progress_write(d):
+    tmp = PROGRESS_PATH + ".%d.tmp" % os.getpid()
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, PROGRESS_PATH)
+        return True
+    except Exception:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+        return False
+
+
+def topic_items(port, course_id):
+    """打开该课综合讨论列表，抓全量帖子（含作者、时间、原始位置）。
+
+    列表是懒加载的：先抓一遍，滚到底再抓一遍，按 href 合并。
+    """
+    discuss.uooc_open_board(port, course_id, BOARD_KEY)
+    time.sleep(2)
+
+    def grab():
+        raw = discuss._ev(port, _TOPIC_ITEMS_JS) or "[]"
+        try:
+            return [x for x in json.loads(raw) if x.get("href")]
+        except Exception:
+            return []
+
+    rows = grab()
+    if not rows:
+        time.sleep(4)
+        rows = grab()
+    try:
+        discuss._ev(port, discuss._SCROLL_TOPICS_JS)
+        time.sleep(1.5)
+    except Exception:
+        pass
+    seen, out = set(), []
+    for x in rows + grab():
+        h = x.get("href") or ""
+        if h and h not in seen:
+            seen.add(h)
+            out.append(x)
+    discuss.log("[循环] 课程%s %s：抓到 %d 条帖子，%d 名学生"
+                % (course_id, BOARD_NAME, len(out),
+                   len(set((x.get("author") or "") for x in out))))
+    return out
+
+
+def sort_items(items, direction):
+    """按「最后更新」时间排：新→旧 / 旧→新。
+
+    时间抓不到时退回 DOM 原始顺序（稳定排序保证同时间的帖子不乱序）。
+    """
+    base = sorted(items, key=lambda x: int(x.get("dom_index") or 0))
+    ordered = sorted(base, key=lambda x: (x.get("time") or ""),
+                     reverse=(direction != "old_first"))
+    return ordered
+
+
+def pass_picks(items, direction):
+    """一整轮要发的帖子：按方向走，每名学生只取其遇到的第一条，随即换人。
+
+    返回 [(条目, 该条在方向列表中的 1-based 位置, 列表总条数)]。
+    同一轮内 seen 按作者去重，因此「同一学生的同一讨论」不会被发两次。
+    """
+    ordered = sort_items(items, direction)
+    total = len(ordered)
+    seen = set()
+    picks = []
+    for i, it in enumerate(ordered, 1):
+        author = (it.get("author") or "").strip() or ("无名%d" % i)
+        if author in seen:
+            continue
+        seen.add(author)
+        picks.append((dict(it, author=author), i, total))
+    return picks
+
+
+def order_courses(courses, order):
+    """按启动时的讨论发表进度排课：少的先 / 多的先。
+
+    进度 = 成绩页已发条数 / (已发 + 本轮还差)，各课不同，排序才有意义。
+    """
+    return sorted(courses,
+                  key=lambda c: (float(c.get("pct0") or 0), str(c.get("course_id") or "")),
+                  reverse=(order == "desc"))
+
+
+def total_of(courses):
+    done = sum(int(c.get("done") or 0) for c in courses)
+    target = sum(int(c.get("target") or 0) for c in courses)
+    need = sum(int(c.get("need") or 0) for c in courses)
+    posted = sum(int(c.get("posted") or 0) for c in courses)
+    return {"courses": len(courses), "done": done, "target": target,
+            "need": need, "posted": posted, "left": max(0, need - posted),
+            "pct": (round(done * 100.0 / target) if target else 100)}
+
+
+def refresh_courses(port, only=None):
+    """每轮启动前重抓成绩，重新算分母。返回按原始顺序的课程列表。"""
+    rows = grades.all_courses(port)
+    out = []
+    for r in rows:
+        cid = str(r.get("course_id") or "")
+        if not cid or (only and cid not in only):
+            continue
+        p = r.get("discuss")
+        name = (r.get("course") or "").strip() or ("课程 " + cid)
+        if not p:
+            out.append({"course_id": cid, "course": name, "status": "无讨论项",
+                        "done0": 0, "need": 0, "target": 0, "done": 0,
+                        "posted": 0, "left": 0, "pct0": 100, "pct": 100,
+                        "score": 0, "cap": 0, "per_post": 0, "policy": "",
+                        "topics": 0, "students": 0, "msg": "成绩页没有讨论项"})
+            continue
+        done0 = int(p.get("done") or 0)
+        need = int(p.get("target_posts") or 0)
+        target = done0 + need
+        pct0 = round(done0 * 100.0 / target) if target else 100
+        if p.get("full") or need <= 0:
+            status = "已满分" if p.get("full") else "参与档已达标"
+        else:
+            status = "待发表"
+        out.append({"course_id": cid, "course": name, "status": status,
+                    "done0": done0, "need": need, "target": target,
+                    "done": done0, "posted": 0, "left": need,
+                    "pct0": pct0, "pct": pct0, "score": p.get("score"),
+                    "cap": p.get("cap"), "per_post": p.get("per_post"),
+                    "per_post_src": p.get("per_post_src"),
+                    "policy": p.get("policy"), "topics": 0, "students": 0,
+                    "msg": "%s：已发 %d 条，还差 %d 条" % (status, done0, need)})
+    return out
+
+
+def _write(d, courses, **kw):
+    d["courses"] = courses
+    d["total"] = total_of(courses)
+    d.update(kw)
+    d["ts"] = time.time()
+    d["ts_h"] = now_h()
+    progress_write(d)
+    return d["total"]
+
+
+def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
+              only=None, on_step=None, max_passes=MAX_PASSES):
+    """跑一整个批次。返回结果字典，不抛异常给看板线程。"""
+    port = discuss.cdp_port()
+    order = order if order in ORDER_LABEL else "asc"
+    direction = direction if direction in DIRECTION_LABEL else "new_first"
+    discuss.begin_run()                     # 清掉上一轮的停止标记
+    prev = discuss.pause_driver()           # 刷课别来抢页面
+    started = time.time()
+    out = {"ok": True, "posted": 0, "courses": [], "msg": "",
+           "driver_prev": prev, "driver_paused": prev == "running"}
+    d = {"round": int(progress_read().get("round") or 0) + 1,
+         "started_at": now_h(), "refreshed_at": "", "finished_at": "",
+         "order": order, "direction": direction, "board": BOARD_NAME,
+         "phase": "refresh", "msg": "正在重抓各课成绩…",
+         "pass": 0, "direction_now": direction, "courses": [], "total": {}}
+    progress_write(d)
+    discuss.write_state(phase="refresh", stage="refresh", msg="重抓各课成绩…",
+                        cycle_round=d["round"])
+
+    def stopped():
+        try:
+            return float(discuss.read_state().get("stop_ts") or 0) > started
+        except Exception:
+            return False
+
+    try:
+        courses = refresh_courses(port, only=only)
+        courses = order_courses(courses, order)
+        d["refreshed_at"] = now_h()
+        t = _write(d, courses, phase="running",
+                   msg="成绩已重抓：%d 门课，本轮共需发 %d 条（%s / %s）"
+                       % (len(courses), total_of(courses)["need"],
+                          ORDER_LABEL[order], DIRECTION_LABEL[direction]))
+        discuss.write_state(phase="running", stage="cycle",
+                            msg=d["msg"], cycle_round=d["round"],
+                            cycle_total=t["need"], cycle_done=0)
+        discuss.log("[循环] 第 %d 轮：%s" % (d["round"], d["msg"]))
+
+        for c in courses:
+            if t["left"] <= 0 or stopped():
+                break
+            if c["status"] != "待发表" or c["need"] <= 0:
+                continue
+            discuss.check_stop()
+            items = topic_items(port, c["course_id"])
+            c["topics"] = len(items)
+            c["students"] = len(set(x["author"] for x in items if x.get("author")))
+            _write(d, courses, msg="课程「%s」：%d 条帖子 / %d 名学生"
+                   % (c["course"], c["topics"], c["students"]))
+            if not items:
+                c["status"] = "无话题"
+                c["msg"] = "综合讨论里没有帖子"
+                continue
+
+            for pno in range(1, max(1, max_passes) + 1):
+                dir_now = direction if pno % 2 == 1 else flip(direction)
+                picks = pass_picks(items, dir_now)
+                d["pass"] = pno
+                d["direction_now"] = dir_now
+                discuss.log("[循环] 课程%s 第 %d 轮方向 %s，可发 %d 条"
+                            % (c["course_id"], pno, DIRECTION_LABEL[dir_now], len(picks)))
+                for it, idx, tot in picks:
+                    if t["left"] <= 0 or c["left"] <= 0 or stopped():
+                        break
+                    discuss.check_stop()
+                    if on_step:
+                        on_step("%s → %s（第 %d/%d 条）"
+                                % (c["course"], it["author"], idx, tot))
+                    discuss.write_state(phase="running", stage="cycle",
+                                        msg="%s：%s · 第 %d/%d 条 · 第 %d 轮%s"
+                                            % (c["course"], it["author"], idx, tot,
+                                               pno, DIRECTION_LABEL[dir_now]),
+                                        cycle_total=t["need"],
+                                        cycle_done=t["posted"])
+                    discuss.uooc_open_topic(port, it["href"])
+                    r = discuss.run_once(conf, submit=submit, dry=dry, force=True,
+                                         manage_driver=False, log_run=False,
+                                         reset_stop=False)
+                    if not r.get("ok"):
+                        discuss.log("[循环] 跳过（%s）：%s"
+                                    % (r.get("stage"), str(r.get("msg"))[:100]))
+                        if r.get("stage") in ("extract", "cdp"):
+                            break
+                        continue
+                    counted = bool(submit and not dry and r.get("submit_ok") is not False)
+                    rec = {"action": "cycle", "round": d["round"],
+                           "course_id": c["course_id"], "course": c["course"],
+                           "board": BOARD_NAME, "author": it["author"],
+                           "list_index": idx, "list_total": tot,
+                           "direction": dir_now, "pass": pno,
+                           "href": it["href"], "title": it["title"],
+                           "answer": r.get("answer") or "",
+                           "chars": len(r.get("answer") or ""),
+                           "submitted": bool(r.get("submit_ok")),
+                           "submit_ok": r.get("submit_ok"), "counted": counted,
+                           "score_start": c["score"], "per_post": c["per_post"],
+                           "need": c["need"], "posted_before": c["posted"]}
+                    if counted:
+                        c["posted"] += 1
+                        c["done"] = c["done0"] + c["posted"]
+                        c["left"] = max(0, c["need"] - c["posted"])
+                        c["pct"] = (round(c["done"] * 100.0 / c["target"])
+                                    if c["target"] else 100)
+                        out["posted"] += 1
+                        t = _write(d, courses)
+                    rec.update(posted_after=c["posted"], left_after=c["left"],
+                               pct_after=c["pct"], total_posted=t["posted"],
+                               total_left=t["left"])
+                    discuss.run_log(**rec)
+                    if c["left"] <= 0:
+                        break
+                if t["left"] <= 0 or c["left"] <= 0 or stopped():
+                    break
+            c["status"] = "已发满" if c["left"] <= 0 else "部分完成"
+            _write(d, courses)
+
+        t = total_of(courses)
+        out["courses"] = courses
+        out["left"] = t["left"]
+        out["pct"] = t["pct"]
+        out["stopped"] = stopped()
+        out["msg"] = ("第 %d 轮结束：已发 %d 条，总进度 %d%%，还剩 %d 条%s"
+                      % (d["round"], t["posted"], t["pct"], t["left"],
+                         "（你点了停止）" if out["stopped"] else ""))
+        d["finished_at"] = now_h()
+        _write(d, courses, phase="stopped" if out["stopped"] else "done", msg=out["msg"])
+        discuss.write_state(phase="idle" if not out["stopped"] else "error",
+                            stage="cycle_done", msg=out["msg"],
+                            cycle_total=t["need"], cycle_done=t["posted"])
+        discuss.log("[循环] %s" % out["msg"])
+        if out["posted"] > 0 and conf.get("notify_batch", True):
+            try:
+                title = "讨论本轮发了 %d 条" % out["posted"]
+                body = "%s\n总进度 %d%%，还剩 %d 条" % (out["msg"], t["pct"], t["left"])
+                discuss.notify_phone(title, body, level="info")
+            except Exception as e:
+                discuss.log("[通知] 组文案失败：%s" % str(e)[:80])
+    except discuss.StopRequested:
+        out.update(ok=False, stopped=True, msg="已停止（你点了停止）")
+        _write(d, out.get("courses") or d["courses"], phase="stopped", msg=out["msg"])
+        discuss.write_state(phase="error", stage="stopped", msg=out["msg"])
+    except Exception as e:
+        out.update(ok=False, stage="cycle", msg=str(e)[:300])
+        d["finished_at"] = now_h()
+        _write(d, d["courses"], phase="error", msg=out["msg"])
+        discuss.write_state(phase="error", stage="cycle", msg=out["msg"])
+        discuss.log("[循环] 出错：%s" % str(e)[:200])
+    finally:
+        if discuss.should_resume(prev, "submitted"):
+            discuss.resume_control()
+    return out
