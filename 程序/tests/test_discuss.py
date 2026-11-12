@@ -326,6 +326,14 @@ def gate_cases():
     ck("页面还在生成就不判完成（哪怕字数够了）",
        [g5.feed(300, True, False, now=600.0 + i * 10) for i in range(3)] == [False] * 3)
 
+    # 抓题抓到课程导航栏（2026-11-12 19:15 实测 643 字）
+    nav = "作业 1周 开始学习 线上成绩进度 课程公告 直播 课程内容 课程文档 课堂笔记 课程讨论 学生提问 随堂讨论 综合讨论"
+    ck("导航栏文字判为抓错", discuss.looks_like_nav(nav)[0] is True)
+    ck("正常讨论题不误杀",
+       discuss.looks_like_nav("为何COD指标依然是重要的有机污染指标？它快、稳、可比性强")[0] is False)
+    ck("顺嘴提一个板块名不算导航",
+       discuss.looks_like_nav("随堂讨论里老师问的这道题，我理解是让学生自己找例子")[0] is False)
+
     return "\n".join(lines), fails
 
 
