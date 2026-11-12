@@ -336,7 +336,7 @@ html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
   background:var(--warn-soft);color:var(--warn);font-size:11px;line-height:1;font-weight:600}
 .dtabs .bdg[hidden]{display:none}
 
-/* 任务页过滤小条：全部 / 要人工 / 失败 */
+/* 课程页过滤小条：全部 / 要人工 / 失败 */
 .tfbar{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 8px}
 .tfbar[hidden]{display:none}
 .tfbar button{height:27px;padding:0 13px;border-radius:99px;border:1px solid var(--line);
@@ -1873,21 +1873,7 @@ button:active:not(:disabled){transform:scale(.97)}
   white-space:normal;display:-webkit-box;-webkit-line-clamp:2;
   -webkit-box-orient:vertical;overflow:hidden;line-height:1.35;
 }
-/* ══════════════════════════════════════════════════════════════════════
-   课程层级修正 v6 · 2026-11-12
-   「课程」页签以前在宽屏会跳单课详情，同一个页签两套内容，且宽屏把返回行藏了。
-   现在页签永远＝全部课程，点课名进单课，顶部面包屑显示层级并负责返回。
-   ══════════════════════════════════════════════════════════════════════ */
-.crumb{display:flex;align-items:center;gap:10px;min-width:0;
-  margin-top:10px;padding:6px 8px;border-radius:var(--r-ctl);
-  background:var(--row);font-size:var(--fs-sm);line-height:1.5}
-.crumb[hidden]{display:none}
-.crumb button{flex:none;color:var(--fg-2);font-size:var(--fs-sm);
-  padding:4px 8px;border-radius:var(--r-ctl);background:transparent;min-height:28px}
-.crumb button:hover{background:rgba(255,255,255,.06);color:var(--fg)}
-html[data-theme="light"] .crumb button:hover{background:rgba(16,19,23,.06)}
-.crumb span{min-width:0;overflow:hidden;text-overflow:ellipsis;
-  white-space:nowrap;color:var(--fg);font-weight:600}
+/* v1.15.0：单课详情页与面包屑一起删除（课程行原地展开，不需要再返回）。 */
 
 /* ══════════════════════════════════════════════════════════════════════
    Apple 排版重排 v7 · 2026-11-12
@@ -2018,6 +2004,59 @@ html[data-theme="light"] .qd-panel{
     -webkit-backdrop-filter:none;backdrop-filter:none}
 }
 
+/* ══════════════════════════════════════════════════════════════════════
+   课程 + 任务合并 v8 · 2026-11-12
+   两个页签合成一个：课程行是标题，展开就是这门的逐节任务清单。
+   层级只靠缩进和一条竖线，不加底色块，避免一段一段像嵌套卡片。
+   ══════════════════════════════════════════════════════════════════════ */
+/* 展开/收起箭头：收着指右，展开转 90°。用 transform 不用换图标，动画连贯 */
+.crow .side .chev{
+  display:grid;place-items:center;flex:none;color:var(--fg-3);
+  width:18px;height:18px;transition:transform .18s var(--ease);
+}
+.crow.open .side .chev{transform:rotate(90deg)}
+.crow.open{background:var(--row)}
+.crow.open:hover{background:var(--row-hover)}
+/* 课程行本身有 3 行内容（课名/平台/进度），展开后的小节必须明显更轻 */
+.crow .side .hit{font-size:11px;color:var(--warn);font-variant-numeric:tabular-nums}
+.crow .side .hit:empty{display:none}
+
+/* 展开层：左侧一条竖线 + 缩进，读作「这门的里面」 */
+#dList .row.crow-sub{
+  margin-left:26px;padding-left:12px;border-left:1px solid var(--line);
+  border-radius:0 8px 8px 0;
+  padding-top:7px;padding-bottom:7px;
+}
+#dList .row.crow-sub .ico{width:24px;height:24px;border-radius:7px}
+#dList .row.crow-sub .ico svg{width:13px;height:13px}
+#dList .row.crow-sub .t1{font-size:13px;font-weight:500}
+#dList .row.crow-sub .t2 .tval{font-size:12px}
+/* 章节头在课程里是二级标题：比小节重、比课程轻。
+   基础样式里 .chap-hd 固定 height:40px + margin-top:12px，展开后 5 个空章
+   会撑出一大片空白，这里收成内容高度、间距减半。 */
+#dList .row.crow-sub.chap-hd{
+  margin-left:26px;background:transparent;box-shadow:none;
+  height:auto;min-height:30px;margin-top:2px;padding:7px 4px;
+}
+#dList .row.crow-sub.chap-hd .cht{font-size:12.5px;font-weight:600;color:var(--fg-2)}
+#dList .row.crow-sub.chap-hd.now{
+  background:transparent;box-shadow:inset 2px 0 0 var(--warn);
+}
+/* 章节右边没有「要人工/失败」时不要留一个孤零零的橙点：
+   :empty 被后面的 .chap-hd .chb{display:inline-flex} 盖掉了，这里补一条更靠后的 */
+#dList .chap-hd .chb:empty{display:none}
+/* 一门课结束到下一门课开始：展开后上一门的小节会紧贴下一门的标题，
+   给个上间距才看得出「换课了」；第一门不要多出来 */
+#dList .row.crow{margin-top:12px}
+#dList .row.crow:first-child{margin-top:0}
+/* 筛选条的「展开全部 / 收起全部」贴右，跟左边几个筛选钮分开 */
+.tfbar .tf-allbtn{margin-left:auto;border-color:transparent;background:transparent;
+  color:var(--fg-3);padding:0 8px}
+.tfbar .tf-allbtn+.tf-allbtn{margin-left:0}
+.tfbar .tf-allbtn:hover{color:var(--fg);background:var(--row)}
+/* 导语一行放得下：课数 / 完成 / 要人工 / 失败 */
+#dLead{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
 </style>
 </head>
 <body data-boot>
@@ -2026,7 +2065,7 @@ html[data-theme="light"] .qd-panel{
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.14.1</span>
+    <span class="ver" id="verTag" title="版本">v1.15.0</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2120,18 +2159,14 @@ html[data-theme="light"] .qd-panel{
     <section class="panel detail" id="pane-detail">
       <nav class="dtabs" id="dtabs">
         <span class="dtab-ind" id="dtInd" aria-hidden="true"></span>
-        <button data-dt="courses">课程</button>
-        <button data-dt="tasks">任务<span class="bdg" id="tBdg" hidden>0</span></button>
+        <!-- 课程与任务已合并：一门课就是一个可展开的单元，展开即逐节任务清单。
+             角标仍亮「要人处理」的条数，点进来直接落在要人工筛选上。 -->
+        <button data-dt="courses">课程<span class="bdg" id="tBdg" hidden>0</span></button>
         <button data-dt="quiz">答题</button>
         <button data-dt="discuss">讨论</button>
         <!-- 日志含风险：拦截明细本来就在时间轴里，单独一个页签是重复；角标仍亮被拦次数 -->
         <button data-dt="logs">日志<span class="bdg" id="rBdg" hidden>0</span></button>
       </nav>
-      <!-- 单课详情的上一层：宽屏也能一句话回到全部课程 -->
-      <div class="crumb" id="dCrumb" hidden>
-        <button type="button" id="dCrumbBack">← 全部课程</button>
-        <span id="dCrumbName"></span>
-      </div>
       <p class="dlead" id="dLead">—</p>
       <nav class="tfbar" id="tFilters" hidden></nav>
       <!-- 日志页顶部：被拦记录概览。原来单独占一个「风险」页签，
@@ -2981,14 +3016,14 @@ function renderHero(S){
     $('#stSessDone').textContent = String(se.videos_done||0);
   }
 
-  /* 待人工：有才出现，能点，点一下直达任务页 */
+  /* 待人工：有才出现，能点，点一下落到课程页的「要人工」筛选 */
   const _man = (s.tasks||[]).filter(t=>t.state==='manual').length;
   const _manBtn = $('#stManual');
   if (_manBtn){
-    /* 同一件事已由橙色告警条 + 任务页角标说清；灰字统计项不再重复一遍（信息去重） */
+    /* 同一件事已由橙色告警条 + 课程页签角标说清；灰字统计项不再重复一遍（信息去重） */
     _manBtn.hidden = true;
     $('#stManualN').textContent = String(_man);
-    _manBtn.onclick = ()=>setDT('tasks');
+    _manBtn.onclick = ()=>{ tFilter='manual'; setDT('courses'); };
   }
 
   const etaWrap = $('#stEtaWrap');
@@ -3060,7 +3095,7 @@ function renderHero(S){
     $('#aico').innerHTML =
       '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[icoK]||ICONS.alert)+'</svg>';
     $('#alertText').textContent = msgs.join(' · ');
-    aj.hidden = !(man || s.skip);      /* 有要人处理的/有跳过的 → 都能跳去任务页看细节 */
+    aj.hidden = !(man || s.skip);      /* 有要人处理的/有跳过的 → 都能跳去看具体哪几节 */
   } else ab.hidden = true;
 
   const bdg = $('#tBdg');
@@ -3199,28 +3234,8 @@ function jumpDetailNow(key){
     if (typeof keepMap !== 'undefined') keepMap.set(ul, ul.scrollTop);
   });
 }
-function openCourse(x){
-  selCourse = x; dTab = 'course';
-  detailJumped = '';
-  syncTabOn();
-  renderDetail();
-  const dl = $('#dList');
-  if (dl && !(x.plat === cur && x.name === RUNNING_COURSE[cur])) dl.scrollTop = 0;
-  /* 左栏只换选中色，不重建整个列表：点卡片时不会闪、也不会撑开 */
-  const nav = $('#courseNav');
-  if (nav){
-    const hit = [...nav.querySelectorAll('.cnav-i')]
-      .find(el=>el.dataset.cid === String(x.id));
-    nav.querySelectorAll('.cnav-i.sel').forEach(el=>{
-      if (el !== hit) el.classList.remove('sel');
-    });
-    if (hit) hit.classList.add('sel');
-  }
-  animTabList('');
-  syncTabIndicator();
-}
 /* 左侧只做课程列表：一行课名 + 百分比 + 细条 + 摘要。
-   章节/小节详情统一在右侧看，左侧不再原地展开。 */
+   点一下在右侧展开这门课的逐节清单（合并后不再有独立详情页）。 */
 /* 左栏摘要的预计时间：大数只留一位小数，别写成“33 小时 38 分”挤满一行 */
 function navEta(min){
   min = Math.max(1, Math.round(min || 0));
@@ -3279,8 +3294,9 @@ function navNeedsBrush(x){
 }
 function navRowEl(x){
   const isRun = x.plat === cur && x.name === RUNNING_COURSE[cur];
-  /* 右侧正在看的那门课在左栏也亮一下，但不在左栏展开任何内容 */
-  const isSel = dTab === 'course' && selCourse && String(selCourse.id) === String(x.id);
+  /* 左栏只给「最近点过」的那门课一个选中态：展开了 13 门时
+     不能 13 张卡同时撑开显示统计，那样整栏没法看 */
+  const isSel = dTab === 'courses' && focusCid === String(x.id || x.name);
   const counted = x.ptCounted === true;
   /* 还没有任务点统计（演示版 / 还没刷过的课）但有节数时，退回节进度 */
   const secPct = x.total ? Math.round((x.done||0) / x.total * 100) : null;
@@ -3345,15 +3361,21 @@ function navRowEl(x){
       '点一下在右侧看章节']).filter(Boolean);
   li.title = titleBits.join(' · ');
   li.onclick = ()=>{
-    /* 已经在这门课的详情里：不重复重建整页 */
-    if (dTab === 'course' && selCourse && String(selCourse.id) === String(x.id)) return;
-    /* 先让左栏这张卡原地展开，再在下一帧构建右侧详情 */
+    /* 右侧已展开这门课：收起它（再点一下就是折叠，跟课程页里的标题同一个手势） */
+    const cid = String(x.id || x.name);
+    const alreadyOpen = (dTab === 'courses') &&
+      (cTouched.has(cid) ? !!cTouched.get(cid) : false);
+    if (alreadyOpen){
+      cTouched.set(cid, false);
+      renderDetail();
+      return;
+    }
     const nav = $('#courseNav');
     if (nav){
       nav.querySelectorAll('.cnav-i.sel').forEach(el=>{ if (el !== li) el.classList.remove('sel'); });
       li.classList.add('sel');
     }
-    requestAnimationFrame(()=>openCourse(x));
+    requestAnimationFrame(()=>focusCourse(x));
   };
   return li;
 }
@@ -3367,8 +3389,7 @@ function renderCourseNav(){
   const ul = $('#courseNav');
   if (!ul) return;
   const scanning = !!(liveData.progress && liveData.progress.scanning);
-  const selId = (dTab === 'course' && selCourse) ? String(selCourse.id) : '';
-  const sig = 'nav3|' + (scanning ? '1' : '0') + '|sel:' + selId + '|' +
+  const sig = 'nav4|' + (scanning ? '1' : '0') + '|' + dTab + '|' + focusCid + '|' +
     COURSES.map(x => [String(x.id||''), x.done||0, x.total||0, x.ptDone, x.ptTotal,
       x.ptPct, x.ptCounted, x.plat, x.failed||0, x.manual||0, x.fresh||'',
       x.current||'', (x.plat === cur && x.name === RUNNING_COURSE[cur] ? 'r' : '')].join(':')).join('.');
@@ -3521,7 +3542,13 @@ function cnavEdges(ul){
 /* ------------------------------------------------------------
    DETAIL 渲染：courses / tasks / logs
    ------------------------------------------------------------ */
-let dTab = 'tasks', selCourse = null, tFilter = 'all', tGCourse = 'all';
+/* 「课程」与「任务」合并成一个页签后：
+   dTab 只剩 courses / quiz / discuss / logs
+   tFilter  = 全部|要人工|失败|已忽略
+   cTouched = 每门课的展开状态（用户点过才记，没点过的走默认：正在刷的那门展开） */
+let dTab = 'courses', tFilter = 'all';
+const cTouched = new Map();
+let focusCid = '';          // 左栏高亮的课 = 最近点过的那门
 /* 演示日志的粗分色：真实接入后以驱动的 level 字段为准 */
 /* 演示日志色 + 演示数据保留；humanDur 已由 fmtLeft 接管，这里仍留作演示页用 */
 function humanDur(m){
@@ -3531,7 +3558,7 @@ function humanDur(m){
   return '约 '+h+' 小时'+(mm ? ' '+mm+' 分' : '');
 }
 
-/* 状态词统一：任务页、课程下钻、过滤小条共用一套叫法 */
+/* 状态词统一：课程展开层、过滤小条共用一套叫法 */
 const SEC_W = {done:['已完成','done'], in_progress:['执行中','running'],
   pending:['待执行',''], manual:['要人工','manual'], failed:['失败','err'],
   more:['',''], none:['','']};
@@ -3558,23 +3585,28 @@ function fakeSections(c){
   return rows;
 }
 
-/* 实盘的下钻小节，全走真数据—— */
-function realSections(c){
-  const st = V.s;
-  const isCur = (st.tab_url || '').indexOf('courseId=' + c.id) >= 0;
+/* 实盘的分节清单：两个数据源合成一份，不再分「课程详情」和「任务清单」两套。
+   骨架优先用当前课的 memory.sections（全清单、页面顺序、含未开始的节），
+   状态优先用 tasks.json 的任务单（驱动单源判定，带 reason）。
+   没有 memory 的课（没在刷的那几门）就用任务表本身。 */
+let _secCache = new Map();     // 一轮渲染内复用：同一门课的清单别算三遍
+function courseSections(c){
+  const ck = String(c.id || c.name || '');
+  if (_secCache.has(ck)) return _secCache.get(ck);
+  const st = (V && V.s) || {};
+  const isCur = c.plat === cur && c.name === RUNNING_COURSE[cur];
   const memAll = (liveData.memory && liveData.memory.courses) || {};
-  const fails = isCur ? (st.failures || {})
-    : ((memAll[c.id] || {}).failures || {});
-  let rows;
-  if (isCur){
-    const curSec = (st.course || {}).current_section;
-    /* 小节状态：任务单（驱动单源判定）优先，逐节完成标记兜底。
-       手写正则只用来兜底认"要人工"，词表见 MANUAL_RE */
-    const tmap = {};
-    (st.tasks||[]).forEach(t=>{ if (t && t.name) tmap[t.name] = t; });
-    const curName = ((st.memory || {}).current) || '';
-    rows = ((st.memory && st.memory.sections) || []).map(x=>{
-      const hit = tmap[x.n];
+  const mem = memAll[ck] || memAll[String(c.id)] || {};
+  const fails = isCur ? (st.failures || {}) : (mem.failures || {});
+  const tks = (c.tasks || []).filter(x => x && x.name);
+  const tmap = new Map(tks.map(t => [t.name, t]));
+
+  let rows = [];
+  const memSecs = (isCur && st.memory && st.memory.sections) || [];
+  if (memSecs.length){
+    const curName = (st.memory || {}).current || '';
+    rows = memSecs.map(x=>{
+      const hit = tmap.get(x.n);
       const fr = fails[x.n];
       let s2 = hit ? hit.state
         : (x.done ? 'done' : (x.n === curName ? 'in_progress' : 'pending'));
@@ -3584,25 +3616,51 @@ function realSections(c){
       return {name:x.n, state:s2, reason: fr || (hit && hit.reason) ||
         (s2==='manual' ? '测验/作业 · 要人工' : '')};
     });
-    if (!rows.length){
-      /* 状态里暂时没带 memory（驱动换节/重连的空窗）：退回进度记忆，别给一片空白 */
-      rows = Object.keys(((memAll[c.id] || {}).done_sections) || {})
-        .map(n=>({name:n, state:'done'}));
-      Object.keys(fails).forEach(n=>{
-        if (!rows.some(r => r.name === n)) rows.push({name:n, state:'failed', reason:fails[n]});
-      });
-    }
+    /* 任务表里有、目录里还没出现的节（刚换课／目录没刷新）补在后面，别丢条目 */
+    tks.forEach(t=>{
+      if (!rows.some(r => r.name === t.name))
+        rows.push({name:t.name, state:t.state || 'pending', reason:t.reason || ''});
+    });
+  } else if (tks.length){
+    rows = tks.map(t=>({name:t.name, state:t.state || 'pending', reason:t.reason || ''}));
   } else {
-    const m = memAll[c.id];
-    rows = Object.keys((m && m.done_sections) || {}).map(n => ({name:n, state:'done'}));
+    rows = Object.keys(mem.done_sections || {}).map(n => ({name:n, state:'done'}));
     Object.keys(fails).forEach(n=>{
       if (!rows.some(r => r.name === n)) rows.push({name:n, state:'failed', reason:fails[n]});
     });
-    if (!rows.length) rows = [{name:'这门课还没有播放记录 · 先开着它跑一轮', state:'none'}];
   }
-  /* 完整小节清单交给章节折叠去收：以前这里只留前 14 节，分章后当前章根本不在里面 */
-  if (!rows.length) rows = [{name:'还没读到小节清单 · 等驱动下一轮上报', state:'none'}];
+  if (!rows.length){
+    rows = [{name: MODE==='live'
+      ? '这门课还没读到小节清单 · 开它跑一轮就会列出来'
+      : '等平台适配后，这里会列出该课的小节', state:'none'}];
+  }
+  _secCache.set(ck, rows);
   return rows;
+}
+/* 演示模式没有真实任务表：用 fakeSections 造一份同结构的，渲染/统计一条路走 */
+function statOfCourse(c){
+  if (MODE !== 'live'){
+    const rows = fakeSections(c);
+    const real = rows.filter(r=>r.state!=='ignored');
+    return {rows, real, done: real.filter(r=>r.state==='done').length,
+      manual: real.filter(r=>r.state==='manual').length,
+      failed: real.filter(r=>r.state==='failed').length, ignored:0, total:real.length};
+  }
+  return courseStat(c);
+}
+/* 一门课的汇总：分母只算真实任务（已忽略的垃圾条目不进分母） */
+function courseStat(c){
+  const rows = courseSections(c);
+  const real = rows.filter(r => r.state !== 'ignored');
+  return {
+    rows,
+    real,
+    done: real.filter(r => r.state === 'done').length,
+    manual: real.filter(r => r.state === 'manual').length,
+    failed: real.filter(r => r.state === 'failed').length,
+    ignored: rows.filter(r => r.state === 'ignored').length,
+    total: real.length
+  };
 }
 
 /* ---------- 章节层级：1.1 / 1.2 归到「第 1 章」 ----------
@@ -3730,31 +3788,24 @@ function renderDetail(){
   $('#discussPane').hidden = !inDiscuss;
   $('#dList').hidden = inQuiz || inDiscuss;
   $('#dLead').hidden = inQuiz || inDiscuss;
-  /* 「查看运行日志」只属于日志页：以前课程/任务页也会露一条，点了却跳去日志 */
+  /* 「查看运行日志」只属于日志页 */
   $('#dFoot').hidden = inQuiz || inDiscuss || dTab !== 'logs';
-  /* 单课详情是「课程」页签的下一层，用面包屑说清在哪、怎么回去 */
-  const crumb = $('#dCrumb');
-  if (crumb){
-    const inCourse = dTab === 'course' && !!selCourse;
-    crumb.hidden = !inCourse;
-    const cn = $('#dCrumbName');
-    if (cn) cn.textContent = inCourse ? (selCourse.name || '') : '';
-  }
   /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
-  let sig = 'd|' + dTab + (dTab === 'tasks' ? '/' + tFilter + '/' + tGCourse : '');
+  let sig = 'd|' + dTab;
   if (dTab === 'courses'){
+    /* 展开状态也算内容：点了展开/收起必须立刻重画。
+       注意要带上 false 的那些键 —— 只拼 true 的话，「收起全部」之后
+       签名跟「一个都没点过」一样，画面不刷新，第一门课还张着。 */
+    sig += '/' + tFilter + '|' +
+      [...cTouched].map(([k, v]) => k + (v ? '1' : '0')).join(',');
     sig += '|' + COURSES.map(x=>String(x.id)+':'+x.done+':'+(x.total||0)+':'+
       (x.ptPct==null?'':x.ptPct)+':'+(x.ptCounted==null?'?':(x.ptCounted?1:0))+':'+
+      (x.tasks?x.tasks.length:0)+':'+
       ((x.plat===cur && x.name===RUNNING_COURSE[x.plat]) ? 'r' : '')).join('.');
-  } else if (dTab === 'course' && selCourse){
-    sig += '|c' + String(selCourse.id) + '|' +
-      (selCourse.ptPct==null?'':selCourse.ptPct) + ':' +
-      (selCourse.ptCounted==null?'?':(selCourse.ptCounted?1:0)) + '|' +
-      JSON.stringify(MODE==='live' ? realSections(selCourse) : fakeSections(selCourse));
-  } else if (dTab === 'tasks'){
-    const tg = (S.s.task_groups||[]).length ? S.s.task_groups
-      : (S.s.tasks||[]).length ? [{tasks: S.s.tasks}] : [];
-    sig += '|' + JSON.stringify(tg);
+    /* 当前课的逐节状态（memory）变了也要重画，否则展开的清单停在上一轮 */
+    if (V && V.s && V.s.memory && V.s.memory.sections)
+      sig += '|m' + V.s.memory.current + ':' + V.s.memory.sections.length + ':' +
+        V.s.memory.sections.filter(x=>x.done).length;
   } else if (dTab === 'logs'){
     sig += '|' + (S.s.events||[]).map(e=>(e.t||'')+(e.a||'')).join('¦') +
       '|' + JSON.stringify(S.s.risk || {});
@@ -3766,16 +3817,54 @@ function renderDetail(){
   ul.classList.toggle('log', dTab === 'logs');
 
   if (dTab === 'courses'){
-    $('#dLead').textContent = COURSES.length + ' 门课 · ' +
-      (MODE==='live' ? '点课程名看已刷完的小节' : '点课程名看里面的小节');
+    /* 一门课 = 一张可展开的卡：收起时看进度，展开就是逐节任务清单。
+       以前「课程」和「任务」是两个页签，同一门课要左右对照着看。 */
+    _secCache.clear();
+    const want = tFilter==='manual' ? 'manual' : tFilter==='fail' ? 'failed'
+      : tFilter==='junk' ? 'ignored' : null;
+    const statOf = new Map();
+    let sumDone = 0, sumAll = 0, sumManual = 0, sumFail = 0, sumJunk = 0;
+    COURSES.forEach(x=>{
+      const s = statOfCourse(x);
+      statOf.set(String(x.id || x.name), s);
+      sumDone += s.done; sumAll += s.total;
+      sumManual += s.manual; sumFail += s.failed; sumJunk += s.ignored;
+    });
+    $('#dLead').textContent = want
+      ? ('只看' + (want==='manual' ? '要人工' : want==='fail' ? '失败' : '已忽略') +
+         ' · ' + (want==='manual' ? sumManual : want==='fail' ? sumFail : sumJunk) +
+         ' 项 / 共 ' + sumAll + ' 项 · 点课程标题收起')
+      : (COURSES.length + ' 门课 · 完成 ' + sumDone + ' / ' + sumAll +
+         (sumManual ? ' · 要人工 ' + sumManual : '') +
+         (sumFail ? ' · 失败 ' + sumFail : '') +
+         ' · 点课程标题折叠/展开');
+    /* 默认展开哪门：正在刷的那门；没有在跑的（刚开面板 / 已停止）就展开第一门还欠任务的，
+       否则一进来全是收起状态，等于把「任务」这个信息藏起来了。 */
+    const runAny = COURSES.some(x => x.plat===cur && x.name===RUNNING_COURSE[cur]);
+    const firstOpenCid = runAny ? '' : (()=>{
+      const f = COURSES.find(x=>{
+        const s = statOf.get(String(x.id || x.name));
+        return s && s.total > s.done;
+      });
+      return f ? String(f.id || f.name) : '';
+    })();
     COURSES.forEach(x=>{
       const CP = PLATS[x.plat];
       const isRunning = x.plat===cur && x.name===RUNNING_COURSE[cur];
+      const cid = String(x.id || x.name);
+      const stat = statOf.get(cid);
+      const hitN = want ? stat.rows.filter(r=>r.state===want).length : 0;
+      /* 筛选时有命中的课必须露出来，哪怕平时收在侧边隐藏区 */
+      if (want && !hitN) return;
+      const open = want ? true
+        : (cTouched.has(cid) ? !!cTouched.get(cid)
+          : (isRunning || (!runAny && cid === firstOpenCid)));
       const li = document.createElement('li');
-      li.className = 'row crow';
+      li.className = 'row crow' + (open ? ' open' : '');
+      li.dataset.cid = cid;
       /* 没有进度记录 / 还没启用的课：主视图不摆，按原顺序收进侧边隐藏区 */
-      const _quiet = (x.ptCounted === false) || CP.planned ||
-        (!x.ptCounted && !x.total && !x.done);
+      const _quiet = !want && ((x.ptCounted === false) || CP.planned ||
+        (!x.ptCounted && !x.total && !x.done && !stat.total));
       li.classList.toggle('quiet', _quiet);
       li.style.cursor = 'pointer';
       li.innerHTML =
@@ -3784,7 +3873,9 @@ function renderDetail(){
           '<div class="t2"><span class="ptag"><i></i><span class="nm"></span></span><span class="tval"></span></div>' +
           '<div class="mini"><div class="track"><i></i></div><b></b></div>' +
         '</div>' +
-        '<div class="side"><span class="st"></span>' + svgOf('next',14) + '</div>';
+        '<div class="side"><span class="hit"></span><span class="st"></span>' +
+          '<span class="chev">'+svgOf('next',14)+'</span></div>';
+      if (want) li.querySelector('.hit').textContent = hitN + ' 项';
       li.querySelector('.t1').textContent = x.name;
       const ptag = li.querySelector('.ptag');
       ptag.style.color = CP.planned ? 'var(--fg-3)' : CP.color;
@@ -3827,224 +3918,109 @@ function renderDetail(){
       }
       li.onclick = ()=>{
         if (CP.planned){ toast('「'+CP.name+'」下一批接入'); return; }
-        openCourse(x);
+        /* 筛选态下不翻折：展开的是命中项，收起/展开交给筛选条 */
+        if (want) return;
+        focusCid = cid;
+        cTouched.set(cid, !open);
+        detailJumped = '';
+        renderDetail();
       };
       ul.appendChild(li);
+      if (!open) return;
+
+      /* ---- 展开层：按 1.x / 2.x 分章，章节可再折叠 ---- */
+      const secs = stat.rows.filter(r=>!want || r.state===want);
+      const curSecName = isRunning && MODE==='live'
+        ? (((V.s.memory || {}).current) || ((V.s.course || {}).current_section) || '')
+        : '';
+      const curCh = chapOf(curSecName);
+      const _chMap = new Map();
+      secs.forEach(t=>{
+        if (t.state === 'ignored' && !want) return;   // 垃圾条目只在「已忽略」里露
+        const ch = chapOf(t.name);
+        if (!_chMap.has(ch)) _chMap.set(ch, {ch, rows: [], names: new Set()});
+        const grp = _chMap.get(ch);
+        /* 状态里偶尔会把同一节报两遍（驱动换节/重连）：同名只留第一条 */
+        if (t.name && grp.names.has(t.name)) return;
+        if (t.name) grp.names.add(t.name);
+        grp.rows.push(t);
+      });
+      const chapters = [..._chMap.values()].sort((a, b)=>{
+        const av = a.ch === '' ? 1e9 : parseInt(a.ch, 10);
+        const bv = b.ch === '' ? 1e9 : parseInt(b.ch, 10);
+        return av - bv;
+      });
+      const ownerKey = 'c:' + cid;
+      /* 默认展开哪一章：进度所在的那一章，而不是永远开第一章。
+         以前固定开第一章，遇到「第一章全刷完」的课，展开后一屏全是绿色已完成，
+         真正要处理的下一章反而收着，等于没展开。 */
+      const undoneCh = (()=>{
+        const hit = chapters.find(cp=>cp.rows.some(t=>t.state!=='done'));
+        return hit ? hit.ch : '';
+      })();
+      chapters.forEach((chp, chIdx)=>{
+        const doneN = chp.rows.filter(t=>t.state==='done').length;
+        const manualN = chp.rows.filter(t=>t.state==='manual').length;
+        const failN = chp.rows.filter(t=>t.state==='failed').length;
+        const hasFail = failN > 0;
+        const allDone = chp.rows.length > 0 && doneN === chp.rows.length && isRunning;
+        /* 当前课：开正在刷的那章；别的课：开第一个还有欠账的章；失败章一律开着。
+           筛选态全开，免得「能看到几条」还要再点两下 */
+        const defOpen = want ? true
+          : (chapters.length <= 1 ? true
+            : (chp.ch === curCh || hasFail || chp.ch === undoneCh));
+        if (chapters.length > 1){
+          const h = chapHeadEl(ownerKey, chp.ch, doneN, chp.rows.length, defOpen,
+            chp.ch === curCh ? '现在这里' : '', '节',
+            {allDone, manual: manualN, failed: failN});
+          h.li.classList.add('crow-sub');
+          ul.appendChild(h.li);
+          if (!h.open) return;
+        }
+        chp.rows.forEach(t=>{
+          let w = SEC_W[t.state] || ['待执行',''];
+          const row = document.createElement('li');
+          row.className = 'row crow-sub';
+          row.dataset.chap = chp.ch;
+          /* 只标真正在刷的那一节；老失败记录别也亮成“当前” */
+          const nowRow = isRunning && ((curSecName && t.name === curSecName)
+            || (!curSecName && t.state === 'in_progress'));
+          if (nowRow){
+            row.classList.add('now-row');
+            /* 目录状态可能还没跟上，但这一节确实在刷：
+               别在“执行中”的行右侧写“待执行”，自己打自己 */
+            if (!['done','manual','failed'].includes(t.state)) w = ['执行中','running'];
+          }
+          /* 要人工的测验/作业，右侧给一个「打开」：点了直接在浏览器里点开那一节 */
+          const canOpen = t.state === 'manual' && /测验|作业|考试/.test(t.name || '');
+          row.innerHTML =
+            '<div class="ico">'+svgOf(t.state==='done'?'done':(t.state==='in_progress'?'prog':(t.state==='failed'?'x':'pend')))+'</div>' +
+            '<div class="txt"><div class="t1"></div>' + (t.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
+            '<div class="side">' + (canOpen?'<button class="topen" type="button">打开</button>':'') +
+              '<span class="st"></span></div>';
+          row.querySelector('.t1').textContent = t.name;
+          if (t.reason) row.querySelector('.tval').textContent = t.reason;
+          row.querySelector('.st').textContent = w[0] || (t.state==='more'?'—':(t.state==='none'?'—':''));
+          row.querySelector('.st').className = 'st ' + w[1];
+          if (canOpen){
+            const ob = row.querySelector('.topen');
+            ob.onclick = (ev)=>{ ev.stopPropagation(); openQuizItem(t.name, ob); };
+          }
+          ul.appendChild(row);
+        });
+      });
+      if (want && !secs.length){
+        const e = document.createElement('li');
+        e.className = 'row ghost crow-sub';
+        e.textContent = '这门课没有要人工的';
+        ul.appendChild(e);
+      }
     });
     $('#dFoot').hidden = true;
     syncQuietDrawer();
   }
 
-  else if (dTab === 'course' && selCourse){
-    const c = selCourse;
-    const ptTxt = (c.ptCounted === true)
-      ? ('任务点 ' + (c.ptDone||0) + '/' + (c.ptTotal||0) + ' · ' + (c.ptPct||0) + '%')
-      : (c.ptCounted === false
-          ? '无任务点 · 不计进度'
-          : (MODE==='live'
-              ? (c.done ? '已刷完 ' + c.done + ' 节' : '还没开始刷')
-              : '未接入'));
-    $('#dLead').textContent = ptTxt +
-      (c.total ? ' · 点小节名看状态' : '');
-    const back = document.createElement('li');
-    back.className = 'row ghost back-row';
-    back.textContent = '← 返回全部课程';
-    back.style.cursor = 'pointer';
-    back.onclick = ()=>setDT('courses');
-    ul.appendChild(back);
-    const secs = (MODE==='live' ? realSections(c) : fakeSections(c));
-    /* 按 1.x / 2.x 分章；当前课只展开正在刷的那章（含失败的章也开着），
-       点别的课看小节时默认全展开。 */
-    const curSecName = MODE==='live'
-      ? (((V.s.memory || {}).current) || ((V.s.course || {}).current_section) || '')
-      : ((V.s.course || {}).current_section || '');
-    const curCh = chapOf(curSecName);
-    const isCurCourse = c.plat === cur && c.name === RUNNING_COURSE[cur];
-    const _chMap = new Map();
-    secs.forEach(t=>{
-      const ch = chapOf(t.name);
-      if (!_chMap.has(ch)) _chMap.set(ch, {ch, rows: [], names: new Set()});
-      const grp = _chMap.get(ch);
-      /* 状态里偶尔会把同一节报两遍（驱动换节/重连）：同名只留第一条 */
-      if (t.name && grp.names.has(t.name)) return;
-      if (t.name) grp.names.add(t.name);
-      grp.rows.push(t);
-    });
-    const chapters = [..._chMap.values()];
-    chapters.sort((a, b)=>{
-      const av = a.ch === '' ? 1e9 : parseInt(a.ch, 10);
-      const bv = b.ch === '' ? 1e9 : parseInt(b.ch, 10);
-      return av - bv;
-    });
-    const ownerKey = 's:' + String(c.id || c.name || '');
-    chapters.forEach((chp, chIdx)=>{
-      const doneN = chp.rows.filter(t=>t.state==='done').length;
-      const manualN = chp.rows.filter(t=>t.state==='manual').length;
-      const failN = chp.rows.filter(t=>t.state==='failed').length;
-      const hasFail = failN > 0;
-      const allDone = chp.rows.length > 0 && doneN === chp.rows.length && isCurCourse;
-      /* 当前课：开正在刷的那章（含失败的章）；看别的课：开第一章，其余点开 */
-      const defOpen = chapters.length <= 1 ? true
-        : (isCurCourse ? (chp.ch === curCh || hasFail || (!curCh && chIdx === 0))
-                       : (chIdx === 0 || hasFail));
-      if (chapters.length > 1){
-        const h = chapHeadEl(ownerKey, chp.ch, doneN, chp.rows.length, defOpen,
-          chp.ch === curCh ? '现在这里' : '', '节',
-          {allDone, manual: manualN, failed: failN});
-        ul.appendChild(h.li);
-        if (!h.open) return;
-      }
-      chp.rows.forEach(t=>{
-        let w = SEC_W[t.state] || ['待执行',''];
-        const li = document.createElement('li');
-        li.className = 'row';
-        li.dataset.chap = chp.ch;
-        /* 只标真正在刷的那一节；老失败记录别也亮成“当前” */
-        const nowRow = isCurCourse && ((curSecName && t.name === curSecName)
-          || (!curSecName && t.state === 'in_progress'));
-        if (nowRow){
-          li.classList.add('now-row');
-          /* 课程目录里的状态可能还没跟上，但这一节确实在刷：
-             别在“执行中”的行右侧写“待执行”，自己打自己 */
-          if (!['done','manual','failed'].includes(t.state)) w = ['执行中','running'];
-        }
-        li.innerHTML =
-          '<div class="ico">'+svgOf(t.state==='done'?'done':(t.state==='in_progress'?'prog':(t.state==='failed'?'x':'pend')))+'</div>' +
-          '<div class="txt"><div class="t1"></div>' + (t.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
-          '<div class="side"><span class="st"></span></div>';
-        li.querySelector('.t1').textContent = t.name;
-        if (t.reason) li.querySelector('.tval').textContent = t.reason;
-        li.querySelector('.st').textContent = w[0] || (t.state==='more'?'—':(t.state==='none'?'—':''));
-        li.querySelector('.st').className = 'st ' + w[1];
-        ul.appendChild(li);
-      });
-    });
-    $('#dFoot').hidden = true;
-  }
-
-  else if (dTab === 'tasks'){
-    let groups = taskGroupsOf(S.s);
-    if (tGCourse !== 'all') groups = groups.filter(g=>String(g.key||'') === String(tGCourse));
-    const all = groups.flatMap(g=>g.tasks||[]);
-    const real = all.filter(x=>x.state!=='ignored');
-    const cDone = real.filter(x=>x.state==='done').length;
-    const cMan = real.filter(x=>x.state==='manual').length;
-    const cFail = real.filter(x=>x.state==='failed').length;
-    const cJunk = all.filter(x=>x.state==='ignored').length;
-    /* 过滤：要人工/失败/已忽略只看这一类，一次看完不用翻 */
-    const want = tFilter==='manual' ? 'manual' : tFilter==='fail' ? 'failed'
-      : tFilter==='junk' ? 'ignored' : null;
-    const shown = want
-      ? groups.map(g=>({name:g.name, platform:g.platform, key:g.key, current:g.current,
-          tasks:(g.tasks||[]).filter(x=>x.state===want)}))
-      : groups.map(g=>({name:g.name, platform:g.platform, key:g.key, current:g.current,
-          tasks:(g.tasks||[]).filter(x=>x.state!=='ignored')}));
-    /* 正在刷的课程排在最前：之前按 tasks.json 原顺序，经常先出现上一门的尾巴，
-       当前课被挤到中间，还得自己往下翻。 */
-    shown.sort((a, b)=>(b.current ? 1 : 0) - (a.current ? 1 : 0));
-    const nShown = shown.flatMap(g=>g.tasks||[]).length;
-    if (!want){
-      /* 这行只放「规模 + 进度」：门课数、完成/总数。
-         下面那排筛选按钮已经写着「全部 533 / 要人工 17 / 失败 2 / 已忽略 5」，
-         同样三个数字在这行再念一遍，整块区域就又挤又吵（2026-10-29）。
-         要人工在筛选条上是橙色的、能点，比这里一串灰字有用。 */
-      $('#dLead').textContent = MODE==='live'
-        ? (cDone ? (groups.length + ' 门课 · 完成 ' + cDone + ' / ' + real.length)
-                 : (groups.length + ' 门课 · ' + real.length + ' 个任务'))
-        : '点小节名看状态 · 要人工的标橙，条数看下面筛选条';
-    } else {
-      $('#dLead').textContent = '只看' + (want==='manual' ? '要人工' : want==='fail' ? '失败' : '已忽略') +
-        ' · ' + nShown + ' 项 / 共 ' + real.length + ' 项';
-    }
-    shown.filter(g=>(g.tasks||[]).length).forEach(g=>{
-      /* 课程标题行:平台保持自己的颜色,后面跟描述“已完成 x / 共 y” */
-      const P = Object.entries(PLATS).find(([,p])=>p.name===g.platform);
-      const col = (P && !P[1].planned) ? P[1].color : 'var(--fg-3)';
-      const hd = document.createElement('li');
-      hd.className = 'row ghost grphd';
-      hd.innerHTML =
-        '<span class="pn"><i></i><span class="gn"></span></span><span class="gc"></span>';
-      const i = hd.querySelector('.pn i');
-      i.style.background = col;
-      const gn = hd.querySelector('.gn');
-      gn.textContent = groupNameOf(g);
-      const gd = (g.tasks||[]).filter(x=>x.state==='done').length;
-      const gt = g.tasks.length;
-      hd.querySelector('.gc').textContent =
-        gd + '/' + gt + ' 完成' +
-        (g.current && g.tasks.some(x=>x.state==='in_progress') ? ' · 现在刷 ' + g.current : '');
-      ul.appendChild(hd);
-      /* 任务清单里同样按 1.x / 2.x 分章；默认展开，点章节头可收起 */
-      const tOwner = 't:' + String(g.key || g.name || '');
-      const _tChMap = new Map();
-      g.tasks.forEach(x=>{
-        const ch = chapOf(x.name);
-        if (!_tChMap.has(ch)) _tChMap.set(ch, {ch, rows: [], names: new Set()});
-        const grp = _tChMap.get(ch);
-        if (x.name && grp.names.has(x.name)) return;
-        if (x.name) grp.names.add(x.name);
-        grp.rows.push(x);
-      });
-      const tchaps = [..._tChMap.values()];
-      tchaps.sort((a, b)=>{
-        const av = a.ch === '' ? 1e9 : parseInt(a.ch, 10);
-        const bv = b.ch === '' ? 1e9 : parseInt(b.ch, 10);
-        return av - bv;
-      });
-      tchaps.forEach(chp=>{
-        const doneN = chp.rows.filter(x=>x.state==='done').length;
-        const manualN = chp.rows.filter(x=>x.state==='manual').length;
-        const failN = chp.rows.filter(x=>x.state==='failed').length;
-        const allDone = chp.rows.length > 0 && doneN === chp.rows.length;
-        const hasNow = chp.rows.some(x=>x.state==='in_progress');
-        const curChT = chapOf(g.current || '');
-        /* 刷到哪里就展开哪里：默认只开当前章（筛选时要人工/失败时全开，方便一次看完） */
-        const defOpen = !!want || hasNow || (!!curChT && chp.ch === curChT);
-        const h = chapHeadEl(tOwner, chp.ch, doneN, chp.rows.length, defOpen,
-          hasNow ? '现在刷到这里' : '', '项',
-          {allDone, manual: manualN, failed: failN});
-        ul.appendChild(h.li);
-        if (!h.open) return;
-        chp.rows.forEach(x=>{
-          let w = {done:['已完成','done'], in_progress:['执行中','running'], pending:['待执行',''],
-                     manual:['要人工','manual'], failed:['失败','err'],
-                     ignored:['已忽略','']}[x.state] || ['待执行',''];
-          const li = document.createElement('li');
-          li.className = 'row';
-          li.dataset.chap = chp.ch;
-          const nowRow = (g.current && x.name === g.current)
-            || (!g.current && x.state === 'in_progress');
-          if (nowRow){
-            li.classList.add('now-row');
-            if (!['done','manual','failed'].includes(x.state)) w = ['执行中','running'];
-          }
-          /* 要人工的测验/作业，右侧给一个「打开」：点了直接在浏览器里点开那一节 */
-          const canOpen = x.state === 'manual' && /测验|作业|考试/.test(x.name || '');
-          li.innerHTML =
-            '<div class="ico">'+svgOf(x.state==='done'?'done':(x.state==='in_progress'?'prog':'pend'))+'</div>' +
-            '<div class="txt"><div class="t1"></div>' + (x.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
-            '<div class="side">' + (canOpen?'<button class="topen" type="button">打开</button>':'') + '<span class="st"></span></div>';
-          li.querySelector('.t1').textContent = x.name;
-          if (x.reason) li.querySelector('.tval').textContent = x.reason;
-          li.querySelector('.st').textContent = w[0];
-          li.querySelector('.st').className = 'st ' + w[1];
-          if (canOpen){
-            const ob = li.querySelector('.topen');
-            ob.onclick = (ev)=>{ ev.stopPropagation(); openQuizItem(x.name, ob); };
-          }
-          ul.appendChild(li);
-        });
-      });
-    });
-    if (want && !nShown){
-      const li = document.createElement('li');
-      li.className = 'row ghost';
-      li.textContent = want==='manual' ? '没有要人工的 · 都在自动跑'
-        : want==='fail' ? '没有失败的 · 顺畅' : '没有已忽略的残留';
-      ul.appendChild(li);
-    }
-    $('#dFoot').hidden = true;
-  } else if (dTab === 'logs'){
+  else if (dTab === 'logs'){
     $('#dLead').textContent = '驱动动作 · 被平台拦的记录也在这里 · 完整长日志点下面按钮';
     /* 拦截记录和驱动动作同级同卡片：统一换成时间戳排序，新在上 */
     const evs = (S.s.events||[]).map(e=>{
@@ -4076,7 +4052,7 @@ function renderDetail(){
   }
   /* 统一按“当前真正画出来的那一行”定位：
      不再依赖分组里有没有 current 字段，数据晚到、切页签都能补上。 */
-  if (dTab === 'tasks' || dTab === 'course') jumpListToNow();
+  if (dTab === 'courses') jumpListToNow();
   renderTF(S);
   requestAnimationFrame(()=>markScroll(ul));
 }
@@ -4142,48 +4118,26 @@ function taskGroupsOf(st){
   });
   return out;
 }
+/* 课程页的过滤小条：全部 / 要人工 / 失败 / 已忽略 + 展开/收起。
+   以前「任务」页才有这条，课程页只能一门一门点进去看；合并后它是课程页的一部分。
+   垃圾判定/去重在驱动那边做完（数据只有一处真相），这里只负责显示。 */
 function renderTF(S){
   const bar = $('#tFilters');
-  if (dTab !== 'tasks'){ bar.hidden = true; bar.dataset.sig = ''; return; }
-  const groups = taskGroupsOf(S.s);
-  const all = groups.flatMap(g=>g.tasks||[]);
-  const real = all.filter(x=>x.state!=='ignored');
-  const cMan = real.filter(x=>x.state==='manual').length;
-  const cFail = real.filter(x=>x.state==='failed').length;
-  const cJunk = all.filter(x=>x.state==='ignored').length;
-  const items = [['all','全部',real.length]];
+  if (dTab !== 'courses'){ bar.hidden = true; bar.dataset.sig = ''; return; }
+  const stat = COURSES.map(c=>statOfCourse(c));
+  const cMan = stat.reduce((n,s)=>n+s.manual, 0);
+  const cFail = stat.reduce((n,s)=>n+s.failed, 0);
+  const cJunk = stat.reduce((n,s)=>n+s.ignored, 0);
+  const cAll = stat.reduce((n,s)=>n+(s.total||0), 0);
+  const items = [['all','全部',cAll]];
   if (cMan) items.push(['manual','要人工',cMan]);
   if (cFail) items.push(['fail','失败',cFail]);
   if (cJunk) items.push(['junk','已忽略',cJunk]);
-  const sig = 'tf|' + tFilter + '|' + tGCourse + '|' +
-    items.map(i=>i[0]+i[2]).join(',') + '|' + groups.map(g=>String(g.key||'')).join(',');
+  const sig = 'tf|c|' + tFilter + '|' + items.map(i=>i[0]+i[2]).join(',');
   if (bar.dataset.sig === sig) return;
   bar.dataset.sig = sig;
   bar.hidden = false;
   bar.innerHTML = '';
-  if (groups.length > 1){
-    const sel = document.createElement('select');
-    sel.title = '';
-    // 课程名来自平台页面采集（可能带 < > " 等字符），不能拼 innerHTML，
-    // 一律 createElement + textContent
-    const first = document.createElement('option');
-    first.value = 'all'; first.textContent = '全部课程';
-    sel.appendChild(first);
-    groups.forEach(g=>{
-      const o = document.createElement('option');
-      o.value = String(g.key||'');
-      o.textContent = groupNameOf(g);
-      sel.appendChild(o);
-    });
-    sel.value = tGCourse;
-    if (sel.value !== tGCourse) sel.value = 'all';
-    sel.onchange = ()=>{
-      if (sel.value === tGCourse) return;
-      tGCourse = sel.value;
-      renderDetail();
-    };
-    bar.appendChild(sel);
-  }
   items.forEach(([key,label,n])=>{
     const b = document.createElement('button');
     b.className = tFilter===key ? 'on' : '';
@@ -4192,17 +4146,34 @@ function renderTF(S){
     b.onclick = ()=>{
       if (tFilter === key) return;
       tFilter = key;
+      detailJumped = '';
       renderDetail();
     };
     bar.appendChild(b);
   });
+  /* 展开/收起全部：533 项逐门点开太累，给一个总的 */
+  const exp = document.createElement('button');
+  exp.className = 'tf-allbtn';
+  exp.textContent = '展开全部';
+  exp.onclick = ()=>{
+    COURSES.forEach(c=>cTouched.set(String(c.id || c.name), true));
+    detailJumped = '';
+    renderDetail();
+  };
+  const col = document.createElement('button');
+  col.className = 'tf-allbtn';
+  col.textContent = '收起全部';
+  col.onclick = ()=>{
+    COURSES.forEach(c=>cTouched.set(String(c.id || c.name), false));
+    detailJumped = '';
+    renderDetail();
+  };
+  bar.appendChild(exp); bar.appendChild(col);
 }
 function syncTabOn(){
-  /* 「单课详情」视觉上仍归在「课程」页签下 */
-  const active = (dTab === 'course') ? 'courses' : dTab;
   [...$('#dtabs').children].forEach(x=>{
     if (!x.dataset || !x.dataset.dt) return;
-    x.classList.toggle('on', x.dataset.dt===active);
+    x.classList.toggle('on', x.dataset.dt===dTab);
   });
 }
 /* 页签滑块：按可见按钮算位置和宽度 */
@@ -4215,8 +4186,7 @@ function syncTabIndicator(){
   if (!bar || !ind) return;
   const btns = visibleTabButtons();
   if (!btns.length){ ind.style.opacity = '0'; return; }
-  const active = (dTab === 'course') ? 'courses' : dTab;
-  const hit = btns.find(b=>b.dataset.dt===active);
+  const hit = btns.find(b=>b.dataset.dt===dTab);
   /* 找不到对应页签时不显示滑块，不贴到别的按钮上 */
   if (!hit){ ind.style.opacity = '0'; return; }
   /* 滑块和文字高亮必须同一个来源。原来 HTML 里「课程」写死 class="on"，
@@ -4250,24 +4220,25 @@ function animTabList(dir){
 }
 function tabPosOf(t){
   const btns = visibleTabButtons();
-  const active = (t === 'course') ? 'courses' : t;
-  return btns.findIndex(b=>b.dataset.dt===active);
+  return btns.findIndex(b=>b.dataset.dt===t);
 }
 function setDT(t){
-  /* 「风险」已并入「日志」：任何残留调用（旧代码 / 书签）都安全落到日志 */
+  /* 「风险」已并入「日志」、「任务」已并入「课程」：
+     任何残留调用（旧代码 / 书签）都安全落到合并后的那个页签 */
   if (t === 'risk') t = 'logs';
+  if (t === 'tasks' || t === 'course') t = 'courses';
   const oldPos = tabPosOf(dTab);
-  dTab = t; selCourse = null;
-  /* 每次切到任务/课程详情都重新定位到当前进度；用户自己滚过也不会被后续轮询拽走 */
+  dTab = t;
+  /* 每次切到课程页都重新定位到当前进度；用户自己滚过也不会被后续轮询拽走 */
   detailJumped = '';
   syncTabOn();
   renderDetail();
   /* renderDetail 内容没变时会提前返回，这里再兜一次，保证切页签一定定位 */
-  if (t === 'tasks' || t === 'course') jumpListToNow();
+  if (t === 'courses') jumpListToNow();
   const newPos = tabPosOf(t);
   animTabList(oldPos >= 0 && newPos >= 0 && newPos < oldPos ? 'back' : '');
   const dl = $('#dList');
-  if (dl && t !== 'tasks' && t !== 'course') dl.scrollTop = 0;
+  if (dl && t !== 'courses') dl.scrollTop = 0;
   syncTabIndicator();
   /* 切进讨论页就刷一次执行流水（渲染函数在讨论那段的闭包里，用事件解耦） */
   if (t === 'discuss') document.dispatchEvent(new CustomEvent('discuss:open'));
@@ -4275,19 +4246,34 @@ function setDT(t){
 function findRunningCourse(){
   return COURSES.find(c=>c.plat === cur && c.name === RUNNING_COURSE[cur]) || null;
 }
+/* 从侧栏点某门课：切到课程页、展开它、滚到它。
+   以前这里是打开「单课详情」整页替换列表，回来还得找面包屑。 */
+function focusCourse(x){
+  const cid = String(x.id || x.name);
+  focusCid = cid;
+  tFilter = 'all';
+  cTouched.set(cid, true);
+  if (dTab !== 'courses'){
+    dTab = 'courses';
+    syncTabOn();
+  }
+  detailJumped = '';
+  renderDetail();
+  syncTabIndicator();
+  requestAnimationFrame(()=>{
+    const li = [...document.querySelectorAll('#dList .crow')]
+      .find(el=>el.dataset.cid === cid);
+    if (li) li.scrollIntoView({block:'start', behavior:'smooth'});
+  });
+}
 $('#dtabs').addEventListener('click',e=>{
   const b = e.target.closest('button[data-dt]');
   if(!b) return;
-  /* 「课程」页签永远＝全部课程列表。
-     以前宽屏点它会跳单课详情，同一个页签两套内容（用户原话「两个显示版本」），
-     而且宽屏把「← 返回全部课程」藏了，进去就出不来。
-     看小节请点列表里的课程名，顶部面包屑负责带回来。 */
+  /* 一个页签一套内容：课程页永远＝课程列表，展开就在原地展开 */
   setDT(b.dataset.dt);
 });
-const _crumbBack = $('#dCrumbBack');
-if (_crumbBack) _crumbBack.onclick = ()=>setDT('courses');
 
-/* 任务页点「打开」：让浏览器自己点开那一节，然后切到答题页签 */
+/* 展开层点「打开」：让浏览器自己点开那一节，然后切到答题页签 */
 async function openQuizItem(name, btn){
   if (!btn) return;
   const old = btn.textContent;
@@ -4454,7 +4440,7 @@ async function openQuizItem(name, btn){
     autoGrow();
     updateAnsMeta();
   };
-  /* 整块复位：换到另一套题（从任务页点「打开」）时用，避免上一套的
+  /* 整块复位：换到另一套题（从展开层点「打开」）时用，避免上一套的
      「已填 16/18」和逐题结果挂在新题上，让人以为已经填好了（2026-10-29）。 */
   const resetFlow = ()=>{
     quizTotal = 0;
@@ -5159,7 +5145,7 @@ function applyDemo(k, sc){
   if (k) cur = k;
   if (sc !== undefined) scene = sc; else if (k) scene = 'normal';
   V = buildView(cur, scene);
-  dTab = 'courses'; selCourse = null;
+  dTab = 'courses'; tFilter = 'all';
   keepSave();
   renderPills(cur);
   renderScns();
@@ -5537,7 +5523,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.14.1';
+const VER = '1.15.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5584,7 +5570,7 @@ $('#btnLog').onclick = ()=>{
   if (MODE === 'live') window.open('/driver.log', '_blank');
   else toast('演示版：真实版本会打开 driver.log 的完整滚动日志');
 };
-$('#alertJump').onclick = ()=>setDT('tasks');
+$('#alertJump').onclick = ()=>{ tFilter='manual'; setDT('courses'); };
 
 /* ---------- 键盘：空格 = 暂停 / 继续 ---------- */
 addEventListener('keydown',e=>{
@@ -6063,11 +6049,6 @@ async function liveLoop(){
   await loadSide();
   /* 读不到状态就别清列表：留着上一次的，比给一片空白强 */
   if (st) COURSES.splice(0, COURSES.length, ...liveCourses(st));
-  /* COURSES 每轮都是新对象：把选中的课重新指向新对象，否则右栏一直用旧数据（任务点/进度不更新） */
-  if (selCourse){
-    const fresh = COURSES.find(c=>String(c.id) === String(selCourse.id));
-    if (fresh) selCourse = fresh;
-  }
   V = {plat: cur, s: st || {running:false, needs_login:false, video:{exists:false},
     quiz:{active:false}, course:{}, session:{}, tasks:[], events:[], os:'macos'}};
 

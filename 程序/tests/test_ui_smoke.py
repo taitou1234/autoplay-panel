@@ -105,12 +105,35 @@ def main():
         check("课程表有数据", (ev("COURSES.length") or 0) > 0, ev("COURSES.length"))
 
         # 逐个页签
-        for tab, sel in (("courses", "#dList li.row"), ("tasks", "#dList li.row"),
-                         ("logs", "#dList li.row"), ("risk", "#riskBox")):
+        # 「任务」已并入「课程」（v1.15.0）：courses 展开后就是逐节任务清单，
+        # 单独 dTab='tasks' 不再有分支，这里一并去掉
+        for tab, sel in (("courses", "#dList li.row"), ("logs", "#dList li.row"),
+                         ("risk", "#riskBox")):
             n = ev("(function(){try{dTab=%r;renderDetail();renderRiskPane();"
                    "return document.querySelectorAll(%r).length}catch(e){return 'ERR:'+e.message}})()"
                    % (tab, sel))
             check("页签「%s」能渲染" % tab, isinstance(n, int) and n > 0, n)
+
+        # 课程页合并了任务：课程行展开后要有小节行，筛选「要人工」只剩命中项
+        ev("dTab='courses'; tFilter='all'; detailJumped=''; renderDetail(); 1")
+        time.sleep(0.5)
+        # 先全部收起，再点第一门（点标题是展开/收起切换，不能假设初始是收着的）
+        ev("cTouched.clear(); "
+           "COURSES.forEach(function(c){cTouched.set(String(c.id||c.name), false)}); "
+           "renderDetail(); 1")
+        time.sleep(0.4)
+        sub = ev("(function(){var c=document.querySelector('#dList .crow');"
+                 "if(!c) return 'no-course'; c.click();"
+                 "return document.querySelectorAll('#dList .crow-sub').length})()")
+        check("课程行能展开出小节", isinstance(sub, int) and sub > 0, sub)
+        man = ev("(function(){var b=[].slice.call(document.querySelectorAll('#tFilters button'))"
+                 ".filter(function(x){return x.textContent.indexOf('要人工')===0})[0];"
+                 "if(!b) return 'no-btn'; b.click();"
+                 "var st=[].slice.call(document.querySelectorAll('#dList .crow-sub .st'));"
+                 "if(!st.length) return 'no-row';"
+                 "return st.every(function(x){return x.textContent==='要人工'})})()")
+        check("筛选「要人工」只剩要人工的行", man is True, man)
+        ev("tFilter='all'; cTouched.clear(); renderDetail(); 1")
 
         # 设置弹层：打开 → 点倍速 → 关掉（不点保存，不动真配置）
         ok = ev("(function(){try{document.querySelector('#btnSet').click();"
@@ -120,12 +143,7 @@ def main():
                 "return open && document.querySelector('#sDlg').hidden?'ok':'bad'}catch(e){return 'ERR:'+e.message}})()")
         check("设置弹层能开能关", ok == "ok", ok)
 
-        # 窄屏 / 宽屏重排（fitWorkspace 的两条分支）
-        c.call("Emulation.setDeviceMetricsOverride",
-               {"width": 760, "height": 700, "deviceScaleFactor": 1, "mobile": False})
-        time.sleep(0.6)
-        narrow = ev("document.documentElement.style.getPropertyValue('--ws-h')")
-        check("窄屏不锁高度", narrow in ("", None), repr(narrow))
+        # 宽屏重排（纯电脑端：760/390 那两条移动端断言已随 v1.14.1 方向调整删除）
         c.call("Emulation.setDeviceMetricsOverride",
                {"width": 1600, "height": 950, "deviceScaleFactor": 1, "mobile": False})
         time.sleep(0.8)
@@ -188,16 +206,7 @@ def main():
         check("只读成绩失败也有说明", "连不上调试浏览器" in gtxt, gtxt[:60])
         ev("window.fetch=window.__of; 1")
 
-        # 390px（手机宽度）下两块不横向溢出
-        c.call("Emulation.setDeviceMetricsOverride",
-               {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True})
-        time.sleep(0.8)
-        over = ev("(function(){var d=document.documentElement;"
-                  "var boxes=['#dsGradeBox','#dsRunBox'].map(function(s){"
-                  "var e=document.querySelector(s); return e? e.scrollWidth-e.clientWidth : 0});"
-                  "return {page: d.scrollWidth-d.clientWidth, box: Math.max.apply(null,boxes)}})()")
-        check("390px 下成绩/流水不横向溢出",
-              isinstance(over, dict) and over.get("page", 99) <= 1 and over.get("box", 99) <= 1, over)
+        # 纯电脑端：不再测 390px 手机视口（v1.14.1 起本项目不做移动端）
         c.call("Emulation.clearDeviceMetricsOverride")
         time.sleep(0.4)
 
