@@ -1756,6 +1756,13 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
         write_state(phase="error", stage="to_full", msg=str(e)[:300])
         log("[刷满] 出错：%s" % str(e)[:200])
     finally:
+        # 「按成绩刷满」中途会重读成绩校准单条分值，缓存里的旧数已经对不上了；
+        # 这条路径不做推算，直接清掉，下次启动重读一次（准确优先）。
+        if out.get("posted"):
+            try:
+                grades.cache_clear()
+            except Exception:
+                pass
         if should_resume(prev, "submitted"):
             resume_control()
     return out

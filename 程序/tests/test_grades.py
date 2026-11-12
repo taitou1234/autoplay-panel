@@ -112,6 +112,30 @@ def main():
     ck("正文每门课一行", body.count("\n") == 1, body)
     ck("没名字的课用 ID 兜底", "1249260683" in body, body)
 
+    # 10. 发完一轮：缓存按已发条数往前推，下一轮不用重读
+    grades.cache_clear()
+    import time as _t
+    base = _t.time() - 100
+    with grades._CACHE_LOCK:
+        grades._CACHE[None] = {
+            "ts": base, "read_at": base, "advanced": False,
+            "rows": [{"course_id": "1206288713", "course": "Java",
+                      "total": 0, "items": [],
+                      "discuss": grades.plan_discuss(
+                          "1206288713", item(5, 20, 2), conf, {})}]}
+    n = grades.cache_advance([{"course_id": "1206288713", "posted": 2,
+                               "done": 4, "per_post": 10}])
+    p6 = grades._CACHE[None]["rows"][0]["discuss"]
+    ck("缓存按已发 2 条推进到 40 分",
+       (n, p6["done"], p6["score"]) == (1, 4, 40.0),
+       (n, p6["done"], p6["score"]))
+    ck("推进后差额 8→6 条", (p6["need_posts"], p6["target_posts"]) == (6, 6),
+       (p6["need_posts"], p6["target_posts"]))
+    ck("推算过的缓存有标记", grades.cache_advanced() is True)
+    ck("推算不篡改「真读」时间（仍约 100 秒前）",
+       99 < (grades.cache_age() or 0) < 103, grades.cache_age())
+    grades.cache_clear()
+
     print("\n".join(LINES))
     print("\n结果：%s" % ("全部通过（%d 项）" % len(LINES) if not FAILS[0]
                         else "失败 %d 项" % FAILS[0]))

@@ -46,16 +46,95 @@ def _cache_key(ids):
 
 
 def cache_age(ids=None):
-    """缓存里这份成绩是多少秒前抓的；没有缓存返回 None。"""
+    """缓存里这份成绩是多少秒前真正从成绩页读的；没有缓存返回 None。
+
+    注意算的是「真读」的时间，不是「最近一次更新」的时间：
+    发完帖后我们会按已发条数把缓存往前推（cache_advance），那份数据
+    最久只能信 grades_reuse_sec；到点必须重读一次把偏差纠回来。
+    """
     with _CACHE_LOCK:
         c = _CACHE.get(_cache_key(ids))
-    return (time.time() - c["ts"]) if c else None
+        if not c:
+            return None
+        return time.time() - float(c.get("read_at") or c.get("ts") or 0)
 
 
 def cache_clear():
     """成绩变了（发过帖）就把缓存作废，别拿旧分数骗人。"""
     with _CACHE_LOCK:
         _CACHE.clear()
+
+
+def _recalc_plan(p):
+    """按缓存里的已发条数/累计分重算计划字段（不碰浏览器）。
+
+    只用于「发完帖把缓存往前推」：差额、还差几条、是否满分都跟着更新，
+    免得下一轮拿着上一轮的旧差额又多发一遍。
+    """
+    cap = float(p.get("cap") or 100)
+    weight = float(p.get("weight") or 0)
+    done = int(p.get("done") or 0)
+    score = min(cap, max(0.0, float(p.get("score") or 0)))
+    per = float(p.get("per_post") or 0) or 1.0
+    p["done"] = done
+    p["score"] = round(score, 2)
+    p["weighted"] = round(score / 100.0 * weight, 2)
+    p["weighted_max"] = round(cap / 100.0 * weight, 2)
+    left = max(0.0, cap - score)
+    p["left_score"] = round(left, 2)
+    p["need_posts"] = int(math.ceil(left / per))
+    p["full"] = left <= 0
+    part = int(p.get("participate_posts") or 5)
+    if p.get("policy") == "participate":
+        p["target_posts"] = max(0, min(p["need_posts"], part - done))
+    else:
+        limit = int(p.get("auto_full_limit") or 200)
+        p["target_posts"] = p["need_posts"]
+        if limit > 0 and p["target_posts"] > limit:
+            p["target_posts"] = limit
+    return p
+
+
+def cache_advance(courses):
+    """一轮发完，把缓存里的成绩按「已发条数」往前推（不发浏览器）。
+
+    这样下一轮启动可以接着用这份成绩，不用再花每门约 15 秒重读。
+    数字来源和看板进度条完全一致：本轮已确认提交的条数 × 单条分值。
+    最多信到 grades_reuse_sec（默认 15 分钟）为止，之后照旧真读一次。
+    """
+    bump = {}
+    for c in courses or []:
+        cid = str(c.get("course_id") or "")
+        if cid and int(c.get("posted") or 0) > 0:
+            bump[cid] = c
+    if not bump:
+        return 0
+    n = 0
+    with _CACHE_LOCK:
+        for entry in _CACHE.values():
+            for r in entry.get("rows") or []:
+                b = bump.get(str(r.get("course_id") or ""))
+                p = r.get("discuss")
+                if not b or not p:
+                    continue
+                posted = int(b.get("posted") or 0)
+                per = float(p.get("per_post") or 0)
+                # done 用本轮结束时的条数（done0 + 已发），比缓存里的旧值准
+                p["done"] = int(b.get("done") if b.get("done") is not None
+                                else (p.get("done") or 0))
+                p["score"] = round(float(p.get("score") or 0) + posted * per, 2)
+                _recalc_plan(p)
+                n += 1
+            entry["ts"] = time.time()          # 数据已经推到本轮结束
+            entry["advanced"] = True
+    return n
+
+
+def cache_advanced(ids=None):
+    """这份缓存是不是「按已发条数推过」的（界面上要说清楚，别冒充刚读的）。"""
+    with _CACHE_LOCK:
+        c = _CACHE.get(_cache_key(ids))
+    return bool(c and c.get("advanced"))
 
 
 # 课程名兜底：课程列表卡片的 innerText 前 40 字会带上「待完成作业: 5 待完成测验: 13」，
@@ -300,6 +379,7 @@ def plan_discuss(course_id, item, conf, hist=None):
         "policy": policy,
         "policy_auto": str(rule.get("policy") or "auto").lower() == "auto",
         "participate_posts": part,
+        "auto_full_limit": limit,
         "full": left_score <= 0,
     }
 
@@ -395,7 +475,9 @@ def all_courses(port=None, ids=None, max_age=None):
         # 那种「0 门课」要是被缓存住，后面十五分钟都会显示没课可发。
         if out:
             with _CACHE_LOCK:
-                _CACHE[key] = {"ts": time.time(), "rows": copy.deepcopy(out)}
+                now = time.time()
+                _CACHE[key] = {"ts": now, "read_at": now,
+                               "rows": copy.deepcopy(out), "advanced": False}
         return out
     finally:
         if back.startswith("http"):

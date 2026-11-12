@@ -333,7 +333,12 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
         courses = refresh_courses(port, only=only, max_age=reuse_sec)
         courses = order_courses(courses, order)
         d["refreshed_at"] = now_h()
-        src = ("复用 %d 秒前的成绩" % int(age0)) if reused else "成绩已重抓"
+        if reused:
+            src = "复用 %d 秒前读到的成绩" % int(age0)
+            if grades.cache_advanced(only):
+                src += "（已按上一轮发出条数更新）"
+        else:
+            src = "成绩已重抓"
         t = _write(d, courses, phase="running",
                    msg="%s：%d 门课，本轮共需发 %d 条（%s / %s）"
                        % (src, len(courses), total_of(courses)["need"],
@@ -467,7 +472,20 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
         discuss.log("[循环] 出错：%s" % str(e)[:200])
     finally:
         if out.get("posted"):
-            grades.cache_clear()     # 发过帖 = 分数变了，别让缓存继续冒充新数据
+            # 以前这里直接清空成绩缓存，下一轮就必定逐课重读（3 门课白等 45 秒）。
+            # 现在改成「按本轮确认发出的条数把缓存往前推」：数字和看板进度条同源，
+            # 下一轮可以直接复用；最多信 grades_reuse_sec（默认 15 分钟），
+            # 到点后照旧真读一次把偏差纠回来。
+            try:
+                n = grades.cache_advance(out.get("courses") or d.get("courses") or [])
+                if n:
+                    discuss.log("[成绩] 缓存已按本轮发出的 %d 条推进，下一轮不用重读"
+                                % out["posted"])
+                else:
+                    grades.cache_clear()
+            except Exception as e:
+                grades.cache_clear()
+                discuss.log("[成绩] 推进缓存失败，下次重读：%s" % str(e)[:80])
         if discuss.should_resume(prev, "submitted"):
             discuss.resume_control()
     return out
