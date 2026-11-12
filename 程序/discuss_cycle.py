@@ -332,7 +332,8 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
     try:
         courses = refresh_courses(port, only=only, max_age=reuse_sec)
         courses = order_courses(courses, order)
-        d["refreshed_at"] = now_h()
+        d["refreshed_at"] = now_h() if not reused else time.strftime(
+            "%Y-%m-%d %H:%M:%S", time.localtime(time.time() - float(age0 or 0)))
         if reused:
             src = "复用 %d 秒前读到的成绩" % int(age0)
             if grades.cache_advanced(only):
