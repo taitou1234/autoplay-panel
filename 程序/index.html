@@ -2029,6 +2029,22 @@ button:active:not(:disabled){transform:scale(.97)}
 @media (max-width:520px){
   .dtabs button{font-size:12px;padding:0 4px}
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   课程层级修正 v6 · 2026-11-12
+   「课程」页签以前在宽屏会跳单课详情，同一个页签两套内容，且宽屏把返回行藏了。
+   现在页签永远＝全部课程，点课名进单课，顶部面包屑显示层级并负责返回。
+   ══════════════════════════════════════════════════════════════════════ */
+.crumb{display:flex;align-items:center;gap:10px;min-width:0;
+  margin-top:10px;padding:6px 8px;border-radius:var(--r-ctl);
+  background:var(--row);font-size:var(--fs-sm);line-height:1.5}
+.crumb[hidden]{display:none}
+.crumb button{flex:none;color:var(--fg-2);font-size:var(--fs-sm);
+  padding:4px 8px;border-radius:var(--r-ctl);background:transparent;min-height:28px}
+.crumb button:hover{background:rgba(255,255,255,.06);color:var(--fg)}
+html[data-theme="light"] .crumb button:hover{background:rgba(16,19,23,.06)}
+.crumb span{min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;color:var(--fg);font-weight:600}
 </style>
 </head>
 <body data-boot>
@@ -2037,7 +2053,7 @@ button:active:not(:disabled){transform:scale(.97)}
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.13.5</span>
+    <span class="ver" id="verTag" title="版本">v1.13.6</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2134,6 +2150,11 @@ button:active:not(:disabled){transform:scale(.97)}
         <!-- 日志含风险：拦截明细本来就在时间轴里，单独一个页签是重复；角标仍亮被拦次数 -->
         <button data-dt="logs">日志<span class="bdg" id="rBdg" hidden>0</span></button>
       </nav>
+      <!-- 单课详情的上一层：宽屏也能一句话回到全部课程 -->
+      <div class="crumb" id="dCrumb" hidden>
+        <button type="button" id="dCrumbBack">← 全部课程</button>
+        <span id="dCrumbName"></span>
+      </div>
       <p class="dlead" id="dLead">—</p>
       <nav class="tfbar" id="tFilters" hidden></nav>
       <!-- 日志页顶部：被拦记录概览。原来单独占一个「风险」页签，
@@ -3670,6 +3691,14 @@ function renderDetail(){
   $('#dLead').hidden = inQuiz || inDiscuss;
   /* 「查看运行日志」只属于日志页：以前课程/任务页也会露一条，点了却跳去日志 */
   $('#dFoot').hidden = inQuiz || inDiscuss || dTab !== 'logs';
+  /* 单课详情是「课程」页签的下一层，用面包屑说清在哪、怎么回去 */
+  const crumb = $('#dCrumb');
+  if (crumb){
+    const inCourse = dTab === 'course' && !!selCourse;
+    crumb.hidden = !inCourse;
+    const cn = $('#dCrumbName');
+    if (cn) cn.textContent = inCourse ? (selCourse.name || '') : '';
+  }
   /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
   let sig = 'd|' + dTab + (dTab === 'tasks' ? '/' + tFilter + '/' + tGCourse : '');
   if (dTab === 'courses'){
@@ -3769,7 +3798,7 @@ function renderDetail(){
           : (MODE==='live'
               ? (c.done ? '已刷完 ' + c.done + ' 节' : '还没开始刷')
               : '未接入'));
-    $('#dLead').textContent = c.name + ' · ' + ptTxt +
+    $('#dLead').textContent = ptTxt +
       (c.total ? ' · 点小节名看状态' : '');
     const back = document.createElement('li');
     back.className = 'row ghost back-row';
@@ -4203,14 +4232,14 @@ function findRunningCourse(){
 $('#dtabs').addEventListener('click',e=>{
   const b = e.target.closest('button[data-dt]');
   if(!b) return;
-  /* 宽屏左侧已经有完整课程导航：点「课程」页签＝看当前课的小节（不再重复列一遍课） */
-  if (b.dataset.dt === 'courses' && innerWidth >= 900){
-    const x = selCourse || findRunningCourse() || COURSES[0];
-    if (x) openCourse(x);
-    return;
-  }
+  /* 「课程」页签永远＝全部课程列表。
+     以前宽屏点它会跳单课详情，同一个页签两套内容（用户原话「两个显示版本」），
+     而且宽屏把「← 返回全部课程」藏了，进去就出不来。
+     看小节请点列表里的课程名，顶部面包屑负责带回来。 */
   setDT(b.dataset.dt);
 });
+const _crumbBack = $('#dCrumbBack');
+if (_crumbBack) _crumbBack.onclick = ()=>setDT('courses');
 
 /* 任务页点「打开」：让浏览器自己点开那一节，然后切到答题页签 */
 async function openQuizItem(name, btn){
@@ -5373,7 +5402,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.13.5';
+const VER = '1.13.6';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
