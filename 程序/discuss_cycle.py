@@ -281,6 +281,12 @@ def pass_picks(items, direction, sent=None, max_times=0, gap=0, now=None,
     返回 [(条目, 该条在方向列表中的 1-based 位置, 列表总条数)]。
     """
     ordered = sort_items(items, direction)
+    if sent:
+        # 先发没回过的（2026-11-12 晚，用户：「每次开始重新刷都会把以前刷过的
+        # 再过一遍」）。按「已回次数」升序排在最前，次数相同的保持时间方向不变
+        # （sort 是稳定的）。这样新一轮先去把 0 次的帖清掉，全清完才回头重复，
+        # 而不是新旧混着洗一遍。
+        ordered.sort(key=lambda x: sent.get(x.get("href") or "", (0, 0.0))[0])
     total = len(ordered)
     by_board = {}
     for x in ordered:

@@ -107,20 +107,20 @@ def main():
 
     sk = []
     got = dc.pass_picks(items(), "new_first",
-                        sent={"#/d/1": (2, now - 60)}, max_times=2, gap=0,
+                        sent={"#/d/6": (2, now - 60)}, max_times=2, gap=0,
                         now=now, skip=sk)
-    ck("发满 2 次的帖不再被选中", all(x[0]["href"] != "#/d/1" for x in got),
+    ck("发满 2 次的帖不再被选中", all(x[0]["href"] != "#/d/6" for x in got),
        str([x[0]["href"] for x in got]))
     ck("被跳过的帖记进 skip 且写明原因",
-       any(x["href"] == "#/d/1" and "2" in x["why"] for x in sk), str(sk))
+       any(x["href"] == "#/d/6" and "2" in x["why"] for x in sk), str(sk))
 
     got_gap = dc.pass_picks(items(), "new_first",
-                            sent={"#/d/1": (1, now - 60)}, max_times=2, gap=900, now=now)
-    ck("离上次不足 15 分钟也跳过", all(x[0]["href"] != "#/d/1" for x in got_gap))
+                            sent={"#/d/6": (1, now - 60)}, max_times=2, gap=900, now=now)
+    ck("离上次不足 15 分钟也跳过", all(x[0]["href"] != "#/d/6" for x in got_gap))
 
     got_ok = dc.pass_picks(items(), "new_first",
-                           sent={"#/d/1": (1, now - 1200)}, max_times=2, gap=900, now=now)
-    ck("超过 15 分钟可以再发", any(x[0]["href"] == "#/d/1" for x in got_ok))
+                           sent={"#/d/6": (1, now - 1200)}, max_times=2, gap=900, now=now)
+    ck("超过 15 分钟可以再发", any(x[0]["href"] == "#/d/6" for x in got_ok))
 
     ck("不传 sent 时行为与旧版一致（不限制重复）",
        len(dc.pass_picks(items(), "new_first")) == len(p1))
@@ -139,6 +139,16 @@ def main():
        dc.repeat_cap(0, 20, 0, hi=6) == 1)
     ck("per_pass 传 0 时不炸（按 1 算，再栽到 hi）",
        dc.repeat_cap(0, 0, 50, hi=6) == 6)
+
+    # 优先发没回过的：回过 1 次的帖要排到队尾，不能挡住新帖
+    a2 = dc.pass_picks(items(), "old_first")
+    b2 = dc.pass_picks(items(), "old_first", sent={"#/d/6": (1, 0)},
+                       max_times=6, gap=0, now=now)
+    ck("old_first 下回过的 #/d/6 本来排第一", a2[0][0]["href"] == "#/d/6",
+       str([x[0]["href"] for x in a2]))
+    ck("带上历史后 #/d/6 被排到后面（先发没回过的）",
+       b2[0][0]["href"] != "#/d/6" and b2[-1][0]["href"] == "#/d/6",
+       str([x[0]["href"] for x in b2]))
 
     ck("换方向函数正确", dc.flip("new_first") == "old_first" and
        dc.flip("old_first") == "new_first")
