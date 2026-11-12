@@ -2008,6 +2008,27 @@ button:active:not(:disabled){transform:scale(.97)}
     -webkit-mask-image:none;mask-image:none;
   }
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   页签合并 + 课程/任务优化 v5 · 2026-11-12
+   日志与风险合成一页：风险卡从「独立页签」变成日志时间轴上方的概览，
+   角标仍挂在同一处。课程页课名不再一刀切，任务页导语不再重复数数字。
+   ══════════════════════════════════════════════════════════════════════ */
+/* 风险概览只占自己内容高度，不撑满、不内部滚动 */
+#riskPane{flex:none;max-height:none;overflow:visible;margin:0 0 10px;padding:0}
+/* 卡里那条小时间线和下面的主时间轴是同两三条拦截记录，只留一处。
+   概览卡负责「共几次 / 间隔 / 趋势」，明细交给带颜色分级的主时间轴。 */
+#riskPane .rb-tl{display:none}
+/* 课程名最长到「2026-2027-1 中华民族共同体概论」，390 宽单行要截掉一半；
+   给两行，保留完整课名。其它页签的 .t1 不受影响（只有课程行带 .crow）。 */
+#dList .row.crow .t1{
+  white-space:normal;display:-webkit-box;-webkit-line-clamp:2;
+  -webkit-box-orient:vertical;overflow:hidden;line-height:1.35;
+}
+/* 6 个页签变 5 个，窄屏每个按钮的字可以回到 12px 并留一点内边距 */
+@media (max-width:520px){
+  .dtabs button{font-size:12px;padding:0 4px}
+}
 </style>
 </head>
 <body data-boot>
@@ -2016,7 +2037,7 @@ button:active:not(:disabled){transform:scale(.97)}
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.13.4</span>
+    <span class="ver" id="verTag" title="版本">v1.13.5</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2110,17 +2131,17 @@ button:active:not(:disabled){transform:scale(.97)}
         <button data-dt="tasks">任务<span class="bdg" id="tBdg" hidden>0</span></button>
         <button data-dt="quiz">答题</button>
         <button data-dt="discuss">讨论</button>
-        <button data-dt="logs">日志</button>
-        <!-- 风险检测：跟课程/任务/日志同一级的页签，被拦过角标才亮 -->
-        <button data-dt="risk">风险<span class="bdg" id="rBdg" hidden>0</span></button>
+        <!-- 日志含风险：拦截明细本来就在时间轴里，单独一个页签是重复；角标仍亮被拦次数 -->
+        <button data-dt="logs">日志<span class="bdg" id="rBdg" hidden>0</span></button>
       </nav>
       <p class="dlead" id="dLead">—</p>
       <nav class="tfbar" id="tFilters" hidden></nav>
-      <ul class="drows" id="dList"><li class="row ghost">等待数据…</li></ul>
-      <!-- 风险页签的内容：一张被拦记录卡（同弹层一张卡的口径） -->
+      <!-- 日志页顶部：被拦记录概览。原来单独占一个「风险」页签，
+           但拦截明细本来就在下面这条时间轴里，两处重复，合并进来。 -->
       <div class="riskpane" id="riskPane" hidden>
         <div class="rbox" id="riskBox"></div>
       </div>
+      <ul class="drows" id="dList"><li class="row ghost">等待数据…</li></ul>
       <!-- 答题助手页签：抓题 → 复制给 DeepSeek → 答案贴回 → 填入（不碰提交） -->
       <div class="riskpane" id="quizPane" hidden>
         <div class="rbox qbox">
@@ -3638,16 +3659,17 @@ function chapHeadEl(ownerKey, ch, doneN, totalN, defOpen, extra, unit, flags){
 function renderDetail(){
   const ul = $('#dList');
   const S = V || DEMOS[cur];
-  /* 风险 / 答题 / 讨论三个页签都是「列表区让位给独立面板」 */
-  const inRisk = dTab === 'risk';
+  /* 答题 / 讨论是独立面板；日志 = 被拦概览 + 动作时间轴，同一页签 */
   const inQuiz = dTab === 'quiz';
   const inDiscuss = dTab === 'discuss';
-  $('#riskPane').hidden = !inRisk;
+  const riskTotal = (S.s.risk && S.s.risk.total) || 0;
+  $('#riskPane').hidden = dTab !== 'logs' || !(riskTotal > 0);
   $('#quizPane').hidden = !inQuiz;
   $('#discussPane').hidden = !inDiscuss;
-  $('#dList').hidden = inRisk || inQuiz || inDiscuss;
-  $('#dLead').hidden = inRisk || inQuiz || inDiscuss;
-  $('#dFoot').hidden = inRisk || inQuiz || inDiscuss;
+  $('#dList').hidden = inQuiz || inDiscuss;
+  $('#dLead').hidden = inQuiz || inDiscuss;
+  /* 「查看运行日志」只属于日志页：以前课程/任务页也会露一条，点了却跳去日志 */
+  $('#dFoot').hidden = inQuiz || inDiscuss || dTab !== 'logs';
   /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
   let sig = 'd|' + dTab + (dTab === 'tasks' ? '/' + tFilter + '/' + tGCourse : '');
   if (dTab === 'courses'){
@@ -3666,8 +3688,6 @@ function renderDetail(){
   } else if (dTab === 'logs'){
     sig += '|' + (S.s.events||[]).map(e=>(e.t||'')+(e.a||'')).join('¦') +
       '|' + JSON.stringify(S.s.risk || {});
-  } else if (dTab === 'risk'){
-    sig += '|' + JSON.stringify(S.s.risk || {});
   }
   if (ul.dataset.sig === sig) return;
   ul.dataset.sig = sig;
@@ -3682,7 +3702,7 @@ function renderDetail(){
       const CP = PLATS[x.plat];
       const isRunning = x.plat===cur && x.name===RUNNING_COURSE[cur];
       const li = document.createElement('li');
-      li.className = 'row';
+      li.className = 'row crow';
       li.style.cursor = 'pointer';
       li.innerHTML =
         '<div class="ico">'+svgOf('book')+'</div>' +
@@ -3856,7 +3876,7 @@ function renderDetail(){
       $('#dLead').textContent = MODE==='live'
         ? (cDone ? (groups.length + ' 门课 · 完成 ' + cDone + ' / ' + real.length)
                  : (groups.length + ' 门课 · ' + real.length + ' 个任务'))
-        : ('本章任务 ' + cDone + ' / ' + real.length + ' 完成 · 要人工 ' + cMan);
+        : '点小节名看状态 · 要人工的标橙，条数看下面筛选条';
     } else {
       $('#dLead').textContent = '只看' + (want==='manual' ? '要人工' : want==='fail' ? '失败' : '已忽略') +
         ' · ' + nShown + ' 项 / 共 ' + real.length + ' 项';
@@ -3950,7 +3970,7 @@ function renderDetail(){
     }
     $('#dFoot').hidden = true;
   } else if (dTab === 'logs'){
-    $('#dLead').textContent = '驱动最近动作 · 平台拦截 · 完整长日志点下面的「查看运行日志」';
+    $('#dLead').textContent = '驱动动作 · 被平台拦的记录也在这里 · 完整长日志点下面按钮';
     /* 拦截记录和驱动动作同级同卡片：统一换成时间戳排序，新在上 */
     const evs = (S.s.events||[]).map(e=>{
       const st = S.s.ts ? new Date(S.s.ts*1000) : new Date();
@@ -3978,10 +3998,6 @@ function renderDetail(){
       ul.appendChild(li);
     });
     $('#dFoot').hidden = false;
-  } else if (dTab === 'risk'){
-    /* 风险页签：不列日志行，卡在 #riskPane 里（renderRiskPane 装内容） */
-    $('#dLead').textContent = '被平台拦的记录 · 只记账不动刷课，完整明细在「日志」页';
-    $('#dFoot').hidden = true;
   }
   /* 统一按“当前真正画出来的那一行”定位：
      不再依赖分组里有没有 current 字段，数据晚到、切页签都能补上。 */
@@ -4163,6 +4179,8 @@ function tabPosOf(t){
   return btns.findIndex(b=>b.dataset.dt===active);
 }
 function setDT(t){
+  /* 「风险」已并入「日志」：任何残留调用（旧代码 / 书签）都安全落到日志 */
+  if (t === 'risk') t = 'logs';
   const oldPos = tabPosOf(dTab);
   dTab = t; selCourse = null;
   /* 每次切到任务/课程详情都重新定位到当前进度；用户自己滚过也不会被后续轮询拽走 */
@@ -5247,8 +5265,8 @@ function buildRiskHtml(r){
 }
 /* 一级风控一行：一条记录一行字，圆圆静静收尾，不跟黄条、大按钮抢脸。
    信息排布：上次几点（含你花了多久）→ 一共几次 → 平时多久拦一次 → 智能判断。 */
-/* 「风险」页签：角标亮"被拦几次"；内容区放一张被拦记录卡
-   （没拦过也放一张"一切都稳"的空态卡）。数据不变就不重画，
+/* 日志页顶部的被拦概览：角标亮"被拦几次"（现在挂在「日志」页签上）；
+   内容区放一张被拦记录卡。数据不变就不重画，
    免得页签每次刷新都把卡片滚动位置顶回去。 */
 function renderRiskPane(){
   const box = $('#riskBox');
@@ -5355,7 +5373,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.13.4';
+const VER = '1.13.5';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
