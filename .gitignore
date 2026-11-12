@@ -52,3 +52,7 @@ caffeinate.log
 程序/archive/
 程序/old*/
 程序/ui/probe*.html
+
+# 运行时数据：进度快照 / 成绩采样，不进仓库（回滚时别动用户数据）
+程序/discuss_progress.json
+程序/grades_hist.json
