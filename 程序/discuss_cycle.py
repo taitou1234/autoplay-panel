@@ -24,6 +24,81 @@ DIRECTION_LABEL = {"new_first": "新→旧", "old_first": "旧→新"}
 ORDER_LABEL = {"asc": "进度少的先", "desc": "进度多的先"}
 MAX_PASSES = 2
 
+# ---- 节奏与防刷屏（2026-11-12）--------------------------------------------
+# 判据从「发了多少条」改成「发得像不像人」。
+#
+# 正常的「高频」长这样：目标条数来自成绩页差额（有的课 100 条才满分），
+# 每条换一个学生/一个话题，邻居之间隔够平台冷却（默认 60 秒）。
+# 这种不管发 30 条还是 100 条，一律放行。
+#
+# 真异常只有三种，全部与条数无关：
+#   1) 节奏：10 分钟内发了 15 条以上 —— 平台每条要冷却几十秒，物理上做不到，
+#      说明冷却没生效（页面没提示 + 本地时间戳丢了）
+#   2) 复读：连续 3 条答案相似度 ≥ 0.90 —— 模型/脚本在复制同一段话
+#   3) 超量：本轮已发超过目标 120% —— 计数或循环出 bug
+PACE_WINDOW = 600        # 统计窗口（秒）
+PACE_MAX = 15            # 窗口内允许的条数上限
+ANSWER_SIM_MAX = 0.90    # 相邻答案相似度红线
+ANSWER_SIM_RUN = 3       # 连续几条太像就叫停
+OVER_TARGET_K = 1.2      # 超过目标多少倍停手
+
+
+def answer_sim(a, b):
+    """两个答案有多像（0~1）。字符级相似度够用，不引第三方库。"""
+    import difflib
+    a = (a or "").strip()
+    b = (b or "").strip()
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+class SpamGuard:
+    """边发边看：正常高频放行，真异常才叫停。
+
+    只用发帖时间和答案文本做判断，不抓页面、不算「应该发多少条」——
+    后者是成绩页的事（grades.plan_discuss），两边不掺和。
+    """
+
+    def __init__(self):
+        self.stamps = []       # 最近 PACE_WINDOW 内每条的发帖时间
+        self.last_answer = ""
+        self.last_href = ""
+        self.same_run = 0      # 连续相似条数
+
+    def note(self, answer, posted, target, href="", now=None):
+        """发完一条后调用。返回 (ok, reason)；ok=False 表示该停下整轮。
+
+        now 只给测试用（注入时间轴），正常调用留空取当前时间。
+        href 用来区分「换了话题」和「同一帖再发」：同一帖再发答案当然像，
+        那是第二轮反转方向造成的，不算复读；换了话题还几乎一样才可疑。
+        """
+        now = time.time() if now is None else float(now)
+        self.stamps.append(now)
+        self.stamps = [x for x in self.stamps if now - x <= PACE_WINDOW]
+        if len(self.stamps) > PACE_MAX:
+            return False, ("%d 分钟里发了 %d 条，超过平台冷却允许的上限"
+                           % (PACE_WINDOW // 60, len(self.stamps)))
+        if self.last_answer and href != self.last_href:
+            if answer_sim(self.last_answer, answer) >= ANSWER_SIM_MAX:
+                self.same_run += 1
+            else:
+                self.same_run = 0
+        else:
+            self.same_run = 0
+        self.last_answer = answer or self.last_answer
+        if href:
+            self.last_href = href
+        if self.same_run >= ANSWER_SIM_RUN - 1:
+            return False, ("连续 %d 条换了话题答案却几乎一样，先停下看看 DeepSeek 是不是在复读"
+                           % (self.same_run + 1))
+        if target and int(target * OVER_TARGET_K) < posted:
+            return False, ("已发 %d 条，超过本轮目标 %d 条的 120%%，停下防跑偏"
+                           % (posted, target))
+        return True, ""
+
 # 列表项：作者名在 .discuzData-item-name，时间在「最后更新：」后面。
 # 抓不到作者时给个占位，避免把无名帖全都当成同一个学生。
 _TOPIC_ITEMS_JS = r"""
@@ -268,8 +343,10 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                             cycle_total=t["need"], cycle_done=0)
         discuss.log("[循环] 第 %d 轮：%s" % (d["round"], d["msg"]))
 
+        guard = SpamGuard()
+        halt = {"why": ""}
         for c in courses:
-            if t["left"] <= 0 or stopped():
+            if halt["why"] or t["left"] <= 0 or stopped():
                 break
             if c["status"] != "待发表" or c["need"] <= 0:
                 continue
@@ -292,7 +369,7 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                 discuss.log("[循环] 课程%s 第 %d 轮方向 %s，可发 %d 条"
                             % (c["course_id"], pno, DIRECTION_LABEL[dir_now], len(picks)))
                 for it, idx, tot in picks:
-                    if t["left"] <= 0 or c["left"] <= 0 or stopped():
+                    if halt["why"] or t["left"] <= 0 or c["left"] <= 0 or stopped():
                         break
                     discuss.check_stop()
                     if on_step:
@@ -339,9 +416,15 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                                pct_after=c["pct"], total_posted=t["posted"],
                                total_left=t["left"])
                     discuss.run_log(**rec)
+                    ok_go, why = guard.note(rec["answer"], t["posted"], t["need"],
+                                            href=rec["href"])
+                    if not ok_go:
+                        halt["why"] = why
+                        discuss.log("[防刷屏] %s" % why)
+                        break
                     if c["left"] <= 0:
                         break
-                if t["left"] <= 0 or c["left"] <= 0 or stopped():
+                if halt["why"] or t["left"] <= 0 or c["left"] <= 0 or stopped():
                     break
             c["status"] = "已发满" if c["left"] <= 0 else "部分完成"
             _write(d, courses)
@@ -354,6 +437,9 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
         out["msg"] = ("第 %d 轮结束：已发 %d 条，总进度 %d%%，还剩 %d 条%s"
                       % (d["round"], t["posted"], t["pct"], t["left"],
                          "（你点了停止）" if out["stopped"] else ""))
+        if halt["why"]:
+            out["halt_reason"] = halt["why"]
+            out["msg"] += "；已自动停下：%s" % halt["why"]
         d["finished_at"] = now_h()
         _write(d, courses, phase="stopped" if out["stopped"] else "done", msg=out["msg"])
         discuss.write_state(phase="idle" if not out["stopped"] else "error",

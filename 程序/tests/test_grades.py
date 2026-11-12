@@ -50,12 +50,12 @@ def main():
     ck("讨论行累计分 4.00", d["by_name"]["讨论"]["score_v"] == 4.0)
     ck("总分读到 18.40", d["total"] == 18.40, d["total"])
 
-    # 2. 单条分值：1 分/条 + 满档要 96 条 → 自动降成参与档
+    # 2. 1 分/条、满档要 96 条 —— 2026-11-12 起照差额发（不再按条数降档）
     p = grades.plan_discuss("1249260683", item(10, 4, 4), conf, {})
     ck("1分/条识别为每条 1.0", p["per_post"] == 1.0, p["per_post"])
     ck("刷满还差 96 条", p["need_posts"] == 96, p["need_posts"])
-    ck("auto → 参与档", p["policy"] == "participate", p["policy"])
-    ck("参与档本轮只发 1 条（累计到 5）", p["target_posts"] == 1, p["target_posts"])
+    ck("auto → 满档（条数多不算刷屏）", p["policy"] == "full", p["policy"])
+    ck("目标 = 差额 96 条", p["target_posts"] == 96, p["target_posts"])
     ck("加权 0.40 / 满分 10.00",
        p["weighted"] == 0.40 and p["weighted_max"] == 10.0,
        (p["weighted"], p["weighted_max"]))
@@ -73,10 +73,20 @@ def main():
     ck("policy=full 覆盖 auto", p3["policy"] == "full", p3["policy"])
     ck("强制满档时目标 = 差额", p3["target_posts"] == 96, p3["target_posts"])
 
-    # 5. 参与档已经发够 → 不发
-    p4 = grades.plan_discuss("1249260683", item(10, 8, 8), conf, {})
+    # 5. 参与档只在显式配置时用（老用户的保守选择还留着）
+    conf4 = {"courses": {"1249260683": {"policy": "participate"}},
+             "default": dict(grades.DEFAULT_CONF)}
+    p4 = grades.plan_discuss("1249260683", item(10, 8, 8), conf4, {})
+    ck("policy=participate 才降参与档", p4["policy"] == "participate", p4["policy"])
     ck("已发 8 条 > 参与档 5 条 → 目标 0", p4["target_posts"] == 0, p4["target_posts"])
     ck("但还差 92 条才满分", p4["need_posts"] == 92, p4["need_posts"])
+
+    # 6. auto_full_limit 是「单轮上限」，不是刷屏阈值：超了截断，下一轮接着发
+    conf5 = {"courses": {}, "default": dict(grades.DEFAULT_CONF, auto_full_limit=10)}
+    p5 = grades.plan_discuss("1249260683", item(10, 4, 4), conf5, {})
+    ck("单轮上限 10 → 本轮只发 10 条", p5["target_posts"] == 10, p5["target_posts"])
+    ck("但差额仍算 96 条（不是降档）", p5["need_posts"] == 96, p5["need_posts"])
+    ck("策略仍是满档", p5["policy"] == "full", p5["policy"])
 
     # 6. 已满分 → full，目标 0
     p5 = grades.plan_discuss("1206288713", item(5, 100, 10), conf, {})

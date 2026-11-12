@@ -906,16 +906,18 @@ def wait_cooldown(port, conf, on_tick=None):
         raise RuntimeError("平台要求等 %.0f 秒才能再发（%s），超过上限 %ds。"
                            "等一会儿再来，或把 discuss.json 里的 max_wait 调大"
                            % (left, raw or "页面提示", conf["max_wait"]))
-    log("[冷却] 还要等 %.0f 秒（%s）" % (left, raw or "本地记录"))
-    write_state(phase="cooldown", msg="等冷却 %.0fs" % left,
-                cooldown_until=time.time() + left)
+    # 2026-11-12：冷却只是发帖节奏，不是「提醒」。
+    # 面板上不再写倒计时（一门课要发 100 条时，它会整晚挂着一句「等冷却 55s」，
+    # 看着像卡住了）；只在技术日志里留一行，状态行保持「谁 · 第几条」。
+    log("[节奏] 下一条还要等 %.0f 秒（%s）" % (left, raw or "本地记录"))
+    write_state(phase="cooldown", cooldown_until=time.time() + left)
     t0 = time.time()
     while True:
         left = max(0.0, left - 1.5)
         if left <= 0.5:
             break
         if time.time() - t0 > float(conf["max_wait"]):
-            raise RuntimeError("等冷却超过 %ds，放弃这一轮" % conf["max_wait"])
+            raise RuntimeError("平台要求等 %.0f 秒才能再发，超过上限 %ds" % (left, conf["max_wait"]))
         time.sleep(1.5)
         if on_tick:
             on_tick(left)
@@ -925,7 +927,7 @@ def wait_cooldown(port, conf, on_tick=None):
             pl, _ = uooc_cooldown(port)
             if 0 < pl < left:
                 left = float(pl)
-    log("[冷却] 结束")
+    log("[节奏] 可以发下一条了")
     return time.time() - t0
 
 
@@ -1390,7 +1392,7 @@ def topic_pool(port, course_id, want=0, max_per_board=40, rounds=3):
     return pool
 
 
-def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts=30):
+def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts=None):
     """按成绩页算出来的差额，把每门课的讨论分值刷到满。
 
     每门课独立：
@@ -1473,7 +1475,8 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
             calibrated = plan["per_post_src"] != "兜底下限"
             posting = 0
             i = 0
-            while i < len(pool) and posting < need and posting < max_posts:
+            cap = max_posts if max_posts else need   # 默认不额外限条数，目标由差额决定
+            while i < len(pool) and posting < need and posting < cap:
                 if stopped():
                     break
                 it = pool[i]

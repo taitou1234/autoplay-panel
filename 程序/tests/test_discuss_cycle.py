@@ -30,6 +30,17 @@ def ck(name, cond, extra=""):
         FAILS[0] += 1
 
 
+# 假答案池：每帖内容都不一样（真实场景就是换题换答案），
+# 免得撞上「连续多条答案雷同」的复读判定。
+ANSWERS = [
+    "封装把数据藏起来，只留方法对外，改内部实现不影响调用方。",
+    "多态靠父类引用调子类方法，运行时才决定走哪个实现。",
+    "继承让子类复用父类字段和方法，但别为了复用硬套继承关系。",
+    "接口只约定行为不写实现，实现类各自负责，调用方只认接口。",
+    "抽象类可以带状态和部分实现，接口更适合纯约定。",
+]
+
+
 def items():
     return [
         {"href": "#/d/1", "author": "卢金凤", "title": "封装", "time": "2026-11-12 10:48", "dom_index": 0},
@@ -129,8 +140,9 @@ def main():
         def fake_once(conf, **kw):
             calls["once"] += 1
             calls["stop_reset"].append(kw.get("reset_stop"))
+            # 每帖答案不一样（真实场景就是换题换答案），避免撞上「复读」判定
             return {"ok": True, "stage": "submitted", "submit_ok": True,
-                    "answer": "这是一条完整的讨论回复内容，用来验证记录里的完整内容字段。",
+                    "answer": ANSWERS[calls["once"] % len(ANSWERS)],
                     "topic": {"title": "题目"}}
 
         discuss.run_once = fake_once
@@ -253,6 +265,52 @@ def main():
         (grades.read_course, grades.load_conf, grades.hist_read,
          grades.hist_write, discuss._ev) = keep
         grades.cache_clear()
+
+    # ---- 7. 防刷屏：正常高频放行，只拦真异常（2026-11-12）------------------
+    # 判据与条数无关，只看节奏 / 复读 / 超量。
+    pool = "封装多态继承接口抽象类对象方法字段构造重写重载泛型集合线程锁异常缓存"
+    def diff_answer(i):
+        return "".join(pool[(i * 7 + j * 3) % len(pool)] for j in range(40))
+
+    g = dc.SpamGuard()
+    ok_all = True
+    for i in range(30):                       # 30 条，每条隔 60 秒 = 平台正常节奏
+        ok, why = g.note(diff_answer(i), i + 1, 30, href="#/d/%d" % i,
+                         now=1000 + i * 60)
+        if not ok:
+            ok_all = False
+    ck("30 条 × 60 秒 = 正常高频，全部放行", ok_all)
+
+    g2 = dc.SpamGuard()
+    stop_at = None
+    for i in range(20):                       # 20 条全挤在 30 秒内
+        ok, why = g2.note(diff_answer(i + 100), i + 1, 200,
+                          href="#/e/%d" % i, now=2000 + i * 1.5)
+        if not ok:
+            stop_at = i + 1
+            break
+    ck("30 秒内发 20 条 → 判节奏异常并停下", stop_at == dc.PACE_MAX + 1, stop_at)
+
+    g3 = dc.SpamGuard()
+    same = "封装就是把数据藏起来，只留方法对外，改内部实现不影响调用方。"
+    g3.note(same, 1, 100, href="#/f/1", now=3000)
+    g3.note(same + " ", 2, 100, href="#/f/2", now=3060)
+    ok3, why3 = g3.note(same + "。", 3, 100, href="#/f/3", now=3120)
+    ck("换了话题答案却几乎一样 → 判复读并停下", ok3 is False and "复读" in why3, why3)
+
+    g3b = dc.SpamGuard()
+    g3b.note(same, 1, 100, href="#/g/1", now=3200)
+    ok3b, _ = g3b.note(same, 2, 100, href="#/g/1", now=3260)
+    ck("同一条帖再发（第二轮反转）不算复读", ok3b is True)
+
+    g4 = dc.SpamGuard()
+    g4.note("封装是隐藏实现细节。", 1, 10, href="#/h/1", now=4000)
+    ok4, _ = g4.note("多态是同一个接口不同实现，靠父类引用调用子类方法。", 2, 10,
+                     href="#/h/2", now=4060)
+    ck("答案不同的正常连发不受影响", ok4 is True)
+    ok5, why5 = g4.note("继承让子类复用父类的字段和方法。", 13, 10, href="#/h/3",
+                        now=4120)
+    ck("已发 13 条 > 目标 10 条 120% → 停下防跑偏", ok5 is False and "跑偏" in why5, why5)
 
     print("\n".join(LINES))
     print("\n结果：%s（%d 项）" % ("全部通过" if FAILS[0] == 0 else

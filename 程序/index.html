@@ -2160,7 +2160,7 @@ html[data-theme="light"] .qd-panel{
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.16.0</span>
+    <span class="ver" id="verTag" title="版本">v1.17.0</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -4963,7 +4963,7 @@ async function openQuizItem(name, btn){
   const fmtTs = (s)=> (s && String(s).length >= 16) ? String(s).slice(5, 16) : (s || '');
 
   const PHASE = {extract:'抓话题…', ask:'问 DeepSeek…', fill:'填进输入框…',
-                 submit:'发表中…', cooldown:'等冷却', pacing:'等提问间隔',
+                 submit:'发表中…', cooldown:'发表中…', pacing:'准备下一题…',
                  stopping:'停止中…', refresh:'取成绩…', cycle:'自动发表中…',
                  waiting:'已填好，等你点发表', idle:'完成', error:'出错'};
 
@@ -5357,11 +5357,10 @@ async function openQuizItem(name, btn){
       }
       const ph = s.phase || '', last = s.last || {};
       if (s.busy){
-        let msg = PHASE[ph] || ph || '跑着…';
-        if (ph === 'cooldown' && s.cooldown_until){
-          msg = '等冷却 ' + Math.max(0, Math.round(s.cooldown_until - Date.now()/1000)) + ' 秒';
-        }
-        if (s.msg && ph !== 'idle') msg = s.msg;
+        /* 不再显示「等冷却 N 秒」：那是发帖节奏，不是要人处理的事。
+           一门课要发 100 条时它会整晚挂在状态行上，看着像卡住了。
+           这里只报「在做什么」——上一条的课程/学生/第几条由后台 msg 带过来。 */
+        const msg = (s.msg && ph !== 'idle') ? s.msg : (PHASE[ph] || '发表中…');
         setStat(msg, '');
       } else if (last.stopped){
         setStat(last.msg || '已停止', 'warn');
@@ -5784,7 +5783,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.16.0';
+const VER = '1.17.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

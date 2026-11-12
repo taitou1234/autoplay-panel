@@ -142,13 +142,14 @@ DEFAULT_CONF = {
     # 单条分也不会低于这个值，防止采样偶发 0 分把计划算飞
     "min_per_post": 1,
     # ---- 刷多少条：满档 / 参与档 --------------------------------------------
-    # full        = 照差额刷满
-    # participate = 只保证参与（累计发到 participate_posts 条就停）
-    # auto        = 需要条数 > auto_full_limit 时自动降成参与档
-    # 实测 1249260683 每条只 +1 分，刷满要 94 条 —— 那已经不是学习，
-    # 是刷屏，平台侧也有被判异常的风险，所以默认不干。
+    # full        = 照差额刷满（auto 也落到这里）
+    # participate = 只保证参与（累计发到 participate_posts 条就停），要按课显式配
+    # auto        = 同 full：条数多少不构成「刷屏」证据，只认成绩页差额
+    # 实测 1249260683 每条只 +1 分、刷满要 94 条 —— 那是平台规定的量，
+    # 现在照发。真异常的判定在 discuss_cycle.SpamGuard（节奏/复读/超量）。
     "policy": "auto",
-    "auto_full_limit": 30,
+    # 单轮上限：一次启动最多连发多少条，防算错时跑几千条；不是刷屏阈值。
+    "auto_full_limit": 200,
     "participate_posts": 5,
 }
 
@@ -261,17 +262,26 @@ def plan_discuss(course_id, item, conf, hist=None):
     left_score = max(0.0, cap - score)
     need = int(math.ceil(left_score / per_post)) if per_post else None
 
-    # 刷多少条：满档照差额刷；参与档只保证累计到 participate_posts 条。
-    # auto 在「刷满要发的条数 > auto_full_limit」时降成参与档（1 分/条那门课）。
+    # 刷多少条：只认成绩页差额，不再因为「条数多」降成参与档。
+    #
+    # 2026-11-12 改：以前 policy=auto 遇到差额 > auto_full_limit（30 条）就
+    # 自动降成参与档，理由是「刷 94 条等于刷屏」。但有的课讨论满分本来就要求
+    # 100 条（单条 1 分），那是平台规定的量，不是脚本在刷屏 —— 按条数判会把
+    # 正常任务砍掉。现在：
+    #   participate = 用户显式要求「只保证参与」（grades.json 里按课配）
+    #   full        = 照差额发（auto 和 full 都落到这里）
+    # auto_full_limit 的语义改成「单轮上限」：一次启动最多连发多少条，
+    # 只为防算错时一口气跑几千条；超出的下一轮接着发，不降档。
     policy = str(rule.get("policy") or "auto").lower()
-    limit = int(rule.get("auto_full_limit") or 30)
+    limit = int(rule.get("auto_full_limit") or 200)
     part = int(rule.get("participate_posts") or 5)
-    if policy == "auto":
-        policy = "participate" if (need or 0) > limit else "full"
     if policy == "participate":
         target = max(0, min(need or 0, part - done))
     else:
+        policy = "full"
         target = need or 0
+        if limit > 0 and target > limit:
+            target = limit
 
     return {
         "course_id": str(course_id),
