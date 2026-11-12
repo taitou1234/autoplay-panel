@@ -147,7 +147,9 @@ def clean_name(s):
     # 卡片文字还带着「郑艳君（ 湖北工程学院）」这种老师+学校，课名在它前面。
     t = re.sub(r"\s+\S{2,6}\s*[（(][^）)]*[）)]\s*$", "", t)
     t = re.sub(r"\s+", " ", t).strip()
-    return t[:30]
+    # 2026-11-12：30 字会把「计算机网络 (2026秋季-湖工公选课) (业余学习，不提供学分)」
+    # 截在「不提供」上，看着难受。界面是两行显示，42 字放得下。
+    return t[:42]
 
 HERE = discuss.HERE
 CONF_PATH = os.path.join(HERE, "grades.json")
