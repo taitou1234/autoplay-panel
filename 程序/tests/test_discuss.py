@@ -293,27 +293,38 @@ def gate_cases():
         lines.append(("PASS  " if ok else "FAIL  ") + name +
                      ("" if detail is None else "  -> " + json.dumps(detail)))
 
+    # 2026-11-12 晚：判据从「连续 N 次采样长度不变」改成「最大长度静默 N 秒」。
+    # 旧断言（稳定 3 轮才认）已随实现一起废掉 —— 它在真实页面会挂：
+    # 流式渲染时字数来回抖 1~3 个字，稳定计数永远归零，只能等 150 秒超时。
     g = discuss.AnswerGate(40)
     ck("流式中（字在涨）一律不判完成",
-       [g.feed(n, True, False) for n in (10, 20, 30)] == [False, False, False])
-    ck("刚读到完整长度的那一轮不算完成", g.feed(60, False, False) is False)
-    a, b2, c2 = g.feed(60, False, False), g.feed(60, False, False), g.feed(60, False, False)
-    ck("无操作条：稳定 2 轮还不够，第 3 轮才认",
-       (a, b2, c2) == (False, False, True), (a, b2, c2))
+       [g.feed(n, True, False, now=100.0 + i) for i, n in enumerate((10, 20, 30))]
+       == [False, False, False])
+    ck("刚读到完整长度的那一轮不算完成", g.feed(60, False, False, now=110.0) is False)
+    ck("静默不满 idle_sec 不判完成", g.feed(60, False, False, now=115.0) is False)
+    ck("静默满 8 秒才认完成", g.feed(60, False, False, now=118.5) is True)
+
+    g1 = discuss.AnswerGate(40)
+    seq = [100, 98, 101, 99, 100, 102] + [101, 100, 99, 100, 98, 99, 100, 97]
+    got = [g1.feed(ln, False, False, now=200.0 + i * 1.2) for i, ln in enumerate(seq)]
+    ck("长度来回抖（旧实现死穴）仍能判完成", any(got),
+       {"first_true_at": got.index(True) + 1 if True in got else None, "best": g1.best})
 
     g2 = discuss.AnswerGate(40)
-    g2.prev, g2.stable = 200, 0
-    ck("有操作条时稳定 2 轮就认",
-       [g2.feed(200, False, False), g2.feed(200, False, True)] == [False, True])
+    got2 = [g2.feed(ln, False, False, now=300.0 + i * 1.2)
+            for i, ln in enumerate(range(50, 2000, 50))]
+    ck("一直往上涨的时候绝不提前判完成", not any(got2), {"best": g2.best})
 
     g3 = discuss.AnswerGate(40)
-    g3.feed(200, False, False)          # prev=200
-    ck("字数变少=容器被重建，稳定计数清零",
-       g3.feed(50, False, True) is False and g3.stable == 0, g3.stable)
+    ck("有操作条就立刻认（不等静默）", g3.feed(200, False, True, now=400.0) is True)
 
     g4 = discuss.AnswerGate(40)
-    g4.prev = 10
-    ck("字数低于下限不判完成", g4.feed(10, False, True) is False)
+    ck("字数低于下限不判完成",
+       [g4.feed(10, False, True, now=500.0 + i) for i in range(3)] == [False] * 3)
+
+    g5 = discuss.AnswerGate(40)
+    ck("页面还在生成就不判完成（哪怕字数够了）",
+       [g5.feed(300, True, False, now=600.0 + i * 10) for i in range(3)] == [False] * 3)
 
     return "\n".join(lines), fails
 

@@ -773,32 +773,46 @@ def ds_dump(port):
 class AnswerGate:
     """判断流式回答写完没有。纯逻辑，不碰浏览器，方便单测。
 
-    三个输入：这一轮读到的字数、页面还在不在生成、操作条有没有出现。
-    规则：
-      · 字数**变少** = 容器被重建（重新生成/虚拟列表复用）→ 稳定计数清零
-      · 字数没变且不在生成 → 稳定 +1
-      · 其它情况（字数在涨、还在生成）→ 清零
-      · 稳定 2 轮 + 字数够 + 不在生成 → 只有出现操作条才算完
-      · 没有操作条（版本不同）→ 稳定 3 轮也算完
+    改法（2026-11-12 晚）：原来按「连续 N 次采样长度完全不变」判完成。
+    实测这个判据太脆 —— 流式渲染时长度会来回抖 1~3 个字（列表符号、
+    代码块围栏、光标字符），每次一抖稳定计数就归零，于是正文早就写好了
+    还在等，一直等到 150 秒超时、然后整条答案被当「不完整」丢掉。
+    日志里 18:19 和 18:25 两次「超时，只拿到 362/274 字」就是这么来的。
+
+    现在按「时间」判：记住读到的**最大**长度和它最后一次往上走的时间。
+    长度往下抖不算数（虚拟列表/重渲染），只要最大长度静默超过 idle_sec、
+    字数够、页面也不在生成，就认为写完了。
     """
 
-    def __init__(self, min_answer=40):
+    def __init__(self, min_answer=40, idle_sec=8.0):
         self.min_answer = int(min_answer)
+        self.idle_sec = float(idle_sec)
+        self.best = 0            # 读到过的最长正文
+        self.last_grow = None    # best 最后一次被刷新是什么时候
         self.prev = -1
-        self.stable = 0
+        self.stable = 0          # 只做日志/兼容，不参与判定
 
-    def feed(self, ln, streaming, ops_bar):
+    def feed(self, ln, streaming, ops_bar, now=None):
+        import time as _t
+        now = _t.time() if now is None else float(now)
         ln = int(ln or 0)
-        if ln < self.prev:
-            self.stable = 0
-        elif ln == self.prev and not streaming:
+        if ln > self.best:
+            self.best = ln
+            self.last_grow = now
+        elif self.last_grow is None:
+            self.last_grow = now
+        if ln == self.prev and not streaming:
             self.stable += 1
         else:
             self.stable = 0
         self.prev = ln
-        if self.stable >= 2 and ln >= self.min_answer and not streaming:
-            return bool(ops_bar) or self.stable >= 3
-        return False
+        if streaming:
+            return False
+        if self.best < self.min_answer:
+            return False
+        if ops_bar:
+            return True
+        return (now - self.last_grow) >= self.idle_sec
 
 
 def ds_ask(port, question, conf, course_key="", course_name=""):
@@ -934,16 +948,23 @@ def ds_ask(port, question, conf, course_key="", course_name=""):
                 continue
 
             txt = (d.get("text") or "").strip()
-            if txt:
+            # 只留最长的那一版：流式中途 extract 偶尔只拿到片段（容器重建/
+            # 局部重渲染），用短的去覆盖长的，最后交付出去的就是个半截答案。
+            if len(txt) > len(best):
                 best = txt
             if gate.feed(d.get("len"), d.get("streaming"), d.get("opsBar")):
-                log("[DS] 回答完成，%d 字（稳定 %d 轮%s）"
-                    % (gate.prev, gate.stable, "，见到操作条" if d.get("opsBar") else ""))
+                log("[DS] 回答完成，%d 字（静默 %.0f 秒%s）"
+                    % (gate.best, time.time() - (gate.last_grow or time.time()),
+                       "，见到操作条" if d.get("opsBar") else ""))
                 return best
 
         if best:
-            raise RuntimeError("DeepSeek 回答超时（%ds），只拿到 %d 字，按不完整处理"
-                               % (conf["ds_timeout"], len(best)))
+            # 有正文就别丢。讨论回复不需要「100% 生成完毕」，少个收尾标点
+            # 也比白等 150 秒后整条报废强。best 只在指纹变过之后才赋值，
+            # 所以它一定是这一轮的新内容，不会拿上一轮的答案顶包。
+            log("[DS] 回答超时（%ds），已读到 %d 字，按这部分继续"
+                % (conf["ds_timeout"], len(best)))
+            return best
         raise RuntimeError("DeepSeek 在 %ds 内没有输出任何内容（可能排队/限流，"
                            "或页面结构变了，跑 --dump-ds 看看）" % conf["ds_timeout"])
     finally:
