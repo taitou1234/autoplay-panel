@@ -82,9 +82,15 @@ DEFAULT_CONF = {
     # 滚动一小时内最多问几次（超过就停，等窗口过去）。
     # 注意这是「总量」限制，不是单次间隔：发帖这边平台每条约 60 秒冷却，
     # 实际提问本来就隔了 65~75 秒，DeepSeek 的 12 秒短间隔通常用不上。
-    # 2026-11-12 从 20 调到 30：60 秒冷却下每小时最多也只能发 60 条，
-    # 30 留了一半余量；再高就更容易撞上 DeepSeek 限流/人机验证。
-    "ds_hourly": 30,
+    # 2026-11-12 从 20 调到 30，21:07 又调到 55：发帖间隔改成 70~90 秒后
+    # 每小时最多要问 51 次，30 会把自己卡住（额度用完就干等窗口）。
+    "ds_hourly": 55,
+    # 两条帖子之间的目标间隔（秒）。2026-11-12 用户口径：
+    # 「一条 70-90 秒，DeepSeek 冷却时间在这个里面等」——
+    # 也就是从「上一条提交」到「下一条提交」总共这么多，DS 那 12~18 秒
+    # 算在里面，不额外叠加。平台冷却 60 秒，70 秒只留 10 秒余量。
+    "post_gap_min": 70,
+    "post_gap_max": 90,
     # True = 填完自动点「发表」；False = 只填，等人点
     "auto_submit": False,
     # 每门课固定用同一个 DeepSeek 会话：同一门课的话题连在一起，
@@ -1085,7 +1091,28 @@ _NEXT_POST_AT = [0.0]
 
 
 def natural_gap(conf):
-    """两条帖子之间的自然间隔（秒），均值 ≈ 3600/ds_hourly。"""
+    """两条帖子之间的总间隔（秒）：从上一条提交到下一条提交。
+
+    2026-11-12 改成直接读 post_gap_min/max（默认 70~90），
+    不再用 3600/ds_hourly 反推 —— 那个算法给的是 84~156 秒，
+    比用户要的慢一截，而且 DeepSeek 的 12~18 秒等待是**算在里面**的
+    （流程是：提交 → 平台冷却 60s → 问 DS(12~18s) → 填 → 提交，
+    所以自然间隔只要 ≥ 那几段之和就行，不会额外叠加）。
+
+    没有配 post_gap_min/max 时退回老算法（按 ds_hourly 摊）。
+    """
+    lo = conf.get("post_gap_min")
+    hi = conf.get("post_gap_max")
+    if lo and hi:
+        try:
+            lo, hi = float(lo), float(hi)
+            if hi < lo:
+                lo, hi = hi, lo
+            # 平台硬冷却兜底：比 cooldown 还短就是无效等待
+            floor = float(conf.get("cooldown") or 60) + 5
+            return max(floor, random.uniform(lo, hi))
+        except (TypeError, ValueError):
+            pass
     hourly = max(1, int(conf.get("ds_hourly") or 30))
     base = 3600.0 / hourly
     return min(240.0, max(75.0, base * random.uniform(0.7, 1.3)))
