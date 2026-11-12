@@ -949,7 +949,7 @@ def _rate_write(d):
 
 
 def rate_gate(conf):
-    """提问前过闸：冷却退避 → 每小时上限 → 最小间隔。返回实际等了多久。"""
+    """提问前过闸：冷却退避 → 每小时节奏 → 最小间隔。返回实际等了多久。"""
     now = time.time()
     st = _rate_read()
     calls = [float(x) for x in (st.get("calls") or []) if now - float(x) < 3600]
@@ -961,13 +961,25 @@ def rate_gate(conf):
                      % (backoff - now))
 
     hourly = int(conf.get("ds_hourly") or 30)
+    waited = 0.0
     if len(calls) >= hourly:
+        # 每小时 N 条是「节奏」，不是「发满就杀」（2026-11-12）：
+        # 额度用完就等最老一条滚出这一小时再继续，整批不用重启。
         oldest = min(calls)
-        raise DsRisk("这一小时已经问了 %d 次（上限 %d），%.0f 分钟后再来"
-                     % (len(calls), hourly, (oldest + 3600 - now) / 60.0))
+        left = oldest + 3600 - now + 2
+        log("[频率] 这一小时已问 %d 次（上限 %d），等 %.0f 分钟让额度滚过去"
+            % (len(calls), hourly, left / 60.0))
+        write_state(phase="pacing",
+                    msg="每小时 %d 条已用完，等 %.0f 分钟继续" % (hourly, left / 60.0))
+        t0 = time.time()
+        while time.time() - t0 < left:
+            time.sleep(min(1.5, left - (time.time() - t0)))
+            check_stop()
+        waited += time.time() - t0
+        now = time.time()
+        calls = [x for x in calls if now - x < 3600]
 
     gap = float(conf.get("ds_min_gap") or 0) + random.uniform(0, float(conf.get("ds_jitter") or 0))
-    waited = 0.0
     if calls:
         left = calls[-1] + gap - now
         if left > 0:
@@ -977,7 +989,7 @@ def rate_gate(conf):
             while time.time() - t0 < left:
                 time.sleep(min(1.5, left - (time.time() - t0)))
                 check_stop()
-            waited = time.time() - t0
+            waited += time.time() - t0
     return waited
 
 
@@ -996,6 +1008,48 @@ def rate_record(conf, risk=False):
     else:
         st["risk_hits"] = 0
     _rate_write(st)
+
+
+# ---- 发帖节奏：每小时 ds_hourly 条，摊开发（2026-11-12）--------------------
+# 「每小时 30 条」不光是上限，还要摊进整小时：贴着平台冷却 60 秒连发 30 条
+# （半个多小时发完、然后干等）不像人。两条真帖子之间按 3600/ds_hourly 秒做
+# 基准、±30% 随机抖动（30/小时 → 约 84~156 秒），快了就等、慢了不追。
+_LAST_POST_TS = [0.0]
+
+
+def natural_gap(conf):
+    """两条帖子之间的自然间隔（秒），均值 ≈ 3600/ds_hourly。"""
+    hourly = max(1, int(conf.get("ds_hourly") or 30))
+    base = 3600.0 / hourly
+    return min(240.0, max(75.0, base * random.uniform(0.7, 1.3)))
+
+
+def _pace_left(last, gap, now):
+    """距「上条帖子 + 自然间隔」还差多少秒；没发过就不等。"""
+    if not last:
+        return 0.0
+    return max(0.0, last + gap - now)
+
+
+def pace_for_next(conf):
+    """发下一条真帖子之前，把和上条的间隔拉到自然值。返回实际等了多久。"""
+    now = time.time()
+    last = _LAST_POST_TS[0]
+    if last <= 0:
+        try:
+            last = float(read_state().get("last_post_at") or 0)
+        except Exception:
+            last = 0
+    left = _pace_left(last, natural_gap(conf), now)
+    if left <= 0:
+        return 0.0
+    log("[节奏] 距上条帖子 %.0f 秒，按自然间隔再等 %.0f 秒" % (now - last, left))
+    write_state(phase="pacing", msg="等自然间隔 %.0fs" % left)
+    t0 = time.time()
+    while time.time() - t0 < left:
+        time.sleep(min(1.5, left - (time.time() - t0)))
+        check_stop()
+    return time.time() - t0
 
 
 _PRIVATE_RE = re.compile(
@@ -1206,13 +1260,16 @@ def should_resume(prev, stage):
 
 
 def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_driver=True,
-             meta=None, log_run=True, reset_stop=True, course_key="", course_name=""):
+             meta=None, log_run=True, reset_stop=True, course_key="", course_name="",
+             pace=False):
     """跑一轮：查重 → 抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。
 
     manage_driver=False 用于批量模式（run_all）：外层整批只暂停/恢复一次，
     不然每轮都写 control.json，驱动会在轮与轮之间翻身把讨论页切走。
     reset_stop=False 用于批量模式：整批只在开头清一次停止标记，否则每发一条
     都把用户刚点的「停止」抹掉（discuss_cycle 的整批停止靠这个才生效）。
+    pace=True 用于批量模式：提交前把和上条帖子的间隔拉到自然值（每小时
+    ds_hourly 条摊开），单条手动跑不等。
     """
     port = cdp_port()
     submit = conf["auto_submit"] if submit is None else submit
@@ -1314,6 +1371,10 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
                         answer=ans, chars=len(ans), submitted=False)
             return out
 
+        if pace:
+            # 自然节奏：和上条真帖子隔开 3600/ds_hourly±30% 秒再点「发表」，
+            # 填好等这一下也像人写完在检查。只等真提交，dry/只填不发不等。
+            pace_for_next(conf)
         write_state(phase="submit", stage="submit", msg="提交")
         s = uooc_submit(port)
         # 提交后回读：点了按钮不等于发出去了。输入框被页面清空是最硬的信号，
@@ -1333,6 +1394,7 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
                     answer=ans, last_post_at=time.time())
         log("[提交] %s" % msg2)
         if sent is not False:
+            _LAST_POST_TS[0] = time.time()
             history_add(fp_of(qtext), topic.get("title") or qtext[:40], True)
         if log_run:
             run_log(action="submit", **(meta or {}),
@@ -1533,7 +1595,7 @@ def run_all(conf, submit=None, dry=False, on_step=None, plan=None):
             uooc_open_topic(port, item["href"])
             r = run_once(conf, submit=submit, dry=dry, manage_driver=False,
                          course_key=item.get("course_id", ""),
-                         course_name=item.get("course", ""))
+                         course_name=item.get("course", ""), pace=True)
             r["tag"] = tag
             out["results"].append(r)
             out["done"] = i + 1
@@ -1681,6 +1743,7 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
             calibrated = plan["per_post_src"] != "兜底下限"
             posting = 0
             i = 0
+            miss = 0        # 连续几条打不开/不能回
             cap = max_posts if max_posts else need   # 默认不额外限条数，目标由差额决定
             while i < len(pool) and posting < need and posting < cap:
                 if stopped():
@@ -1694,15 +1757,23 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
                 uooc_open_topic(port, it["href"])
                 r = run_once(conf, submit=submit, dry=dry, force=True,
                              manage_driver=False, log_run=False,
-                             course_key=cid, course_name="课程%s" % cid)
+                             course_key=cid, course_name="课程%s" % cid,
+                             pace=True)
                 if r.get("stage") == "dup":
                     log("[刷满] 这条话题答过，换下一个")
                     continue
                 if not r.get("ok"):
                     log("[刷满] 失败：%s" % str(r.get("msg"))[:120])
-                    if r.get("stage") in ("extract", "cdp"):
+                    if r.get("stage") == "cdp":
                         break
+                    if r.get("stage") == "extract":
+                        # 回不了的帖子跳过换下一帖；连续 3 条才认为页面真坏了
+                        miss += 1
+                        if miss >= 3:
+                            log("[刷满] 连续 %d 条打不开或不能回，这门课先放下" % miss)
+                            break
                     continue
+                miss = 0
                 posting += 1
                 out["posted"] += 1
                 rec = {"course_id": str(cid), "board": it["board"], "href": it["href"],

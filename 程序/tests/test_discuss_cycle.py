@@ -90,6 +90,21 @@ def main():
     ck("换方向函数正确", dc.flip("new_first") == "old_first" and
        dc.flip("old_first") == "new_first")
 
+    # 老师发题、学生回帖的板块（如「随堂讨论」）：按题目去重，
+    # 否则 5 道题全算「胡超」一个人，一轮只剩 1 条可发（2026-11-12）
+    teacher = [{"href": "#/s/%d" % i, "author": "胡超", "title": "随堂题%d" % i,
+                "time": "2026-11-12 10:%02d" % i, "dom_index": 10 + i}
+               for i in range(5)]
+    pt = dc.pass_picks(teacher, "new_first")
+    ck("老师发题板块按题目去重，一轮可发 5 条", len(pt) == 5,
+       str([x[0]["title"] for x in pt]))
+    both = items() + [dict(x, board="随堂讨论") for x in teacher]
+    pb = dc.pass_picks(both, "new_first")
+    ck("混合板块：学生帖按人 4 条 + 老师题按题 5 条，互不挤占",
+       len(pb) == 9, str(len(pb)))
+    ck("混合板块里学生帖仍然每人一条",
+       len([x for x in pb if (x[0].get("board") or "") != "随堂讨论"]) == 4)
+
     # ---- 3. 课程排序与进度口径 ----------------------------------------------
     cs = [{"course_id": "1", "pct0": 20}, {"course_id": "2", "pct0": 80},
           {"course_id": "3", "pct0": 50}]
@@ -311,6 +326,18 @@ def main():
     ok5, why5 = g4.note("继承让子类复用父类的字段和方法。", 13, 10, href="#/h/3",
                         now=4120)
     ck("已发 13 条 > 目标 10 条 120% → 停下防跑偏", ok5 is False and "跑偏" in why5, why5)
+
+    # ---- 8. 发帖节奏：每小时 N 条摊开，不贴着冷却连发（2026-11-12）--------
+    # 「每小时 30 条」是总量也是节奏：间隔均值 3600/30 = 120 秒，±30% 抖动。
+    gaps = [discuss.natural_gap({"ds_hourly": 30}) for _ in range(300)]
+    ck("30 条/小时 → 间隔约 120 秒（84~156）",
+       all(84 <= x <= 156 for x in gaps) and abs(sum(gaps) / len(gaps) - 120) < 10,
+       "范围 %.0f~%.0f 均值 %.0f" % (min(gaps), max(gaps), sum(gaps) / len(gaps)))
+    ck("没发过帖子就不等", discuss._pace_left(0, 120, 1000) == 0)
+    ck("间隔没到要等足", abs(discuss._pace_left(950, 120, 1000) - 70) < 1e-6)
+    ck("间隔已过就不等", discuss._pace_left(800, 120, 1000) == 0)
+    ck("间隔有 75 秒下限，不会贴着平台冷却打",
+       discuss.natural_gap({"ds_hourly": 120}) == 75.0)
 
     print("\n".join(LINES))
     print("\n结果：%s（%d 项）" % ("全部通过" if FAILS[0] == 0 else

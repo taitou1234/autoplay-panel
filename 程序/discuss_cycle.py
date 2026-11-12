@@ -1,11 +1,15 @@
 # -*- coding: utf-8 -*-
-"""优课「综合讨论」自动发表 + 进度追踪。
+"""优课讨论区自动发表 + 进度追踪（综合讨论 + 随堂讨论）。
 
 和旧的 run_to_full（按成绩差额逐帖刷满）分开，是因为这里的遍历维度不一样：
-  · 列表 = 学生发的主题帖，每条带作者与「最后更新」时间
-  · 一轮之内，每名学生只在自己当前那条讨论下发 1 条，随即换下一个学生
+  · 列表 = 学生发的主题帖 / 老师发的讨论题，每条带作者与「最后更新」时间
+  · 一轮之内，学生帖每名学生只发 1 条（换人发）；老师发题的板块按题目去重
   · 一个方向走到底后反转方向再完整走一轮（第二轮是新一轮，允许对同一帖再发）
   · 结束依据 = 本轮剩余需发表数量归零；两轮走完仍没归零也如实停下
+
+素材来源（2026-11-12）：以前只进「综合讨论」，那门课随堂讨论再多也用不上，
+差额大时素材直接断供。现在每个课的各个讨论区都收集（可回的帖子），
+不够就滚到底多抓几轮，还过滤「已关闭/禁止回复」这种回不了的帖子。
 
 每次启动都重算「还差几条」当分母。成绩从 grades 的缓存里取：
 看板刚读过（默认 15 分钟内）就直接复用那份数据，不再逐课重抓一遍；
@@ -13,6 +17,7 @@
 """
 import json
 import os
+import re
 import time
 
 import discuss
@@ -110,7 +115,7 @@ _TOPIC_ITEMS_JS = r"""
     var m=txt.match(/(?:最后更新|发表于)[：:]\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})/);
     return {href:a.getAttribute('href')||'', author:g('.discuzData-item-name'),
             title:g('.discuzData-item-subject')||txt.slice(0,50),
-            time:m?m[1]:'', dom_index:i};
+            time:m?m[1]:'', txt:txt.slice(0,200), dom_index:i};
   }));
 })()
 """
@@ -150,38 +155,64 @@ def progress_write(d):
         return False
 
 
+# 列表里「已关闭/禁止回复」这类标记：这种帖子回不了，收集时直接跳过
+_CLOSED_RE = re.compile(r"已关闭|已截止|禁止回复|已锁定|不可回复|仅可阅读")
+
+
 def topic_items(port, course_id):
-    """打开该课综合讨论列表，抓全量帖子（含作者、时间、原始位置）。
+    """收集该课各个讨论区里可回的全量帖子（含作者、时间、板块）。
 
-    列表是懒加载的：先抓一遍，滚到底再抓一遍，按 href 合并。
+    综合讨论 → 随堂讨论逐板块抓。列表是懒加载的：先抓一遍，滚到底再抓，
+    按 href 合并，滚不出新的为止。带「已关闭」标记的帖子跳过。
+    2026-11-12：以前只抓综合讨论 —— 环境化学这类随堂讨论素材充足的课，
+    差额大时素材直接断供；现在哪个板块有可回的帖子就用哪个。
     """
-    discuss.uooc_open_board(port, course_id, BOARD_KEY)
-    time.sleep(2)
-
-    def grab():
-        raw = discuss._ev(port, _TOPIC_ITEMS_JS) or "[]"
+    out, seen = [], set()
+    for board_key, board_name in discuss.BOARDS:
         try:
-            return [x for x in json.loads(raw) if x.get("href")]
-        except Exception:
-            return []
+            discuss.uooc_open_board(port, course_id, board_key)
+        except Exception as e:
+            discuss.log("[循环] %s 打开失败：%s" % (board_name, str(e)[:80]))
+            continue
+        time.sleep(2)
 
-    rows = grab()
-    if not rows:
-        time.sleep(4)
+        def grab():
+            raw = discuss._ev(port, _TOPIC_ITEMS_JS) or "[]"
+            try:
+                return [x for x in json.loads(raw) if x.get("href")]
+            except Exception:
+                return []
+
         rows = grab()
-    try:
-        discuss._ev(port, discuss._SCROLL_TOPICS_JS)
-        time.sleep(1.5)
-    except Exception:
-        pass
-    seen, out = set(), []
-    for x in rows + grab():
-        h = x.get("href") or ""
-        if h and h not in seen:
+        if not rows:
+            time.sleep(4)
+            rows = grab()
+        collected = list(rows)
+        for rd in range(3):
+            try:
+                discuss._ev(port, discuss._SCROLL_TOPICS_JS)
+            except Exception:
+                break
+            time.sleep(1.5)
+            have = set(x.get("href") for x in collected)
+            fresh = [x for x in grab() if x.get("href") not in have]
+            if not fresh and rd > 0:
+                break          # 滚过了还是没有新的 → 这个板块到头了
+            collected.extend(fresh)
+        n0 = len(out)
+        for x in collected:
+            h = x.get("href") or ""
+            if not h or h in seen:
+                continue
+            if _CLOSED_RE.search((x.get("txt") or "") + (x.get("title") or "")):
+                continue
             seen.add(h)
+            x["board"] = board_name
             out.append(x)
-    discuss.log("[循环] 课程%s %s：抓到 %d 条帖子，%d 名学生"
-                % (course_id, BOARD_NAME, len(out),
+        discuss.log("[循环] 课程%s %s：%d 条可回的帖子（累计 %d）"
+                    % (course_id, board_name, len(out) - n0, len(out)))
+    discuss.log("[循环] 课程%s 共 %d 条帖子，%d 名学生"
+                % (course_id, len(out),
                    len(set((x.get("author") or "") for x in out))))
     return out
 
@@ -198,20 +229,35 @@ def sort_items(items, direction):
 
 
 def pass_picks(items, direction):
-    """一整轮要发的帖子：按方向走，每名学生只取其遇到的第一条，随即换人。
+    """一整轮要发的帖子：按方向走，板块内去重，随即换下一个。
+
+    综合讨论是学生主题帖 → 每名学生只取遇到的第一条（换人发，别逮着一个人刷）；
+    随堂讨论多是老师发题、大家回帖 → 一个板块 ≤2 名作者就按题目去重，
+    否则整轮只剩 1 条可发（2026-11-12 修）。
 
     返回 [(条目, 该条在方向列表中的 1-based 位置, 列表总条数)]。
-    同一轮内 seen 按作者去重，因此「同一学生的同一讨论」不会被发两次。
+    同一轮内 seen 按 (板块, 去重键) 去重，因此「同一学生的同一讨论」不会被发两次。
     """
     ordered = sort_items(items, direction)
     total = len(ordered)
+    by_board = {}
+    for x in ordered:
+        by_board.setdefault(x.get("board") or "", []).append(x)
+    per_topic = set()
+    for b, xs in by_board.items():
+        uniq = set((x.get("author") or "").strip() for x in xs
+                   if (x.get("author") or "").strip())
+        if len(uniq) <= 2:
+            per_topic.add(b)      # 老师/助教发题的板块：每题一条
     seen = set()
     picks = []
     for i, it in enumerate(ordered, 1):
+        b = it.get("board") or ""
         author = (it.get("author") or "").strip() or ("无名%d" % i)
-        if author in seen:
+        key = (b, it.get("href") or ("#%d" % i)) if b in per_topic else (b, author)
+        if key in seen:
             continue
-        seen.add(author)
+        seen.add(key)
         picks.append((dict(it, author=author), i, total))
     return picks
 
@@ -314,7 +360,7 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
            "grades_reused": reused}
     d = {"round": int(progress_read().get("round") or 0) + 1,
          "started_at": now_h(), "refreshed_at": "", "finished_at": "",
-         "order": order, "direction": direction, "board": BOARD_NAME,
+         "order": order, "direction": direction, "board": "综合讨论+随堂讨论",
          "phase": "refresh", "msg": "正在取各课成绩…" if not reused else "复用刚读到的成绩…",
          "grades_reused": reused, "grades_age": int(age0 or 0),
          "pass": 0, "direction_now": direction, "courses": [], "total": {}}
@@ -364,9 +410,10 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                    % (c["course"], c["topics"], c["students"]))
             if not items:
                 c["status"] = "无话题"
-                c["msg"] = "综合讨论里没有帖子"
+                c["msg"] = "各讨论区都没有可回的帖子"
                 continue
 
+            miss = 0          # 连续几条打不开/不能回（已关闭、页面坏了）
             for pno in range(1, max(1, max_passes) + 1):
                 dir_now = direction if pno % 2 == 1 else flip(direction)
                 picks = pass_picks(items, dir_now)
@@ -390,19 +437,29 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                     discuss.uooc_open_topic(port, it["href"])
                     r = discuss.run_once(conf, submit=submit, dry=dry, force=True,
                                          manage_driver=False, log_run=False,
-                                         reset_stop=False,
+                                         reset_stop=False, pace=True,
                                          course_key=c["course_id"],
                                          course_name=c["course"])
                     if not r.get("ok"):
                         discuss.log("[循环] 跳过（%s）：%s"
                                     % (r.get("stage"), str(r.get("msg"))[:100]))
-                        if r.get("stage") in ("extract", "cdp"):
+                        if r.get("stage") == "cdp":
                             break
+                        if r.get("stage") == "extract":
+                            # 这帖打不开/回不了（已关闭之类），换下一帖；
+                            # 连续 3 条都这样才是页面真不对劲，这门课先放下
+                            miss += 1
+                            if miss >= 3:
+                                discuss.log("[循环] 连续 %d 条打不开或不能回，"
+                                            "「%s」先放下" % (miss, c["course"]))
+                                break
                         continue
+                    miss = 0
                     counted = bool(submit and not dry and r.get("submit_ok") is not False)
                     rec = {"action": "cycle", "round": d["round"],
                            "course_id": c["course_id"], "course": c["course"],
-                           "board": BOARD_NAME, "author": it["author"],
+                           "board": it.get("board") or BOARD_NAME,
+                           "author": it["author"],
                            "list_index": idx, "list_total": tot,
                            "direction": dir_now, "pass": pno,
                            "href": it["href"], "title": it["title"],
@@ -432,9 +489,15 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                         break
                     if c["left"] <= 0:
                         break
-                if halt["why"] or t["left"] <= 0 or c["left"] <= 0 or stopped():
+                if halt["why"] or t["left"] <= 0 or c["left"] <= 0 or stopped() \
+                        or miss >= 3:
                     break
             c["status"] = "已发满" if c["left"] <= 0 else "部分完成"
+            if c["left"] > 0 and miss >= 3:
+                c["msg"] = "连续几条帖子打不开或不能回，先跳过这门课"
+            elif c["left"] > 0:
+                c["msg"] = ("素材不够：讨论区只找到 %d 条可回的帖子，"
+                            "两轮走完还差 %d 条" % (c["topics"], c["left"]))
             _write(d, courses)
 
         t = total_of(courses)
