@@ -159,13 +159,20 @@ def progress_write(d):
 _CLOSED_RE = re.compile(r"已关闭|已截止|禁止回复|已锁定|不可回复|仅可阅读")
 
 
-def topic_items(port, course_id):
+def topic_items(port, course_id, want=0, max_pages=15):
     """收集该课各个讨论区里可回的全量帖子（含作者、时间、板块）。
 
-    综合讨论 → 随堂讨论逐板块抓。列表是懒加载的：先抓一遍，滚到底再抓，
-    按 href 合并，滚不出新的为止。带「已关闭」标记的帖子跳过。
+    综合讨论 → 随堂讨论逐板块抓。带「已关闭」标记的帖子跳过。
     2026-11-12：以前只抓综合讨论 —— 环境化学这类随堂讨论素材充足的课，
     差额大时素材直接断供；现在哪个板块有可回的帖子就用哪个。
+
+    2026-11-12 晚（关键修正）：列表是**分页**的，不是无限滚动。
+    实测随堂讨论「共117条」、每页 12 条，页面没有内部滚动容器，
+    滚到底还是那 12 条 —— 之前只抓第一页，117 条素材里只用了 12 条，
+    于是同一批帖被反复回 4~5 次、还刷不满。现在点「下一页」逐页抓。
+
+    want：抓够这么多条就停止翻页（0 = 有多少抓多少）。
+    max_pages：最多翻几页，防止死循环。
     """
     out, seen = [], set()
     for board_key, board_name in discuss.BOARDS:
@@ -188,7 +195,28 @@ def topic_items(port, course_id):
             time.sleep(4)
             rows = grab()
         collected = list(rows)
-        for rd in range(3):
+        # 先按分页翻（优课的真实形态）
+        page = 1
+        while page < max_pages:
+            if want and len(out) + len(collected) >= want:
+                break
+            try:
+                r = discuss._ev(port, discuss._NEXT_PAGE_JS)
+            except Exception:
+                break
+            if r != "clicked":
+                break                  # 没有分页控件 / 已经是最后一页
+            page += 1
+            time.sleep(1.8)
+            have = set(x.get("href") for x in collected)
+            fresh = [x for x in grab() if x.get("href") not in have]
+            if not fresh:
+                break                  # 翻过去还是同一批 → 到头了
+            collected.extend(fresh)
+        if page > 1:
+            discuss.log("[循环] %s 翻了 %d 页，共拿到 %d 条" % (board_name, page, len(collected)))
+        # 兜底：万一是无限滚动的形态（别的平台/改版），再滚两轮
+        for rd in range(2):
             try:
                 discuss._ev(port, discuss._SCROLL_TOPICS_JS)
             except Exception:
@@ -196,8 +224,8 @@ def topic_items(port, course_id):
             time.sleep(1.5)
             have = set(x.get("href") for x in collected)
             fresh = [x for x in grab() if x.get("href") not in have]
-            if not fresh and rd > 0:
-                break          # 滚过了还是没有新的 → 这个板块到头了
+            if not fresh:
+                break
             collected.extend(fresh)
         n0 = len(out)
         for x in collected:
@@ -496,7 +524,9 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
             if c["status"] != "待发表" or c["need"] <= 0:
                 continue
             discuss.check_stop()
-            items = topic_items(port, c["course_id"])
+            # want=0：把这个板块的帖子尽量抓全（翻页）。素材够多才不用重复回同一个帖，
+            # 所以这里不按差额截断 —— 118 条素材 vs 差 65 条，每帖只需回 1 次。
+            items = topic_items(port, c["course_id"], want=0)
             c["topics"] = len(items)
             c["students"] = len(set(x["author"] for x in items if x.get("author")))
             _write(d, courses, msg="课程「%s」：%d 条帖子 / %d 名学生"
@@ -517,9 +547,15 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
             hist_max = max([sent_now.get(x.get("href") or "", (0, 0))[0]
                             for x in items] or [0])
             cap = repeat_cap(hist_max, per_pass, c["left"], hi=post_max)
-            passes_here = max(1, min(cap, int(max_passes) if max_passes else cap))
-            discuss.log("[循环] 课程%s：%d 条帖、还差 %d 条 → 每条帖最多回 %d 次、准备跑 %d 趟"
-                        % (c["course_id"], len(items), c["left"], cap, passes_here))
+            # 本轮实际要跑几趟 = ceil(差额 / 每趟能发几条)，别用 cap 当趟数 ——
+            # cap 只是「单帖上限」，被历史最多次数抬起来后会出现「准备跑 6 趟」
+            # 但其实一趟就发完的误导日志。
+            need_pass = -(-int(c["left"]) // per_pass) if c["left"] > 0 else 1
+            passes_here = max(1, min(int(max_passes), need_pass))
+            discuss.log("[循环] 课程%s：%d 条帖、还差 %d 条 → 每趟约发 %d 条，"
+                        "跑 %d 趟；单帖上限 %d 次"
+                        % (c["course_id"], len(items), c["left"], per_pass,
+                           passes_here, cap))
             for pno in range(1, passes_here + 1):
                 dir_now = direction if pno % 2 == 1 else flip(direction)
                 # 每个 pass 开始时重算：上一趟刚发的帖子要立刻计入，

@@ -212,7 +212,7 @@ def main():
         discuss.read_state = lambda: {"stop_ts": 0, "run_started": 0}
         discuss.check_stop = lambda: None
         discuss.uooc_open_topic = lambda port, href: calls.__setitem__("open", calls["open"] + 1)
-        dc.topic_items = lambda port, cid: (calls["order"].append(cid), items())[1]
+        dc.topic_items = lambda port, cid, **kw: (calls["order"].append(cid), items())[1]
         discuss.log = lambda *a, **kw: None
 
         def fake_once(conf, **kw):

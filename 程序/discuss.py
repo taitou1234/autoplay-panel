@@ -1609,6 +1609,27 @@ _SCROLL_TOPICS_JS = r"""
 """
 
 
+# 讨论列表是**分页**的，不是无限滚动（2026-11-12 实测：随堂讨论「共117条」、
+# 每页 12 条，页面没有内部滚动容器，滚到底还是那 12 条）。
+# 只抓第一页 → 素材凭空少 90%，于是同一批帖被反复回 4~5 次。
+# 返回 'clicked' / 'last'（已到最后一页）/ 'none'（没分页控件）。
+_NEXT_PAGE_JS = r"""
+(function(){
+  var as=[].slice.call(document.querySelectorAll('.pagination a'));
+  for(var i=0;i<as.length;i++){
+    if((as[i].innerText||'').trim()==='下一页'){
+      var li=as[i].closest('li');
+      if(li && /disabled/.test(String(li.className||''))) return 'last';
+      try{ as[i].click(); }catch(e){ return 'none'; }
+      return 'clicked';
+    }
+  }
+  return 'none';
+})()
+"""
+
+
+
 def uooc_courses(port):
     """我学的课：从个人中心抓课程 id（真实链接 /home/course/<id>）。"""
     _ev(port, "location.href=%s" % json.dumps(MY_COURSES_URL))
