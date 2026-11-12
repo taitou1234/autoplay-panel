@@ -2045,6 +2045,17 @@ html[data-theme="light"] .qd-panel{
 /* 章节右边没有「要人工/失败」时不要留一个孤零零的橙点：
    :empty 被后面的 .chap-hd .chb{display:inline-flex} 盖掉了，这里补一条更靠后的 */
 #dList .chap-hd .chb:empty{display:none}
+/* 展开层做成可高度过渡的容器：0fr → 1fr 能自适应内容高度，
+   不像 max-height 需要猜一个上限（414 节的课根本猜不准） */
+#dList .crow-wrap{
+  display:grid;grid-template-rows:0fr;opacity:0;list-style:none;min-width:0;
+  transition:grid-template-rows .2s var(--ease), opacity .16s var(--ease);
+}
+#dList .crow-wrap.open{grid-template-rows:1fr;opacity:1}
+#dList .crow-body{
+  min-height:0;overflow:hidden;list-style:none;margin:0;padding:0;
+  display:flex;flex-direction:column;gap:1px;min-width:0;
+}
 /* 一门课结束到下一门课开始：展开后上一门的小节会紧贴下一门的标题，
    给个上间距才看得出「换课了」；第一门不要多出来 */
 #dList .row.crow{margin-top:12px}
@@ -2065,7 +2076,7 @@ html[data-theme="light"] .qd-panel{
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.15.0</span>
+    <span class="ver" id="verTag" title="版本">v1.15.1</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -3194,11 +3205,9 @@ function navGroups(){
   const out = [];
   order.forEach(k=>{
     if (!buckets[k] || !buckets[k].length) return;
-    const rows = buckets[k].slice().sort((a, b)=>{
-      const ar = (a.plat === cur && a.name === RUNNING_COURSE[cur]) ? 0 : 1;
-      const br = (b.plat === cur && b.name === RUNNING_COURSE[cur]) ? 0 : 1;
-      return ar - br;
-    });
+    /* 组内排序跟右侧课程页完全同一套（正在刷 → 未满进度升序 → 已满 → …），
+       否则左侧看是 A 顺序、点开右侧是 B 顺序 */
+    const rows = sortCourses(buckets[k]);
     const P = PLATS[k] || {name: k, color: '#8b919c'};
     out.push({key: k, name: P.name, color: P.color, rows});
   });
@@ -3549,6 +3558,8 @@ function cnavEdges(ul){
 let dTab = 'courses', tFilter = 'all';
 const cTouched = new Map();
 let focusCid = '';          // 左栏高亮的课 = 最近点过的那门
+let animOpenCid = '';       // 这一轮渲染要给哪门课播展开动画
+let collapseTimer = 0;      // 收起动画的定时器（连点两下别叠着跑）
 /* 演示日志的粗分色：真实接入后以驱动的 level 字段为准 */
 /* 演示日志色 + 演示数据保留；humanDur 已由 fmtLeft 接管，这里仍留作演示页用 */
 function humanDur(m){
@@ -3636,6 +3647,42 @@ function courseSections(c){
   }
   _secCache.set(ck, rows);
   return rows;
+}
+/* 课程列表顺序：先按平台（种类）分组，组内按进度排。
+   以前直接用 courses.json 的原序：学习通和优课混着、上一门课的尾巴夹在中间，
+   一眼看不出「哪门该先刷」。现在的口径：
+     正在刷的那门 → 平台（当前平台排第一）→ 组内 未满进度升序 → 已满 → 不计进度 → 未扫描。
+   左右两栏共用这一个排序，避免侧栏和右侧两个顺序。 */
+const PLAT_ORDER = ['chaoxing', 'uooc', 'zhihuishu', 'yuketang'];
+function coursePctOf(x){
+  if (x.ptCounted === true) return Math.max(0, Math.min(100, x.ptPct || 0));
+  if (x.total) return Math.round((x.done || 0) / x.total * 100);
+  return -1;                      // 没有分母，排不进百分比
+}
+function courseRank(x){
+  const running = (x.plat === cur && x.name === RUNNING_COURSE[cur]) ? 0 : 1;
+  const pct = coursePctOf(x);
+  let bucket;
+  if (running === 0) bucket = 0;
+  else if (PLATS[x.plat] && PLATS[x.plat].planned) bucket = 5;
+  else if (x.ptCounted === false) bucket = 3;
+  else if (pct < 0) bucket = 4;
+  else if (pct >= 100) bucket = 2;
+  else bucket = 1;
+  /* 未满的按进度升序（欠得多的先刷）；已满的按 100-pct 也等于 0，无所谓 */
+  const within = pct < 0 ? 0 : pct;
+  return [running, bucket, within];
+}
+function sortCourses(arr){
+  return arr.slice().sort((a, b)=>{
+    const pa = PLAT_ORDER.indexOf(a.plat), pb = PLAT_ORDER.indexOf(b.plat);
+    const ga = a.plat === cur ? -1 : (pa < 0 ? 9 : pa);
+    const gb = b.plat === cur ? -1 : (pb < 0 ? 9 : pb);
+    if (ga !== gb) return ga - gb;
+    const ra = courseRank(a), rb = courseRank(b);
+    for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
+    return String(a.name || '').localeCompare(String(b.name || ''), 'zh');
+  });
 }
 /* 演示模式没有真实任务表：用 fakeSections 造一份同结构的，渲染/统计一条路走 */
 function statOfCourse(c){
@@ -3841,14 +3888,16 @@ function renderDetail(){
     /* 默认展开哪门：正在刷的那门；没有在跑的（刚开面板 / 已停止）就展开第一门还欠任务的，
        否则一进来全是收起状态，等于把「任务」这个信息藏起来了。 */
     const runAny = COURSES.some(x => x.plat===cur && x.name===RUNNING_COURSE[cur]);
+    /* 按渲染顺序（平台分组 + 进度）取第一门还欠账的：
+       用 COURSES 原序取会撞上「默认展开的那门其实排在列表第 4 个」 */
     const firstOpenCid = runAny ? '' : (()=>{
-      const f = COURSES.find(x=>{
+      const f = sortCourses(COURSES).find(x=>{
         const s = statOf.get(String(x.id || x.name));
         return s && s.total > s.done;
       });
       return f ? String(f.id || f.name) : '';
     })();
-    COURSES.forEach(x=>{
+    sortCourses(COURSES).forEach(x=>{
       const CP = PLATS[x.plat];
       const isRunning = x.plat===cur && x.name===RUNNING_COURSE[cur];
       const cid = String(x.id || x.name);
@@ -3921,14 +3970,39 @@ function renderDetail(){
         /* 筛选态下不翻折：展开的是命中项，收起/展开交给筛选条 */
         if (want) return;
         focusCid = cid;
-        cTouched.set(cid, !open);
         detailJumped = '';
+        /* 收起：先把高度过渡到 0，再重画（直接重画会让动画来不及跑） */
+        const body = li.nextElementSibling;
+        if (open && body && body.classList.contains('crow-wrap')){
+          body.classList.remove('open');
+          clearTimeout(collapseTimer);
+          collapseTimer = setTimeout(()=>{
+            cTouched.set(cid, false);
+            detailJumped = '';
+            renderDetail();
+          }, 190);
+          return;
+        }
+        clearTimeout(collapseTimer);
+        animOpenCid = cid;              // 告诉渲染：这一门要做入场
+        cTouched.set(cid, true);
         renderDetail();
       };
       ul.appendChild(li);
       if (!open) return;
 
-      /* ---- 展开层：按 1.x / 2.x 分章，章节可再折叠 ---- */
+      /* ---- 展开层：按 1.x / 2.x 分章，章节可再折叠 ----
+         外面包一层 .crow-wrap：0fr → 1fr 做高度过渡，收起时也有动画。
+         animOpenCid 命中才从 0 起播，否则直接 open ——
+         不然每秒轮询重画时，展开的课会一直重播入场。 */
+      const animateIn = (animOpenCid === cid);
+      if (animateIn) animOpenCid = '';
+      const wrapEl = document.createElement('li');
+      wrapEl.className = 'crow-wrap' + (animateIn ? '' : ' open');
+      const inner = document.createElement('ul');
+      inner.className = 'crow-body';
+      wrapEl.appendChild(inner);
+      ul.appendChild(wrapEl);
       const secs = stat.rows.filter(r=>!want || r.state===want);
       const curSecName = isRunning && MODE==='live'
         ? (((V.s.memory || {}).current) || ((V.s.course || {}).current_section) || '')
@@ -3974,7 +4048,7 @@ function renderDetail(){
             chp.ch === curCh ? '现在这里' : '', '节',
             {allDone, manual: manualN, failed: failN});
           h.li.classList.add('crow-sub');
-          ul.appendChild(h.li);
+          inner.appendChild(h.li);
           if (!h.open) return;
         }
         chp.rows.forEach(t=>{
@@ -4006,14 +4080,20 @@ function renderDetail(){
             const ob = row.querySelector('.topen');
             ob.onclick = (ev)=>{ ev.stopPropagation(); openQuizItem(t.name, ob); };
           }
-          ul.appendChild(row);
+          inner.appendChild(row);
         });
       });
       if (want && !secs.length){
         const e = document.createElement('li');
         e.className = 'row ghost crow-sub';
         e.textContent = '这门课没有要人工的';
-        ul.appendChild(e);
+        inner.appendChild(e);
+      }
+      /* 入场：先把 0fr 这个起点刷进样式计算，再切到 1fr，过渡才有起点。
+         少了这次强制 reflow，插入和改类同属一次样式计算，浏览器直接跳到终态 */
+      if (animateIn){
+        void wrapEl.offsetHeight;
+        requestAnimationFrame(()=>wrapEl.classList.add('open'));
       }
     });
     $('#dFoot').hidden = true;
@@ -4252,6 +4332,7 @@ function focusCourse(x){
   const cid = String(x.id || x.name);
   focusCid = cid;
   tFilter = 'all';
+  animOpenCid = cid;
   cTouched.set(cid, true);
   if (dTab !== 'courses'){
     dTab = 'courses';
@@ -5523,7 +5604,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.15.0';
+const VER = '1.15.1';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
