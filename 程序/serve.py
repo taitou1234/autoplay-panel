@@ -1877,6 +1877,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 conf = discuss.load_conf()
                 if "auto_submit" in body:
                     conf["auto_submit"] = bool(body.get("auto_submit"))
+                # 每门课一个 DeepSeek 对话（默认开）。关掉退回「所有课共用当前会话」
+                if "one_chat_per_course" in body:
+                    conf["one_chat_per_course"] = bool(body.get("one_chat_per_course"))
                 # 综合讨论自动发表的两个选择，存进 discuss.json 下次打开还在
                 if body.get("cycle_order") in ("asc", "desc"):
                     conf["cycle_order"] = body["cycle_order"]

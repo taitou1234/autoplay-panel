@@ -59,6 +59,14 @@ HISTORY_MAX = 80
 RUNLOG_PATH = os.path.join(HERE, "discuss_runs.jsonl")
 RUNLOG_MAX = 600
 
+# 每门课固定用哪个 DeepSeek 会话。课程 id → {url, conv_id, course, updated}。
+# 为什么要存：DeepSeek 的会话地址是 /a/chat/s/<id>，认住这个地址就能
+# 「换课 = 换会话，同一门课一直用同一个会话」，不会每问一题就多一段对话。
+CONV_PATH = os.path.join(HERE, "discuss_convs.json")
+CONV_HOME = "https://chat.deepseek.com/"
+CONV_KEY_DEFAULT = "default"
+CONV_URL_RE = re.compile(r"chat\.deepseek\.com/a/chat/s/([0-9A-Za-z_-]+)")
+
 # ---- 默认配置（可被 discuss.json 覆盖）--------------------------------------
 DEFAULT_CONF = {
     # 讨论帖的冷却时间（秒）。页面提示会覆盖它，这个只是页面不提示时的兜底。
@@ -75,6 +83,9 @@ DEFAULT_CONF = {
     "ds_hourly": 20,
     # True = 填完自动点「发表」；False = 只填，等人点
     "auto_submit": False,
+    # 每门课固定用同一个 DeepSeek 会话：同一门课的话题连在一起，
+    # 换课才切到另一段对话。关掉就沿用旧行为（所有课共用当前会话）。
+    "one_chat_per_course": True,
     # 提问模板。{q} 会被替换成话题正文。
     "prompt": (
         "你是大学生，请针对下面的课程讨论话题写一条讨论回复。\n"
@@ -509,6 +520,172 @@ class Winner:
             pass
 
 
+# ---- 每门课一个 DeepSeek 会话 -------------------------------------------------
+def conv_read():
+    try:
+        with open(CONV_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def conv_write(d):
+    """整份写回；先写临时文件再替换，避免半截 JSON 被下一次读取。"""
+    tmp = CONV_PATH + ".%d.tmp" % os.getpid()
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, CONV_PATH)
+        return True
+    except Exception:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+        return False
+
+
+def conv_key(course_id):
+    return str(course_id or "").strip() or CONV_KEY_DEFAULT
+
+
+def current_course_id(port):
+    """当前优课标签属于哪门课（URL 里的 /course/<数字>）。拿不到返回 default。"""
+    urls = []
+    try:
+        urls.append(uooc_tab(port).get("url") or "")
+    except Exception:
+        pass
+    try:
+        urls += [t.get("url") or "" for t in _tabs(port)
+                 if "uooc.net.cn" in (t.get("url") or "").lower()]
+    except Exception:
+        pass
+    for u in urls:
+        m = re.search(r"/course/(\d+)", u)
+        if m:
+            return m.group(1)
+    return CONV_KEY_DEFAULT
+
+
+def conv_get(course_id):
+    rec = conv_read().get(conv_key(course_id))
+    return rec if isinstance(rec, dict) else {}
+
+
+def conv_save(course_id, course="", url="", conv_id=""):
+    key = conv_key(course_id)
+    d = conv_read()
+    old = d.get(key) if isinstance(d.get(key), dict) else {}
+    rec = {"url": url or old.get("url") or "",
+           "conv_id": conv_id or old.get("conv_id") or "",
+           "course": course or old.get("course") or "",
+           "updated": time.strftime("%Y-%m-%d %H:%M:%S")}
+    d[key] = rec
+    conv_write(d)
+    return rec
+
+
+def _ds_navigate(tab, url):
+    c = cdp.connect(tab["webSocketDebuggerUrl"])
+    try:
+        c.call("Page.navigate", {"url": url}, timeout=20)
+    finally:
+        try:
+            c.ws.close()
+        except Exception:
+            pass
+
+
+def _ds_wait_ready(tab, timeout=30):
+    """等 DeepSeek 页面真正可用：输入框出现 + 历史消息数连续两次不变。
+
+    只等「输入框出现」不够：已有会话的历史消息是异步拉的，早一步发送会
+    在历史还没铺完时打指纹，后面可能把旧回答当新回答。宁可多等 1 秒。
+    """
+    deadline = time.time() + timeout
+    w = None
+    last, stable, err = -1, 0, ""
+    try:
+        while time.time() < deadline:
+            try:
+                if w is None:
+                    w = Winner(tab, js("discuss_ds.js"))
+                v = w.evj("JSON.stringify({input:!!window.__UCDS.inputEl(),"
+                          "count:window.__UCDS.mark().count})", timeout=8) or {}
+            except Exception as e:
+                err = str(e)
+                if w:
+                    w.close()
+                w = None
+                time.sleep(0.5)
+                continue
+            if not v.get("input"):
+                last, stable = -1, 0
+                time.sleep(0.5)
+                continue
+            n = int(v.get("count") or 0)
+            if n == last:
+                stable += 1
+            else:
+                last, stable = n, 0
+            if stable >= 2:
+                return v
+            time.sleep(0.5)
+    finally:
+        if w:
+            w.close()
+    raise RuntimeError("DeepSeek 页面 %d 秒没准备好（输入框/历史消息没加载完）%s"
+                       % (int(timeout), ("：" + err[:120]) if err else ""))
+
+
+def ds_conv_switch(port, course_id, course_name=""):
+    """把这门课切到它固定的会话；第一次用就开一段新对话。
+
+    地址来源只有一处：DeepSeek 自己的 /a/chat/s/<id>。
+    换课 = 导航到那门课的地址，同一门课再次运行 = 回到同一段对话。
+    """
+    key = conv_key(course_id)
+    rec = conv_get(course_id)
+    target = str(rec.get("url") or CONV_HOME).strip() or CONV_HOME
+    t = ds_tab(port)                       # 没有就开一个
+    if not t:
+        raise RuntimeError("没有 DeepSeek 标签页")
+    cur = (t.get("url") or "").strip()
+    same = cur.split("#")[0].rstrip("/") == target.split("#")[0].rstrip("/")
+    if same:
+        _ds_wait_ready(t)
+    else:
+        _ds_navigate(t, target)
+        _ds_wait_ready(t)
+        fresh = ds_tab(port, open_if_missing=False)
+        cur = ((fresh.get("url") if fresh else "") or cur).strip()
+    m = CONV_URL_RE.search(cur)
+    log("[DS对话] %s：%s" % (course_name or key,
+                           ("沿用 " + m.group(1)[:8]) if m else "新对话"))
+    return {"key": key, "url": cur, "conv_id": m.group(1) if m else "",
+            "created": not bool(rec.get("url")), "switched": not same}
+
+
+def ds_conv_capture(port, course_id, course_name="", timeout=8):
+    """发送成功后把当前会话地址记到这门课名下。记不住不影响本次回答。
+
+    新对话的 id 不是点发送那一瞬间就出现在地址栏的（先在本页里换路由），
+    所以这里等几秒；等不到就不记，下次会重新认一次，绝不瞎编地址。
+    """
+    deadline = time.time() + timeout
+    while True:
+        t = ds_tab(port, open_if_missing=False)
+        url = (t.get("url") or "").strip() if t else ""
+        m = CONV_URL_RE.search(url)
+        if m:
+            return conv_save(course_id, course=course_name, url=url, conv_id=m.group(1))
+        if time.time() >= deadline:
+            return {}
+        time.sleep(0.4)
+
+
 # ---- 页面动作 ---------------------------------------------------------------
 def uooc_dump(port):
     t = uooc_tab(port)
@@ -614,7 +791,7 @@ class AnswerGate:
         return False
 
 
-def ds_ask(port, question, conf):
+def ds_ask(port, question, conf, course_key="", course_name=""):
     """把问题发到 DeepSeek 网页，等这一轮回答写完，返回正文文本。
 
     为什么要打指纹：发送后新回答容器不是立刻出现的（先占位、再插 DOM）。
@@ -632,6 +809,13 @@ def ds_ask(port, question, conf):
     t = ds_tab(port)
     if not t:
         raise RuntimeError("DeepSeek 标签页不见了")
+    # 每门课固定同一段对话：同一门课连续问，换课才切会话。
+    # 关掉开关（discuss.json 的 one_chat_per_course=false）就沿用旧行为。
+    if conf.get("one_chat_per_course", True):
+        ds_conv_switch(port, course_key, course_name)
+        t = ds_tab(port)
+        if not t:
+            raise RuntimeError("DeepSeek 标签页不见了")
     w = Winner(t, js("discuss_ds.js"))
     try:
         # ① 先确认账号状态：要登录 / 被限流 / 额度用完，一律不碰页面，直接停
@@ -671,6 +855,13 @@ def ds_ask(port, question, conf):
         if not emptied:
             raise RuntimeError("点了发送但输入框没清空，消息没发出去"
                                "（页面可能卡住/要求人机验证）")
+        # 发送成功后新会话地址才会出现（新对话是发第一条时才生成 id）。
+        # 立刻记下来：哪怕这一轮答案读失败，下次也还回同一段对话。
+        if conf.get("one_chat_per_course", True):
+            try:
+                ds_conv_capture(port, course_key, course_name)
+            except Exception as e:
+                log("[DS对话] 记录失败（不影响本次回答）：%s" % str(e)[:120])
         log("[DS] 已发送（%s），指纹 %s，等回答…" % (r.get("how"), str(m.get("sig"))[:18]))
 
         deadline = time.time() + float(conf["ds_timeout"])
@@ -1005,7 +1196,7 @@ def should_resume(prev, stage):
 
 
 def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_driver=True,
-             meta=None, log_run=True, reset_stop=True):
+             meta=None, log_run=True, reset_stop=True, course_key="", course_name=""):
     """跑一轮：查重 → 抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。
 
     manage_driver=False 用于批量模式（run_all）：外层整批只暂停/恢复一次，
@@ -1015,6 +1206,10 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
     """
     port = cdp_port()
     submit = conf["auto_submit"] if submit is None else submit
+    # 调用方知道课程 id 就直接用；单条模式（看板/命令行）从当前优课地址里认。
+    # 认不出时落到 default：所有情况至少共用一段「默认对话」，不会一题一个。
+    if conf.get("one_chat_per_course", True):
+        course_key = conv_key(course_key or current_course_id(port))
     out = {"ok": False, "stage": "", "msg": ""}
     if reset_stop:
         begin_run()
@@ -1067,7 +1262,8 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
         write_state(phase="ask", stage="ask", msg="问 DeepSeek")
         prompt = str(conf["prompt"]).replace("{q}", qtext)
         try:
-            ans = clean_answer(ds_ask(port, prompt, conf))
+            ans = clean_answer(ds_ask(port, prompt, conf,
+                                      course_key=course_key, course_name=course_name))
         except DsRisk:
             rate_record(conf, risk=True)     # 被限流：记一次并退避
             raise
@@ -1324,7 +1520,9 @@ def run_all(conf, submit=None, dry=False, on_step=None, plan=None):
                 continue
             log("[批量] %d/%d 打开：%s" % (i + 1, len(plan), tag))
             uooc_open_topic(port, item["href"])
-            r = run_once(conf, submit=submit, dry=dry, manage_driver=False)
+            r = run_once(conf, submit=submit, dry=dry, manage_driver=False,
+                         course_key=item.get("course_id", ""),
+                         course_name=item.get("course", ""))
             r["tag"] = tag
             out["results"].append(r)
             out["done"] = i + 1
@@ -1469,7 +1667,8 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
                 log("[刷满] %s 第 %d/%d 条 → %s" % (tag, posting + 1, need, it["board"]))
                 uooc_open_topic(port, it["href"])
                 r = run_once(conf, submit=submit, dry=dry, force=True,
-                             manage_driver=False, log_run=False)
+                             manage_driver=False, log_run=False,
+                             course_key=cid, course_name="课程%s" % cid)
                 if r.get("stage") == "dup":
                     log("[刷满] 这条话题答过，换下一个")
                     continue
