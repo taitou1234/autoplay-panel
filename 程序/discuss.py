@@ -102,8 +102,10 @@ DEFAULT_CONF = {
     "min_answer": 40,
     # 同一话题多久内不许重复答（秒）。0 = 不查重。
     "dup_window": 7200,
-    # 填完之后是否把输入框滚到可见
-    "focus_ds": False,
+    # 提问前把 DeepSeek 标签切到前台。后台标签会被浏览器节流，点了发送
+    # 页面却不处理，表现成「点了发送但输入框没清空」（2026-11-12 连挂 3 轮）。
+    # 讨论期间刷课已暂停，切前台不影响抓视频；真嫌抢焦点可以设成 False。
+    "focus_ds": True,
     # 整批（按成绩刷满）跑完把「涨了多少分」推到手机（走 netnotify.py）。
     # 没配手机通道时静默跳过；只有真发了帖才推，不发空通知。
     "notify_batch": True,
@@ -836,10 +838,22 @@ def ds_ask(port, question, conf, course_key="", course_name=""):
         if rk.get("hit"):
             raise DsRisk("DeepSeek 页面提示「%s」——先别问，等一会儿再跑" % rk.get("word"))
 
+        # 后台标签会被浏览器节流：点了发送，页面却不处理输入框和 DOM，
+        # 表现就是「点了一次发送但输入框没清空」。2026-11-12 下午连挂 3 轮
+        # 全因这个（32 次失败全挤在 17:51~17:58 那一段，之后自己好了）。
+        # 讨论期间刷课已暂停，把 DeepSeek 切到前台不碍事。
+        if conf.get("focus_ds", True):
+            try:
+                w.c.call("Page.bringToFront", {}, timeout=5)
+                time.sleep(0.4)
+            except Exception as e:
+                log("[DS] 切前台失败（继续跑）：%s" % str(e)[:80])
+
         m = w.evj("JSON.stringify(window.__UCDS.mark())") or {}
         if not m.get("count") and not m.get("sig"):
             # 页面上一条回答都没有，属于正常（新会话），mark 里 count=0 就行
             pass
+        base_count = int(m.get("count") or 0)
 
         wr = w.evj("JSON.stringify(window.__UCDS.setText(%s))" % json.dumps(question),
                    timeout=20) or {}
@@ -849,20 +863,39 @@ def ds_ask(port, question, conf, course_key="", course_name=""):
         if not r.get("ok"):
             raise RuntimeError("发送失败：%s" % r.get("msg"))
 
-        # 发送成功最硬的证据：输入框被页面清空了。点了按钮但消息没进队列时，
-        # 输入框里字还在 —— 不查这一下，就得干等 90 秒才报"没有输出"。
-        emptied = False
-        for attempt in (1, 2):
-            time.sleep(1.6)
-            emptied = w.ev("(function(){var i=window.__UCDS.inputEl();"
-                           "return i ? i.value.length === 0 : false;})()") is True
-            if emptied:
+        # 发送成功的最硬证据：输入框被页面清空。
+        # 但不能「等 1.6 秒看一眼、没清就再点一次」——第二次很可能点到
+        # 已经变成「停止生成」的那个按钮（同一个位置、同一套 primary 类名），
+        # 把刚发出去的回答掐掉。所以改成：
+        #   点一次 → 最多等 10 秒，每 0.4 秒看三个信号（任一命中即成功）
+        #     ① 输入框空了  ② 出现「停止生成」  ③ 回答容器变多
+        #   3.5 秒还一条都没有、页面也没在生成，才补点第二次。
+        SER_WAIT = 10.0
+        ser_deadline = time.time() + SER_WAIT
+        emptied, clicks = False, 1
+        next_click = time.time() + 3.5
+        last = {}
+        while time.time() < ser_deadline:
+            time.sleep(0.4)
+            last = w.evj("JSON.stringify((function(){"
+                         "var i=window.__UCDS.inputEl();"
+                         "var t=i?((i.value!==undefined?i.value:(i.innerText||''))||''):'';"
+                         "return {empty:t.trim().length===0,"
+                         " n:window.__UCDS.answers().length,"
+                         " streaming:window.__UCDS.streaming()};})())") or {}
+            if last.get("empty") or int(last.get("n") or 0) > base_count \
+                    or last.get("streaming"):
+                emptied = True
                 break
-            log("[DS] 点了一次发送但输入框没清空（第 %d 次），重试" % attempt)
-            w.evj("JSON.stringify(window.__UCDS.send())")
+            if clicks < 2 and time.time() >= next_click:
+                w.evj("JSON.stringify(window.__UCDS.send())")
+                clicks += 1
+                next_click = time.time() + 4.0
+                log("[DS] 3.5 秒没动静，补点一次发送（共 %d 次）" % clicks)
         if not emptied:
-            raise RuntimeError("点了发送但输入框没清空，消息没发出去"
-                               "（页面可能卡住/要求人机验证）")
+            raise RuntimeError("点了 %d 次发送，%.0f 秒内输入框没清空、也没开始生成"
+                               "（页面可能卡住/要求人机验证），去 DeepSeek 页面看一眼"
+                               % (clicks, SER_WAIT))
         # 发送成功后新会话地址才会出现（新对话是发第一条时才生成 id）。
         # 立刻记下来：哪怕这一轮答案读失败，下次也还回同一段对话。
         if conf.get("one_chat_per_course", True):
@@ -1347,6 +1380,10 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
         rate_gate(conf)                 # 提问间隔/每小时上限；这里的 DsRisk 不记次数
         check_stop()
         write_state(phase="ask", stage="ask", msg="问 DeepSeek")
+        # stage 必须同时写进 out：失败时 fail(out.get("stage")) 拿的是这个值。
+        # 不写的话从抓题阶段带过来还是 "extract"，上层会把「DeepSeek 发不出去」
+        # 误判成「这帖打不开/不能回」——2026-11-12 就是这么把整门课的素材判死的。
+        out.update(stage="ask")
         prompt = str(conf["prompt"]).replace("{q}", qtext)
         try:
             ans = clean_answer(ds_ask(port, prompt, conf,

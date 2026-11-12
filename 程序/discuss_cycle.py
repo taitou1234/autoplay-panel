@@ -414,6 +414,7 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                 continue
 
             miss = 0          # 连续几条打不开/不能回（已关闭、页面坏了）
+            env_miss = 0      # 连续几次环境故障（DeepSeek 发不出去/填不进/提交不认）
             for pno in range(1, max(1, max_passes) + 1):
                 dir_now = direction if pno % 2 == 1 else flip(direction)
                 picks = pass_picks(items, dir_now)
@@ -441,11 +442,24 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                                          course_key=c["course_id"],
                                          course_name=c["course"])
                     if not r.get("ok"):
+                        st = r.get("stage")
                         discuss.log("[循环] 跳过（%s）：%s"
-                                    % (r.get("stage"), str(r.get("msg"))[:100]))
-                        if r.get("stage") == "cdp":
+                                    % (st, str(r.get("msg"))[:100]))
+                        if st == "cdp":
                             break
-                        if r.get("stage") == "extract":
+                        if st in ("ask", "fill", "submit"):
+                            # 环境故障：DeepSeek 发不出去 / 填不进输入框 / 点了发表
+                            # 但没被页面认。换一帖重来结果一样，所以不算「这帖回不了」，
+                            # 也不能把整门课的素材判死（2026-11-12 就是这么连挂 3 轮、
+                            # 整轮 0 条的）。连着 2 次就停这门课，剩下的课照跑。
+                            env_miss += 1
+                            if env_miss >= 2:
+                                discuss.log("[循环] 连续 %d 次卡在「%s」，"
+                                            "「%s」这一轮先跳过（不是帖子的问题）"
+                                            % (env_miss, st, c["course"]))
+                                break
+                            continue
+                        if st == "extract":
                             # 这帖打不开/回不了（已关闭之类），换下一帖；
                             # 连续 3 条都这样才是页面真不对劲，这门课先放下
                             miss += 1
@@ -455,6 +469,7 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                                 break
                         continue
                     miss = 0
+                    env_miss = 0
                     counted = bool(submit and not dry and r.get("submit_ok") is not False)
                     rec = {"action": "cycle", "round": d["round"],
                            "course_id": c["course_id"], "course": c["course"],
@@ -490,10 +505,14 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                     if c["left"] <= 0:
                         break
                 if halt["why"] or t["left"] <= 0 or c["left"] <= 0 or stopped() \
-                        or miss >= 3:
+                        or miss >= 3 or env_miss >= 2:
                     break
             c["status"] = "已发满" if c["left"] <= 0 else "部分完成"
-            if c["left"] > 0 and miss >= 3:
+            if c["left"] > 0 and env_miss >= 2:
+                # 这条要说清「不是没素材」，否则用户以为是课程帖子回完了
+                c["msg"] = ("卡在环境故障（DeepSeek 没发出去 / 填不进 / 提交没被页面认），"
+                            "这一轮先跳过——不是这课没帖子可回")
+            elif c["left"] > 0 and miss >= 3:
                 c["msg"] = "连续几条帖子打不开或不能回，先跳过这门课"
             elif c["left"] > 0:
                 c["msg"] = ("素材不够：讨论区只找到 %d 条可回的帖子，"
