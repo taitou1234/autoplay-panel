@@ -1566,9 +1566,17 @@ _COURSES_JS = r"""
     var m=(a.getAttribute('href')||'').match(/\/home\/course\/(\d+)/);
     if(!m || seen[m[1]]) return;
     seen[m[1]]=1;
-    var card=a.closest('[class*=course]')||a.parentElement;
-    var nm=((card&&card.innerText)||'').replace(/\s+/g,' ').trim().slice(0,40);
-    out.push({id:m[1], name:nm});
+    /* 2026-11-12 修：以前用 a.closest('[class*=course]')，命中的是最近那层
+       div.course-statue —— 里面只有「待完成作业:5 待完成测验:13」，
+       课程名反而在后面两层（div.course-info）里。
+       结果课名全是空的，界面只能显示「课程 1206288713」。 */
+    var card=a.closest('.course-info')||a.closest('.course-item')
+            ||a.closest('[class*=course]')||a.parentElement;
+    var nm=((card&&card.innerText)||'').replace(/\s+/g,' ').trim();
+    /* 卡片文字 = 「课名 (学期) 老师（学校） 待完成作业:5 … 继续学习 申请退课」，
+       课名在「待完成作业」之前，直接切掉后面那一堆。 */
+    nm = nm.split(/待完成作业|待完成测验|继续学习|申请退课|开课中|即将开始/)[0].trim();
+    out.push({id:m[1], name:nm.slice(0,60)});
   });
   return JSON.stringify(out);
 })()

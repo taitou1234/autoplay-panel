@@ -144,6 +144,8 @@ _NAME_NOISE = re.compile(r"^(?:待完成(?:作业|测验)[:：]\s*\d+\s*)+")
 
 def clean_name(s):
     t = _NAME_NOISE.sub("", (s or "").strip())
+    # 卡片文字还带着「郑艳君（ 湖北工程学院）」这种老师+学校，课名在它前面。
+    t = re.sub(r"\s+\S{2,6}\s*[（(][^）)]*[）)]\s*$", "", t)
     t = re.sub(r"\s+", " ", t).strip()
     return t[:30]
 
