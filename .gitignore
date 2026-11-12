@@ -27,6 +27,7 @@ caffeinate.log
 程序/discuss_state.json
 程序/discuss_rate.json
 程序/discuss_history.json
+程序/discuss_convs.json
 
 # ---- 本机状态（端口/地址，跟这台机器绑定，入库只会让仓库每次运行都变脏）----
 程序/panel-url.txt

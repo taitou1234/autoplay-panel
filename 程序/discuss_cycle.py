@@ -384,7 +384,9 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                     discuss.uooc_open_topic(port, it["href"])
                     r = discuss.run_once(conf, submit=submit, dry=dry, force=True,
                                          manage_driver=False, log_run=False,
-                                         reset_stop=False)
+                                         reset_stop=False,
+                                         course_key=c["course_id"],
+                                         course_name=c["course"])
                     if not r.get("ok"):
                         discuss.log("[循环] 跳过（%s）：%s"
                                     % (r.get("stage"), str(r.get("msg"))[:100]))
