@@ -722,44 +722,43 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rrow-l1 .rt{flex:none;font-size:11px;color:var(--fg-3);font-variant-numeric:tabular-nums}
 .rrow-l2{font-size:11.5px;line-height:16px;color:var(--fg-3);
-  font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  font-variant-numeric:tabular-nums;word-break:break-word;white-space:normal}
 .rrow-l2 .up{color:var(--ok)}
 .rrow-l2 .flat{color:var(--fg-3)}
 .rrow-ans{margin:4px 0 0;padding:8px 9px;border-radius:6px;background:var(--bg);
   font-size:12.5px;line-height:19px;color:var(--fg-2);white-space:pre-wrap;word-break:break-word}
 .rrow-ans[hidden]{display:none}
 /* —— 发表进度：照侧栏「课程 · 完成度」的口径：课名 + 已发/目标 + 细进度条 ——
-   状态色只用语义色：绿=发满 / 橙=待发 / 灰=不计；列表自己滚，页面不长高。 */
-.psec{display:flex;flex-direction:column;gap:6px;min-width:0;margin-top:2px}
-.ptotal{display:flex;align-items:baseline;gap:8px;min-width:0}
-.ptotal b{flex:1 1 auto;min-width:0;font-size:13px;font-weight:500;color:var(--fg);
+   类名统一加 dsx- 前缀：项目里早有一个横向布局的 .prow（127 行），
+   撞名会被它的 align-items:center 把内容压成居中。 */
+.dsx-sec{display:flex;flex-direction:column;gap:5px;min-width:0;
+  flex:none;margin-top:2px}
+.dsx-total{display:flex;align-items:baseline;gap:8px;min-width:0}
+.dsx-total b{flex:1 1 auto;min-width:0;font-size:13px;font-weight:500;color:var(--fg);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ptotal .pv{flex:none;font-size:12px;font-weight:600;color:var(--fg-2);
+.dsx-total .pv{flex:none;font-size:12px;font-weight:600;color:var(--fg-2);
   font-variant-numeric:tabular-nums}
-.pbar{height:4px;border-radius:999px;background:var(--line);overflow:hidden;flex:none}
-.pbar>i{display:block;height:100%;width:0;border-radius:999px;background:var(--ok);
+.dsx-bar{height:4px;border-radius:999px;background:var(--line);overflow:hidden;flex:none}
+.dsx-bar>i{display:block;height:100%;width:0;border-radius:999px;background:var(--ok);
   transition:width var(--mo)}
-.pbox{display:flex;flex-direction:column;gap:4px;min-width:0;
-  max-height:clamp(140px,24dvh,240px);overflow-y:auto;overscroll-behavior:contain;
-  padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
-.pset{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
-.pset label{flex:none;font-size:11.5px;color:var(--fg-3)}
-.pset select{appearance:none;background:var(--row);color:var(--fg);
+.dsx-box{display:flex;flex-direction:column;gap:4px;min-width:0;min-height:110px;
+  flex:none;max-height:clamp(150px,20dvh,200px);overflow-y:auto;
+  overscroll-behavior:contain;
+  padding:5px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.dsx-set{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.dsx-set label{flex:none;font-size:11.5px;color:var(--fg-3)}
+.dsx-set select{appearance:none;background:var(--row);color:var(--fg);
   border:1px solid var(--line);border-radius:7px;padding:5px 9px;
   font-size:11.5px;font-family:inherit;cursor:pointer}
-.prow{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border-radius:7px;
-  background:var(--row);min-width:0}
-.prow-l1{display:flex;align-items:baseline;gap:8px;min-width:0}
-.prow-l1 b{flex:1 1 auto;min-width:0;font-size:12.5px;font-weight:500;color:var(--fg);
+.dsx-row{display:flex;flex-direction:column;align-items:stretch;gap:3px;
+  padding:5px 9px;border-radius:7px;background:var(--row);min-width:0;flex:none}
+.dsx-l1{display:flex;align-items:baseline;gap:8px;min-width:0}
+.dsx-l1 b{flex:1 1 auto;min-width:0;font-size:12.5px;font-weight:500;color:var(--fg);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.prow-l1 .pv{flex:none;font-size:12px;font-weight:600;color:var(--fg-2);
+.dsx-l1 .pv{flex:none;font-size:12px;font-weight:600;color:var(--fg-2);
   font-variant-numeric:tabular-nums}
-.prow.done .pv{color:var(--ok)}
-.prow.wait .pv{color:var(--warn)}
-.prow-l2{font-size:11.5px;line-height:16px;color:var(--fg-3);
-  font-variant-numeric:tabular-nums;word-break:break-word}
-.pcheck{font-size:11px;color:var(--ok)}
-.pcheck.bad{color:var(--err)}
+.dsx-row.done .pv{color:var(--ok)}
+.dsx-row.wait .pv{color:var(--warn)}
 /* —— 讨论回复独立页签（2026-11-11 从答题第4步拆出来）——
    里面只有一张卡，不再套「步骤卡」的边框；编号也去掉（没有第几步了）。
    两块列表给足高度但仍在窗口内滚，页面不随记录数变长。 */
@@ -767,12 +766,13 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 #discussPane .qs[data-state=active]{border:0;background:transparent;padding:0}
 #discussPane .qs-h{cursor:default}
 #discussPane .dbox{max-height:clamp(200px,38dvh,420px)}
-#discussPane .qs-b{gap:10px}
+#discussPane .qs-b{gap:10px;overflow-y:auto;overscroll-behavior:contain}
 /* 内容少时最后那块「执行流水」吃掉剩余高度，面板底下不留黑；
    它自己滚，记录再多也不会把页面拉长。整条链都要 min-height:0。 */
 #discussPane .qs,#discussPane .qs-b{flex:1 1 auto;min-height:0}
 #discussPane .dsec:last-child{flex:1 1 auto;min-height:0}
-#discussPane .dsec:last-child .dbox{flex:1 1 auto;max-height:none;min-height:140px}
+#discussPane .dsec:last-child .dbox{flex:1 1 auto;min-height:175px;
+  max-height:clamp(220px,45dvh,460px)}
 /* 六个页签在窄屏平分时字号收一点，角标才不会把文字挤没 */
 @media (max-width:420px){
   .dtabs button{font-size:12px;padding:0 3px}
@@ -2230,7 +2230,7 @@ html[data-theme="light"] .qd-panel{
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.13.7</span>
+    <span class="ver" id="verTag" title="版本">v1.14.0</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2416,11 +2416,9 @@ html[data-theme="light"] .qd-panel{
                 <button class="qmini qmini-cta" id="dsGo" type="button">自动回复</button>
               </span></div>
             <div class="qs-b">
-              <p class="qhint">点「自动回复」：读当前话题 → 去 DeepSeek 网页问 → 把回答填进输入框。
-                默认只填不发，要真发帖把「发表」打开。
-                <b>前提</b>：优课停在某一帖的详情页，另一个标签页开着 DeepSeek 并已登录。
-                「只读成绩」看每门课还差几条；「刷到满」按差额真发帖
-                （1 分/条那类只发到参与档，不刷屏）。
+              <p class="qhint">单轮要自己停在某帖详情页、DeepSeek 标签已登录，默认只填不发。
+                <b>开始自动发表</b>会重抓成绩、按进度顺序逐课进综合讨论，每名学生发 1 条，
+                走到末尾反转方向再一轮。上面的进度和下面的流水可随时对数。
                 <span class="qhist" id="dsHist"></span></p>
               <div class="qrow qrow-wrap">
                 <button class="qbtn qbtn-main" id="dsRun">自动回复</button>
@@ -2434,14 +2432,14 @@ html[data-theme="light"] .qd-panel{
 
               <!-- 发表进度：每次启动重抓成绩算分母，课程总数 / 每课进度 / 总进度，
                    和侧栏「课程 · 完成度」同一套展示口径。两个下拉决定本轮顺序与方向。 -->
-              <div class="psec">
+              <div class="dsx-sec">
                 <div class="dsec-h">
                   <span class="dsec-t">发表进度</span>
                   <span class="dsec-meta" id="dsProgMeta">还没开始</span>
                 </div>
-                <div class="ptotal"><b id="dsProgTitle">—</b><span class="pv" id="dsProgPct">0%</span></div>
-                <div class="pbar"><i id="dsProgFill"></i></div>
-                <div class="pset">
+                <div class="dsx-total"><b id="dsProgTitle">—</b><span class="pv" id="dsProgPct">0%</span></div>
+                <div class="dsx-bar"><i id="dsProgFill"></i></div>
+                <div class="dsx-set">
                   <label for="dsOrder">课程顺序</label>
                   <select id="dsOrder">
                     <option value="asc">进度少的先</option>
@@ -2454,7 +2452,7 @@ html[data-theme="light"] .qd-panel{
                   </select>
                   <button class="qmini qmini-warn" id="dsCycle" type="button">开始自动发表</button>
                 </div>
-                <div class="pbox" id="dsProgBox">
+                <div class="dsx-box" id="dsProgBox">
                   <div class="dbox-hint">点「开始自动发表」会先重抓一遍成绩，再按上面两个选择逐课发。</div>
                 </div>
               </div>
@@ -5193,19 +5191,18 @@ async function openQuizItem(name, btn){
     }
     cs.forEach(c=>{
       const done = (c.status === '已满分' || c.status === '已发满' || c.left <= 0);
-      const row = el('div', 'prow' + (done ? ' done' : (c.need > 0 ? ' wait' : '')));
-      const l1 = el('div','prow-l1');
+      const row = el('div', 'dsx-row' + (done ? ' done' : (c.need > 0 ? ' wait' : '')));
+      const l1 = el('div','dsx-l1');
       l1.appendChild(el('b','', cname(c)));
-      l1.appendChild(el('span','pv', pctClamp(c.pct) + '%'));
+      l1.appendChild(el('span','pv',
+        (c.done || 0) + '/' + (c.target || 0) + ' · ' + pctClamp(c.pct) + '%'));
       row.appendChild(l1);
-      const bar = el('div','pbar'), fill = el('i');
+      const bar = el('div','dsx-bar'), fill = el('i');
       fill.style.width = pctClamp(c.pct) + '%';
       bar.appendChild(fill); row.appendChild(bar);
-      row.appendChild(el('div','prow-l2',
-        '已发 ' + (c.done || 0) + '/' + (c.target || 0) + ' 条 · 本轮需 '
-        + (c.need || 0) + ' 条 · ' + (c.status || '—')
-        + (c.topics ? (' · ' + c.topics + ' 帖 / ' + c.students + ' 人') : '')
-        + (c.left > 0 ? (' · 还差 ' + c.left + ' 条') : '')));
+      row.title = (c.course || '') + ' · ' + (c.status || '')
+        + ' · 本轮需 ' + (c.need || 0) + ' 条 · 还差 ' + (c.left || 0) + ' 条'
+        + (c.topics ? (' · ' + c.topics + ' 帖/' + c.students + ' 人') : '');
       progBox.appendChild(row);
     });
   };
@@ -5285,14 +5282,24 @@ async function openQuizItem(name, btn){
       rMeta.textContent = '';
       return;
     }
+    const cur = lastProgress || {}, t = cur.total || {};
+    const mine = rows.filter(x => x.action === 'cycle' && cur.round
+                                  && x.round === cur.round && x.counted);
     rows.slice().reverse().forEach(r=>{
       const row = el('div', 'rrow');
       const l1 = el('div', 'rrow-l1');
-      l1.appendChild(el('b', '', r.title || '(没抓到标题)'));
+      const bt = el('b', '', r.title || '(没抓到标题)');
+      bt.title = r.title || '';
+      l1.appendChild(bt);
       l1.appendChild(el('span', 'rt', fmtTs(r.ts)));
       row.appendChild(l1);
-      const l2 = el('div', 'rrow-l2',
-        (r.board || '—') + ' · ' + num(r.chars, 0) + ' 字 · '
+      const where = (r.action === 'cycle')
+        ? (r.course || '—') + ' · 目标 ' + (r.author || '无名')
+          + ' · 列表第 ' + (r.list_index || 0) + '/' + (r.list_total || 0) + ' 条'
+          + ' · ' + (r.direction === 'old_first' ? '旧→新' : '新→旧')
+          + ' 第 ' + (r.pass || 1) + ' 轮 · ' + num(r.chars, 0) + ' 字'
+        : ((r.board || '—') + ' · ' + num(r.chars, 0) + ' 字');
+      const l2 = el('div', 'rrow-l2', where + ' · '
         + (r.submitted ? '已发表' : '只填未发')
         + (r.score_after === undefined ? '' : ' · ' + num(r.score_before) + '→' + num(r.score_after) + ' 分'));
       const d = Number(r.delta_score);
@@ -5301,19 +5308,46 @@ async function openQuizItem(name, btn){
       }
       row.appendChild(l2);
       const ans = el('p', 'rrow-ans', r.answer || '（这条没记到答案）');
-      ans.hidden = true;
+      ans.hidden = false;   // 完整内容默认摆出来，点一下才收起，方便逐条核对
       row.appendChild(ans);
       row.onclick = ()=>{ ans.hidden = !ans.hidden; };
       rBox.appendChild(row);
     });
-    rMeta.textContent = '最近 ' + rows.length + ' 条 · 点开看答案';
+    let tail = '最近 ' + rows.length + ' 条 · 点一下收起答案';
+    if (cur.round){
+      const same = mine.length === (t.posted || 0);
+      tail += ' · 本轮进度 ' + (t.posted || 0) + ' 条 / 记录 ' + mine.length + ' 条 '
+        + (same ? '· 对得上' : '· 对不上');
+    }
+    rMeta.textContent = tail;
   };
 
   const loadRuns = async ()=>{
     try{
-      const r = await fetchT('/discuss/runs?limit=60', null, 8000).then(x=>x.json());
+      const [r, p] = await Promise.all([
+        fetchT('/discuss/runs?limit=200', null, 8000).then(x=>x.json()),
+        fetchT('/discuss/progress', null, 5000).then(x=>x.json()).catch(()=>({ok:false}))
+      ]);
+      if (p && p.ok && p.progress) lastProgress = p.progress;
       if (r && r.ok) renderRuns(r.runs || []);
     }catch(e){ /* 看板没起来就静默，别在界面上刷红字 */ }
+  };
+
+  /* 两个选择存进 discuss.json，下次打开看板还在 */
+  const saveCycleConf = ()=>{
+    if (!ordSel || !dirSel) return;
+    fetchT('/discuss/config', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({cycle_order: ordSel.value,
+                            cycle_direction: dirSel.value})
+    }, 6000).catch(()=>{});
+  };
+  if (ordSel) ordSel.onchange = saveCycleConf;
+  if (dirSel) dirSel.onchange = saveCycleConf;
+  if (cycleBtn) cycleBtn.onclick = ()=>{
+    if (busy || srvBusy) return;
+    if (!confirm('会先重抓一遍成绩，再按所选顺序在综合讨论里真发帖。开始？')) return;
+    go(false, false, 'cycle');
   };
 
   gBtn.onclick = ()=>loadGrades();
@@ -5735,7 +5769,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.13.7';
+const VER = '1.14.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

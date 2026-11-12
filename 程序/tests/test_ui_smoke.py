@@ -161,11 +161,20 @@ def main():
         time.sleep(1.5)
         cnt = ev("document.querySelectorAll('#dsRunBox .rrow').length")
         check("执行流水能列出记录", isinstance(cnt, int) and cnt >= 1, cnt)
-        opened = ev("(function(){var r=document.querySelector('#dsRunBox .rrow');"
-                    "if(!r) return 'none'; r.click();"
-                    "var a=r.querySelector('.rrow-ans');"
-                    "return (a && !a.hidden && a.textContent.length > 20) ? 'ok' : 'bad'})()")
-        check("点一条能看到完整答案", opened == "ok", opened)
+        visible = ev("(function(){var r=document.querySelector('#dsRunBox .rrow');"
+                     "if(!r) return 'none'; var a=r.querySelector('.rrow-ans');"
+                     "return (a && !a.hidden && a.textContent.length > 20) ? 'ok' : 'bad'})()")
+        check("记录默认就显示完整答案", visible == "ok", visible)
+        folded = ev("(function(){var r=document.querySelector('#dsRunBox .rrow');"
+                    "r.click(); var a=r.querySelector('.rrow-ans');"
+                    "return a.hidden ? 'ok' : 'bad'})()")
+        check("点一下能收起答案", folded == "ok", folded)
+        okp = ev("(function(){return [!!document.querySelector('#dsProgBox'),"
+                 "!!document.querySelector('#dsProgFill'),"
+                 "!!document.querySelector('#dsOrder'),"
+                 "!!document.querySelector('#dsDirection'),"
+                 "!!document.querySelector('#dsCycle')].join(',')})()")
+        check("发表进度概览与顺序/方向控件齐全", okp == "true,true,true,true,true", okp)
 
         # 「只读成绩」失败时给的是人话提示：用假响应，跟本机有没有浏览器解耦
         ev("(function(){window.__of=window.fetch; window.fetch=function(u,o){"
