@@ -440,9 +440,9 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
     except (TypeError, ValueError):
         post_max = 2
     try:
-        post_gap = int(conf.get("ds_same_post_gap", 900))
+        post_gap = int(conf.get("ds_same_post_gap", 0))
     except (TypeError, ValueError):
-        post_gap = 900
+        post_gap = 0
 
     dup_skipped = []          # 本轮因为「同一帖」被跳过的条目
     d = {"round": int(progress_read().get("round") or 0) + 1,
@@ -650,9 +650,8 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
             # 差值算不清的时候，用户第一个疑问就是「为什么不继续发」——
             # 直接写清楚是「帖子已经回过太多次」被主动跳过的，不是程序坏了。
             out["dup_skipped"] = len(dup_skipped)
-            out["msg"] += ("；另跳过 %d 条已回过的帖（同一帖上限 %s 次 / 间隔 %s 分钟）"
-                           % (len(dup_skipped), post_max if post_max > 0 else "不限",
-                              int(post_gap / 60) if post_gap > 0 else 0))
+            out["msg"] += ("；另跳过 %d 条已回够次数的帖（同一帖上限 %s 次）"
+                           % (len(dup_skipped), post_max if post_max > 0 else "不限"))
         if halt["why"]:
             out["halt_reason"] = halt["why"]
             out["msg"] += "；已自动停下：%s" % halt["why"]
