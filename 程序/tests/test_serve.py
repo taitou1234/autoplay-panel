@@ -102,6 +102,35 @@ def main():
             ok = False
         check("接口 /platforms 正常", st == 200 and ok, "HTTP %s" % st)
 
+        # --- 4.6) /discuss/grades 的 max_age 透传（2026-11-12 去重复用）---
+        # 前端开页发 ?max_age=1800 复用缓存、点「重读成绩」不带参数强制重读；
+        # serve 必须把这个参数原样交给 grades，并把抓取时间回给界面。
+        import grades
+        seen = []
+        real = grades.all_courses
+
+        def fake_all(port=None, ids=None, max_age=None):
+            seen.append(max_age)
+            return [{"course_id": "1", "course": "测试课", "discuss": None}]
+
+        try:
+            grades.all_courses = fake_all
+            st, body, _ = req(port, "/discuss/grades?max_age=1800")
+            j1 = json.loads(body.decode("utf-8"))
+            st2, body2, _ = req(port, "/discuss/grades")
+            j2 = json.loads(body2.decode("utf-8"))
+            st3, body3, _ = req(port, "/discuss/grades?max_age=abc")
+            check("max_age 原样传给 grades", seen == [1800, None, None], seen)
+            check("带 max_age 有响应", st == 200 and st2 == 200 and st3 == 200,
+                  "%s/%s/%s" % (st, st2, st3))
+            check("响应带 courses", bool(j1.get("courses")) and bool(j2.get("courses")))
+            check("响应带抓取时间字段",
+                  "cached_at" in j1 and "reused" in j1 and "cached_age" in j1,
+                  sorted(j1.keys()))
+            check("非法 max_age 当作没传（不 500）", st3 == 200, "HTTP %s" % st3)
+        finally:
+            grades.all_courses = real
+
         # --- 5) tail() 与整文件最后一行一致 ---
         p = os.path.join(serve.APP_DIR, "driver.log")
         if os.path.isfile(p):

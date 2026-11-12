@@ -108,7 +108,7 @@ def main():
         {"course_id": "102", "course": "生物", "discuss": fake_plan(8, 1, 80.0)},
     ]
 
-    def fake_refresh(port, only=None):
+    def fake_refresh(port, only=None, max_age=None):
         calls["refresh"] += 1
         return dc._real_refresh_shim(fake_rows)
 
@@ -184,7 +184,7 @@ def main():
             {"course_id": "101", "course": "Java", "discuss": fake_plan(5, 1, 50.0)},
             {"course_id": "102", "course": "生物", "discuss": fake_plan(9, 0, 90.0)},
         ]
-        def fake_refresh2(port, only=None):
+        def fake_refresh2(port, only=None, max_age=None):
             calls["refresh"] += 1
             return dc._real_refresh_shim(fake_rows2)
 
@@ -217,6 +217,43 @@ def main():
         except Exception:
             pass
 
+    # ---- 6. 成绩缓存：读过一次就别再开浏览器重读（2026-11-12）--------------
+    # 真实场景：看板点「只读成绩」读了 3 门课（约 45 秒），紧接着点
+    # 「开始自动发表」，旧代码又逐课重读一遍。这里只验缓存这一层。
+    grades.cache_clear()
+    stat = {"read": 0}
+    keep = (grades.read_course, grades.load_conf, grades.hist_read,
+            grades.hist_write, discuss._ev)
+    item = {"name": "讨论", "weight_v": 10.0, "score_v": 20.0, "done_v": 2}
+
+    def fake_read(port, cid):
+        stat["read"] += 1
+        return {"by_name": {"讨论": item}, "total": 2.0, "items": [item]}
+    try:
+        grades.read_course = fake_read
+        grades.load_conf = lambda: {"courses": {}, "default": {}}
+        grades.hist_read = lambda: {}
+        grades.hist_write = lambda d: None
+        discuss._ev = lambda port, js: ""
+        r1 = grades.all_courses(9222, ids=["9"], max_age=900)
+        ck("首次读成绩会真的读页面", stat["read"] == 1, str(stat["read"]))
+        ck("首次结果带上讨论计划", bool(r1 and r1[0]["discuss"]))
+        r2 = grades.all_courses(9222, ids=["9"], max_age=900)
+        ck("缓存够新时不再读页面（重复请求去掉了）", stat["read"] == 1,
+           str(stat["read"]))
+        ck("复用拿到的内容和第一次一致", r2 == r1)
+        ck("缓存年龄可查", grades.cache_age(["9"]) is not None)
+        grades.all_courses(9222, ids=["9"])
+        ck("不带 max_age = 强制重读", stat["read"] == 2, str(stat["read"]))
+        ck("refresh_courses 把 max_age 透传下去（复用同一份）",
+           (dc.refresh_courses(9222, max_age=900), stat["read"])[1] == 2)
+        grades.cache_clear()
+        ck("作废后没有缓存", grades.cache_age(["9"]) is None)
+    finally:
+        (grades.read_course, grades.load_conf, grades.hist_read,
+         grades.hist_write, discuss._ev) = keep
+        grades.cache_clear()
+
     print("\n".join(LINES))
     print("\n结果：%s（%d 项）" % ("全部通过" if FAILS[0] == 0 else
                                 "有 %d 项失败" % FAILS[0], len(LINES)))
@@ -226,9 +263,9 @@ def main():
 # 用真实的 refresh_courses 逻辑处理假成绩行，保证「重抓」走的是同一套算法
 def _real_refresh_shim(rows):
     saved = grades.all_courses
-    grades.all_courses = lambda port=None, ids=None: rows
+    grades.all_courses = lambda port=None, ids=None, max_age=None: rows
     try:
-        return dc._refresh_courses_orig(9222)
+        return dc._refresh_courses_orig(9222, max_age=None)
     finally:
         grades.all_courses = saved
 

@@ -1056,10 +1056,11 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
         # 「--loop 停在同一页反复跑」两种重复刷屏，不限制正常换题。
         dup = None if force else dup_check(qtext, conf.get("dup_window"))
         if dup:
-            return fail("dup", "这题 %.0f 分钟前刚答过（%s）——换个话题再跑；"
-                               "确实要重答就带 --force / 勾「重新答」"
+            # 说人话：不提命令行开关，只告诉用户「为什么停了」和「想继续点哪」
+            return fail("dup", "这题 %.0f 分钟前刚答过（%s），换一个话题再答。"
+                               "确实要重答，展开「只处理当前这一题」点「重答」。"
                         % (dup["age"] / 60.0,
-                           "已提交" if dup["submitted"] else "只填未交"))
+                           "已发表" if dup["submitted"] else "只填没发"))
 
         wait_cooldown(port, conf)
         rate_gate(conf)                 # 提问间隔/每小时上限；这里的 DsRisk 不记次数
@@ -1418,18 +1419,32 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
 
     try:
         ids = only or [c["id"] for c in uooc_courses(port)]
+        # 复用刚读到的成绩：看板读完马上点「按成绩刷满」时，别再逐课重抓一遍
+        cached = {}
+        try:
+            window = int(conf.get("grades_reuse_sec", 900) or 0)
+            age = grades.cache_age(ids)
+            if window > 0 and age is not None and age <= window:
+                for r in grades.all_courses(port, ids=ids, max_age=window):
+                    if r.get("discuss"):
+                        cached[str(r["course_id"])] = r["discuss"]
+                log("[刷满] 复用 %d 秒前的成绩，%d 门课不再重读" % (int(age), len(cached)))
+        except Exception:
+            cached = {}
         for ci, cid in enumerate(ids):
             if stopped():
                 out.update(ok=False, stage="stopped", msg="已停止")
                 break
-            d = grades.read_course(port, cid)
-            item = d["by_name"].get("讨论")
-            if not item:
-                log("[刷满] %s 成绩页没有讨论项，跳过" % cid)
-                out["courses"].append({"course_id": str(cid), "skip": "无讨论项"})
-                continue
-            plan = grades.plan_discuss(cid, item, gconf, hist)
-            grades.hist_write(hist)
+            plan = cached.get(str(cid))
+            if plan is None:
+                d = grades.read_course(port, cid)
+                item = d["by_name"].get("讨论")
+                if not item:
+                    log("[刷满] %s 成绩页没有讨论项，跳过" % cid)
+                    out["courses"].append({"course_id": str(cid), "skip": "无讨论项"})
+                    continue
+                plan = grades.plan_discuss(cid, item, gconf, hist)
+                grades.hist_write(hist)
             tag = "课程%s" % cid
             score0 = plan["score"] or 0.0
             done0 = plan["done"] or 0

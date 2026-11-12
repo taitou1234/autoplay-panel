@@ -7,8 +7,9 @@
   · 一个方向走到底后反转方向再完整走一轮（第二轮是新一轮，允许对同一帖再发）
   · 结束依据 = 本轮剩余需发表数量归零；两轮走完仍没归零也如实停下
 
-每次启动都重抓一遍成绩页，用新的「已发条数」和「还差几条」重算进度分母，
-不沿用上一轮的数字。进度与发表记录写同一份数据，前端可以逐条核对。
+每次启动都重算「还差几条」当分母。成绩从 grades 的缓存里取：
+看板刚读过（默认 15 分钟内）就直接复用那份数据，不再逐课重抓一遍；
+缓存过期或刚发过帖才真去读页面。进度与发表记录写同一份数据，前端可以逐条核对。
 """
 import json
 import os
@@ -160,9 +161,13 @@ def total_of(courses):
             "pct": (round(done * 100.0 / target) if target else 100)}
 
 
-def refresh_courses(port, only=None):
-    """每轮启动前重抓成绩，重新算分母。返回按原始顺序的课程列表。"""
-    rows = grades.all_courses(port)
+def refresh_courses(port, only=None, max_age=None):
+    """启动前取一次成绩，重新算分母。
+
+    max_age=秒数 且缓存够新 → 复用上次读到的成绩，不再逐课重抓（2026-11-12）。
+    返回按原始顺序的课程列表。
+    """
+    rows = grades.all_courses(port, max_age=max_age)
     out = []
     for r in rows:
         cid = str(r.get("course_id") or "")
@@ -207,23 +212,40 @@ def _write(d, courses, **kw):
 
 
 def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
-              only=None, on_step=None, max_passes=MAX_PASSES):
-    """跑一整个批次。返回结果字典，不抛异常给看板线程。"""
+              only=None, on_step=None, max_passes=MAX_PASSES, reuse_sec=None):
+    """跑一整个批次。返回结果字典，不抛异常给看板线程。
+
+    reuse_sec：成绩缓存可复用的秒数。看板刚读过成绩时（几十秒内），
+    这一轮直接拿那份数据算分母，不再逐课重抓一遍 —— 一门课 15 秒，
+    3 门课就是白等 45 秒，而且读的是同一份页面。
+    None = 读 discuss.json 里的 grades_reuse_sec（默认 900 秒）。
+    """
     port = discuss.cdp_port()
     order = order if order in ORDER_LABEL else "asc"
     direction = direction if direction in DIRECTION_LABEL else "new_first"
+    if reuse_sec is None:
+        try:
+            reuse_sec = int(conf.get("grades_reuse_sec", 900))
+        except (TypeError, ValueError):
+            reuse_sec = 900
+    reuse_sec = max(0, reuse_sec)
+    age0 = grades.cache_age(only)
+    reused = bool(age0 is not None and reuse_sec > 0 and age0 <= reuse_sec)
     discuss.begin_run()                     # 清掉上一轮的停止标记
     prev = discuss.pause_driver()           # 刷课别来抢页面
     started = time.time()
     out = {"ok": True, "posted": 0, "courses": [], "msg": "",
-           "driver_prev": prev, "driver_paused": prev == "running"}
+           "driver_prev": prev, "driver_paused": prev == "running",
+           "grades_reused": reused}
     d = {"round": int(progress_read().get("round") or 0) + 1,
          "started_at": now_h(), "refreshed_at": "", "finished_at": "",
          "order": order, "direction": direction, "board": BOARD_NAME,
-         "phase": "refresh", "msg": "正在重抓各课成绩…",
+         "phase": "refresh", "msg": "正在取各课成绩…" if not reused else "复用刚读到的成绩…",
+         "grades_reused": reused, "grades_age": int(age0 or 0),
          "pass": 0, "direction_now": direction, "courses": [], "total": {}}
     progress_write(d)
-    discuss.write_state(phase="refresh", stage="refresh", msg="重抓各课成绩…",
+    discuss.write_state(phase="refresh", stage="refresh",
+                        msg="复用刚读到的成绩…" if reused else "重抓各课成绩…",
                         cycle_round=d["round"])
 
     def stopped():
@@ -233,12 +255,13 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
             return False
 
     try:
-        courses = refresh_courses(port, only=only)
+        courses = refresh_courses(port, only=only, max_age=reuse_sec)
         courses = order_courses(courses, order)
         d["refreshed_at"] = now_h()
+        src = ("复用 %d 秒前的成绩" % int(age0)) if reused else "成绩已重抓"
         t = _write(d, courses, phase="running",
-                   msg="成绩已重抓：%d 门课，本轮共需发 %d 条（%s / %s）"
-                       % (len(courses), total_of(courses)["need"],
+                   msg="%s：%d 门课，本轮共需发 %d 条（%s / %s）"
+                       % (src, len(courses), total_of(courses)["need"],
                           ORDER_LABEL[order], DIRECTION_LABEL[direction]))
         discuss.write_state(phase="running", stage="cycle",
                             msg=d["msg"], cycle_round=d["round"],
@@ -355,6 +378,8 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
         discuss.write_state(phase="error", stage="cycle", msg=out["msg"])
         discuss.log("[循环] 出错：%s" % str(e)[:200])
     finally:
+        if out.get("posted"):
+            grades.cache_clear()     # 发过帖 = 分数变了，别让缓存继续冒充新数据
         if discuss.should_resume(prev, "submitted"):
             discuss.resume_control()
     return out

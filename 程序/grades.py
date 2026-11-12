@@ -20,14 +20,53 @@
     python3 grades.py --set 1206288713 per_post=10   # 手动指定单条分值
     python3 grades.py --json              # 机器可读
 """
+import copy
 import json
 import math
 import os
+import re
 import sys
+import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdp                                                      # noqa: E402
 import discuss                                                  # noqa: E402
+
+# ---- 成绩缓存（2026-11-12）-------------------------------------------------
+# 以前看板点「只读成绩」读一遍、点「开始自动发表」再逐课读一遍，
+# 一门课约 15 秒，3 门课就白等 45 秒。现在同一份结果留在内存里给下一位用，
+# 谁能用、能用多久由调用方用 max_age 决定（None = 不用缓存、照旧重抓）。
+_CACHE = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def _cache_key(ids):
+    return tuple(sorted(str(x) for x in ids)) if ids else None
+
+
+def cache_age(ids=None):
+    """缓存里这份成绩是多少秒前抓的；没有缓存返回 None。"""
+    with _CACHE_LOCK:
+        c = _CACHE.get(_cache_key(ids))
+    return (time.time() - c["ts"]) if c else None
+
+
+def cache_clear():
+    """成绩变了（发过帖）就把缓存作废，别拿旧分数骗人。"""
+    with _CACHE_LOCK:
+        _CACHE.clear()
+
+
+# 课程名兜底：课程列表卡片的 innerText 前 40 字会带上「待完成作业: 5 待完成测验: 13」，
+# 直接当课名显示等于没有名字（2026-11-12 看板上就是这种情况）。
+_NAME_NOISE = re.compile(r"^(?:待完成(?:作业|测验)[:：]\s*\d+\s*)+")
+
+
+def clean_name(s):
+    t = _NAME_NOISE.sub("", (s or "").strip())
+    t = re.sub(r"\s+", " ", t).strip()
+    return t[:30]
 
 HERE = discuss.HERE
 CONF_PATH = os.path.join(HERE, "grades.json")
@@ -297,7 +336,17 @@ def read_until_changed(port, course_id, want_done, tries=3, gap=20):
     return d, False
 
 
-def all_courses(port=None, ids=None):
+def all_courses(port=None, ids=None, max_age=None):
+    """读所有课程的讨论成绩。max_age=秒数 时，缓存够新就直接复用、不碰浏览器。
+
+    返回值与以前一致（列表，每项含 course / discuss）。
+    """
+    key = _cache_key(ids)
+    if max_age is not None and max_age > 0:
+        with _CACHE_LOCK:
+            c = _CACHE.get(key)
+        if c and (time.time() - c["ts"]) <= max_age:
+            return copy.deepcopy(c["rows"])
     port = port or discuss.cdp_port()
     names = local_names()
     # 读成绩要逐课跳成绩页，读完把标签页放回原来的地址 ——
@@ -319,7 +368,7 @@ def all_courses(port=None, ids=None):
             ids = [x["id"] for x in items]
             # 页面上的课名补进名字表（本地表里手工登记过的优先，不覆盖）
             for x in items:
-                nm = (x.get("name") or "").strip()
+                nm = clean_name(x.get("name") or "")
                 if nm and not names.get(str(x["id"])):
                     names[str(x["id"])] = nm
         conf = load_conf()
@@ -332,6 +381,11 @@ def all_courses(port=None, ids=None):
             out.append({"course_id": cid, "course": names.get(str(cid), ""),
                         "total": d["total"], "items": d["items"], "discuss": plan})
         hist_write(hist)
+        # 空结果不进缓存：课程列表没加载出来时 ids 会是空的，
+        # 那种「0 门课」要是被缓存住，后面十五分钟都会显示没课可发。
+        if out:
+            with _CACHE_LOCK:
+                _CACHE[key] = {"ts": time.time(), "rows": copy.deepcopy(out)}
         return out
     finally:
         if back.startswith("http"):

@@ -1429,6 +1429,12 @@ def discuss_state():
     except Exception:
         st["history_count"] = 0
     st["round"] = _DISCUSS["round"]
+    # 成绩缓存的年龄：界面要写「成绩读于 14:02（可复用）」，别让用户以为每次都在重抓
+    try:
+        import grades
+        st["grades_age"] = grades.cache_age()
+    except Exception:
+        st["grades_age"] = None
     # 综合讨论自动发表的进度快照（课程数 / 每课进度 / 总进度 / 本轮配置）。
     # 和上面的状态一起轮询，前端拿同一份数据画进度条、和发表记录对数。
     try:
@@ -1440,7 +1446,7 @@ def discuss_state():
 
 
 def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
-                    order="asc", direction="new_first"):
+                    order="asc", direction="new_first", reuse_sec=None):
     import discuss
     try:
         # 驱动会把讨论页当成「无视频任务」抢着切走，暂停由 run_once 自己做。
@@ -1449,15 +1455,17 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
         # （刷课卡在暂停态，用户点开始以为坏了）。
         conf = discuss.load_conf()
         if mode == "cycle":
-            # 综合讨论自动发表：重抓成绩 → 按进度排序 → 按方向逐名学生发，
+            # 综合讨论自动发表：取成绩（优先复用缓存）→ 按进度排序 → 按方向逐名学生发，
             # 进度和发表记录由 discuss_cycle 自己写盘，前端轮询 /discuss/state。
             import discuss_cycle
             r = discuss_cycle.run_cycle(conf, submit=True, dry=dry,
                                         order=order, direction=direction,
-                                        only=courses or None)
+                                        only=courses or None,
+                                        reuse_sec=reuse_sec)
             _DISCUSS["last"] = {k: v for k, v in r.items() if k in
                                 ("ok", "stage", "msg", "driver_paused",
-                                 "posted", "left", "pct", "stopped")}
+                                 "posted", "left", "pct", "stopped",
+                                 "grades_reused")}
         elif mode == "to_full":
             r = discuss.run_to_full(conf, submit=submit, dry=dry,
                                     only=courses or None)
@@ -1481,7 +1489,7 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
 
 
 def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None,
-                order="asc", direction="new_first"):
+                order="asc", direction="new_first", reuse_sec=None):
     """起后台线程跑一轮 / 整批刷满 / 综合讨论循环发表。正在跑就不重复起。"""
     with _DISCUSS_LOCK:
         if _DISCUSS["busy"]:
@@ -1492,10 +1500,10 @@ def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None,
         _DISCUSS["last"] = {}
     threading.Thread(target=_discuss_worker,
                      args=(bool(submit), bool(dry), bool(force), mode, courses,
-                           order, direction),
+                           order, direction, reuse_sec),
                      daemon=True).start()
     if mode == "cycle":
-        return {"ok": True, "msg": "已开始（重抓成绩 → 按进度顺序自动发表）"}
+        return {"ok": True, "msg": "已开始（按进度顺序自动发表）"}
     if mode == "to_full":
         return {"ok": True, "msg": "已开始（按成绩刷，单条分值低的课只保证参与）"}
     return {"ok": True, "msg": "已开始（%s）" % ("只试通道，不写页面" if dry else
@@ -1780,16 +1788,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/discuss/grades":
             # 各课程成绩 + 讨论还差几条。?ids=1,2 只读指定课程。
-            # 这个接口要开浏览器逐课读页面（每门约 15 秒），
-            # 所以前端别轮询，点一下读一次。
+            # ?max_age=秒 → 缓存够新就复用，不碰浏览器（前端开页先来这一口，
+            # 秒回；真要重读才不带 max_age）。读完把抓取时间一起返回，
+            # 界面上写明「成绩读于 14:02」，用户知道这数字有多新。
             if not self._origin_ok():
                 return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
             try:
                 import grades
                 q = urllib.parse.parse_qs(parsed.query)
                 ids = [x.strip() for x in (q.get("ids") or [""])[0].split(",") if x.strip()]
-                res = grades.all_courses(_cdp_port(), ids=ids or None)
-                return self._json({"ok": True, "courses": res})
+                try:
+                    max_age = int((q.get("max_age") or [""])[0])
+                except (TypeError, ValueError):
+                    max_age = None
+                age0 = grades.cache_age(ids or None)
+                reused = bool(max_age and age0 is not None and age0 <= max_age)
+                res = grades.all_courses(_cdp_port(), ids=ids or None, max_age=max_age)
+                age = grades.cache_age(ids or None)
+                return self._json({"ok": True, "courses": res,
+                                   "cached_age": (int(age) if age is not None else None),
+                                   "cached_at": (time.strftime("%Y-%m-%d %H:%M:%S",
+                                                               time.localtime(time.time() - age))
+                                                 if age is not None else ""),
+                                   "reused": reused})
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/discuss/stop":
@@ -1866,9 +1887,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 courses = None
             else:
                 courses = [str(x) for x in courses if str(x).isdigit()][:40] or None
+            # 成绩复用窗口：前端刚读过成绩就传大一点，别让这一轮再逐课重抓
+            try:
+                reuse_sec = int(body.get("reuse_sec"))
+            except (TypeError, ValueError):
+                reuse_sec = None
             return self._json(discuss_run(submit=submit, dry=dry, force=force,
                                           mode=mode, courses=courses,
-                                          order=order, direction=direction))
+                                          order=order, direction=direction,
+                                          reuse_sec=reuse_sec))
         if parsed.path == "/discuss/config":
             # 只认这几个键，别的一律不进盘
             try:

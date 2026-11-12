@@ -156,16 +156,22 @@ def main():
         label = ev("(document.querySelector('#oldClear')||{}).textContent")
         check("旧版按钮文案是「移到废纸篓」", label == "移到废纸篓", label)
 
-        # ---- 讨论回复独立页签（2026-11-11 从答题第4步拆出来）----
+        # ---- 讨论回复独立页签（2026-11-11 拆出来，2026-11-12 重排成三层）----
         ok = ev("(function(){try{"
                 "var t=document.querySelector('[data-dt=discuss]'); if(!t) return 'no-tab'; t.click();"
                 "var dp=document.querySelector('#discussPane'), qp=document.querySelector('#quizPane');"
                 "var q=document.querySelector('#qs4');"
                 "return [!dp.hidden, qp.hidden, dp.contains(q), q.dataset.state==='active',"
-                "!!document.querySelector('#dsGrades'),!!document.querySelector('#dsFull'),"
+                "!!document.querySelector('#dsGrades'),!!document.querySelector('#dsMode'),"
+                "!!document.querySelector('#dsLeft'),!!document.querySelector('#dsCycle'),"
                 "!!document.querySelector('#dsGradeBox'),!!document.querySelector('#dsRunBox')].join(',')}"
                 "catch(e){return 'ERR:'+e.message}})()")
-        check("「讨论」页签独立、内容恒展开", ok == "true,true,true,true,true,true,true,true", ok)
+        check("「讨论」页签独立、一屏三层齐全",
+              ok == "true,true,true,true,true,true,true,true,true,true", ok)
+        # 只剩一个「开始」入口：老的标题行按钮、刷到满按钮都不能再回来
+        once = ev("(function(){return [document.querySelectorAll('#discussPane .qbtn-main').length,"
+                  "!!document.querySelector('#dsGo'),!!document.querySelector('#dsFull')].join(',')})()")
+        check("只有一个实底开始按钮（旧的三个入口不再存在）", once == "1,false,false", once)
         back = ev("(function(){document.querySelector('[data-dt=quiz]').click();"
                   "return [document.querySelector('#quizPane').hidden,"
                   "document.querySelector('#discussPane').hidden,"
@@ -177,22 +183,25 @@ def main():
 
         ev("document.querySelector('#dsRuns2').click(); 1")
         time.sleep(1.5)
-        cnt = ev("document.querySelectorAll('#dsRunBox .rrow').length")
+        cnt = ev("document.querySelectorAll('#dsRunBox .dpRun').length")
         check("执行流水能列出记录", isinstance(cnt, int) and cnt >= 1, cnt)
-        visible = ev("(function(){var r=document.querySelector('#dsRunBox .rrow');"
-                     "if(!r) return 'none'; var a=r.querySelector('.rrow-ans');"
-                     "return (a && !a.hidden && a.textContent.length > 20) ? 'ok' : 'bad'})()")
-        check("记录默认就显示完整答案", visible == "ok", visible)
-        folded = ev("(function(){var r=document.querySelector('#dsRunBox .rrow');"
-                    "r.click(); var a=r.querySelector('.rrow-ans');"
-                    "return a.hidden ? 'ok' : 'bad'})()")
-        check("点一下能收起答案", folded == "ok", folded)
-        okp = ev("(function(){return [!!document.querySelector('#dsProgBox'),"
-                 "!!document.querySelector('#dsProgFill'),"
+        # 默认折两行摘要：答案在 DOM 里但不铺满，点一下才展开（2026-11-12 改）
+        folded = ev("(function(){var r=document.querySelector('#dsRunBox .dpRun');"
+                    "if(!r) return 'none'; var a=r.querySelector('.dpRun-ans');"
+                    "var lc=getComputedStyle(a).webkitLineClamp;"
+                    "return [!r.classList.contains('open'), a.textContent.length > 20,"
+                    "lc].join(',')})()")
+        check("记录默认折成两行摘要", folded.split(",")[:2] == ["true", "true"], folded)
+        opened = ev("(function(){var r=document.querySelector('#dsRunBox .dpRun');"
+                    "r.click(); return [r.classList.contains('open'),"
+                    "getComputedStyle(r.querySelector('.dpRun-ans')).webkitLineClamp].join(',')})()")
+        check("点一下展开答案全文", opened == "true,none", opened)
+        okp = ev("(function(){return [!!document.querySelector('#dsProgFill'),"
                  "!!document.querySelector('#dsOrder'),"
                  "!!document.querySelector('#dsDirection'),"
-                 "!!document.querySelector('#dsCycle')].join(',')})()")
-        check("发表进度概览与顺序/方向控件齐全", okp == "true,true,true,true,true", okp)
+                 "!!document.querySelector('#dsCycle'),"
+                 "!!document.querySelector('#dsLeft')].join(',')})()")
+        check("进度条与方式/顺序/方向控件齐全", okp == "true,true,true,true,true", okp)
 
         # 「只读成绩」失败时给的是人话提示：用假响应，跟本机有没有浏览器解耦
         ev("(function(){window.__of=window.fetch; window.fetch=function(u,o){"
