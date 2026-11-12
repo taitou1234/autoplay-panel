@@ -79,8 +79,12 @@ DEFAULT_CONF = {
     # 免费额度账号被限流一次要等好几分钟。
     "ds_min_gap": 12,
     "ds_jitter": 6,
-    # 一小时内最多问几次（超过就停，明天再来）
-    "ds_hourly": 20,
+    # 滚动一小时内最多问几次（超过就停，等窗口过去）。
+    # 注意这是「总量」限制，不是单次间隔：发帖这边平台每条约 60 秒冷却，
+    # 实际提问本来就隔了 65~75 秒，DeepSeek 的 12 秒短间隔通常用不上。
+    # 2026-11-12 从 20 调到 30：60 秒冷却下每小时最多也只能发 60 条，
+    # 30 留了一半余量；再高就更容易撞上 DeepSeek 限流/人机验证。
+    "ds_hourly": 30,
     # True = 填完自动点「发表」；False = 只填，等人点
     "auto_submit": False,
     # 每门课固定用同一个 DeepSeek 会话：同一门课的话题连在一起，
@@ -956,7 +960,7 @@ def rate_gate(conf):
         raise DsRisk("上次被限流，还要等 %.0f 秒（翻 backoff_until 可手动清）"
                      % (backoff - now))
 
-    hourly = int(conf.get("ds_hourly") or 20)
+    hourly = int(conf.get("ds_hourly") or 30)
     if len(calls) >= hourly:
         oldest = min(calls)
         raise DsRisk("这一小时已经问了 %d 次（上限 %d），%.0f 分钟后再来"
