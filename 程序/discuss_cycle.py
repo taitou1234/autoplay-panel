@@ -27,7 +27,7 @@ PROGRESS_PATH = os.path.join(discuss.HERE, "discuss_progress.json")
 BOARD_KEY, BOARD_NAME = "discusscom", "综合讨论"
 DIRECTION_LABEL = {"new_first": "新→旧", "old_first": "旧→新"}
 ORDER_LABEL = {"asc": "进度少的先", "desc": "进度多的先"}
-MAX_PASSES = 2
+MAX_PASSES = 8        # 一趟走完再反转走下一趟，最多几趟（由素材量决定实际用几趟）
 
 # ---- 节奏与防刷屏（2026-11-12）--------------------------------------------
 # 判据从「发了多少条」改成「发得像不像人」。
@@ -228,15 +228,57 @@ def sort_items(items, direction):
     return ordered
 
 
-def pass_picks(items, direction):
+def _parse_ts(v):
+    """流水里的 'YYYY-MM-DD HH:MM:SS' → 时间戳；认不出来返回 0。"""
+    try:
+        return time.mktime(time.strptime(str(v), "%Y-%m-%d %H:%M:%S"))
+    except Exception:
+        return 0.0
+
+
+def sent_index(rows=None):
+    """每条帖子（href）真发过几次、最后一次是什么时候。
+
+    数据来源就是执行流水 discuss_runs.jsonl —— 不再另存一份状态，
+    免得两边对不上。只统计「确实发出去了」的记录（submitted/submit_ok
+    为 False 的跳过）。
+
+    2026-11-12 晚：以前 pass_picks 的去重只活在一次调用里（局部 seen），
+    换一轮就清空 → 同一个帖子被反复回。实测 21 个帖里 12 个发了 2 次以上，
+    「讨论」那种只有 1~2 个作者的帖被回了 4 次。
+    """
+    if rows is None:
+        rows = discuss.run_log_read(limit=8000)
+    idx = {}
+    for r in rows:
+        if r.get("action") not in ("cycle", "submit"):
+            continue
+        if r.get("submitted") is False or r.get("submit_ok") is False:
+            continue
+        h = r.get("href")
+        if not h:
+            continue
+        n, last = idx.get(h, (0, 0.0))
+        ts = _parse_ts(r.get("ts"))
+        idx[h] = (n + 1, max(last, ts))
+    return idx
+
+
+def pass_picks(items, direction, sent=None, max_times=0, gap=0, now=None,
+               skip=None):
     """一整轮要发的帖子：按方向走，板块内去重，随即换下一个。
 
     综合讨论是学生主题帖 → 每名学生只取遇到的第一条（换人发，别逮着一个人刷）；
     随堂讨论多是老师发题、大家回帖 → 一个板块 ≤2 名作者就按题目去重，
     否则整轮只剩 1 条可发（2026-11-12 修）。
 
+    sent / max_times / gap：跨轮次的重复限制（2026-11-12 晚加）。
+      sent = sent_index() 的结果 {href: (发过几次, 最后一次)}
+      max_times > 0 时，发够次数的帖直接排除；gap > 0 时，离上次不足
+      这么多秒的也排除。skip（list）会被塞进被跳过的条目，方便统计。
+      max_times=0 且 gap=0 就是旧行为（不做跨轮限制），单元测试照旧。
+
     返回 [(条目, 该条在方向列表中的 1-based 位置, 列表总条数)]。
-    同一轮内 seen 按 (板块, 去重键) 去重，因此「同一学生的同一讨论」不会被发两次。
     """
     ordered = sort_items(items, direction)
     total = len(ordered)
@@ -249,6 +291,7 @@ def pass_picks(items, direction):
                    if (x.get("author") or "").strip())
         if len(uniq) <= 2:
             per_topic.add(b)      # 老师/助教发题的板块：每题一条
+    now = time.time() if now is None else float(now)
     seen = set()
     picks = []
     for i, it in enumerate(ordered, 1):
@@ -258,8 +301,41 @@ def pass_picks(items, direction):
         if key in seen:
             continue
         seen.add(key)
+        if sent:
+            h = it.get("href") or ""
+            n, last = sent.get(h, (0, 0.0))
+            why = ""
+            if max_times > 0 and n >= max_times:
+                why = "已发 %d 次（上限 %d）" % (n, max_times)
+            elif gap > 0 and last and (now - last) < gap:
+                why = "上次发了才 %.0f 分钟" % ((now - last) / 60.0)
+            if why:
+                if skip is not None:
+                    skip.append({"href": h, "title": it.get("title") or "",
+                                 "author": author, "why": why})
+                continue
         picks.append((dict(it, author=author), i, total))
     return picks
+
+
+def repeat_cap(hist_max, per_pass, left, hi=6):
+    """这门课每条帖最多回几次 —— 由「素材总量 vs 还差多少」算，不写死。
+
+    用户口径（2026-11-12）：先看总帖数；帖数不够才允许重复；
+    连重复都补不上满分，就换别的讨论区 / 换课。
+
+      per_pass = 一趟实际能发几条（按作者/题目去重之后的数，不是原帖数）
+      left     = 这门课还差几条
+      hist_max = 这些帖里，历史上被回得最多的那条回了几次
+
+    本轮需要的趟数 = ceil(left / per_pass)。上限 = 历史最多 + 本轮趟数，
+    封顶在 hi。帖子够多时 left/per_pass = 1，上限就是「历史最多 + 1」，
+    那一趟就发完了，根本走不到第二轮 —— 所以不会平白重复。
+    """
+    per_pass = max(1, int(per_pass or 1))
+    left = max(0, int(left or 0))
+    need = -(-left // per_pass)          # ceil
+    return max(1, min(int(hi), int(hist_max or 0) + need))
 
 
 def order_courses(courses, order):
@@ -358,6 +434,17 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
     out = {"ok": True, "posted": 0, "courses": [], "msg": "",
            "driver_prev": prev, "driver_paused": prev == "running",
            "grades_reused": reused}
+    # 同一帖重复回复的限制（2026-11-12 晚）。0 = 不限，退回旧行为。
+    try:
+        post_max = int(conf.get("ds_same_post_max", 2))
+    except (TypeError, ValueError):
+        post_max = 2
+    try:
+        post_gap = int(conf.get("ds_same_post_gap", 900))
+    except (TypeError, ValueError):
+        post_gap = 900
+
+    dup_skipped = []          # 本轮因为「同一帖」被跳过的条目
     d = {"round": int(progress_read().get("round") or 0) + 1,
          "started_at": now_h(), "refreshed_at": "", "finished_at": "",
          "order": order, "direction": direction, "board": "综合讨论+随堂讨论",
@@ -415,11 +502,41 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
 
             miss = 0          # 连续几条打不开/不能回（已关闭、页面坏了）
             env_miss = 0      # 连续几次环境故障（DeepSeek 发不出去/填不进/提交不认）
-            for pno in range(1, max(1, max_passes) + 1):
+            dup_c = 0         # 这门课因为「同一帖回够了」跳过的条数
+            # 要不要重复、重复几次，由「帖子总量 vs 还差多少」决定（2026-11-12 用户口径）：
+            # 帖子够 → 一趟就发完，根本不该出现重复；帖子不够 → 按差额摊到每条帖上。
+            # 光靠限制次数是拍脑袋，先算一遍再决定。
+            sent_now = sent_index()
+            per_pass = max(1, len(pass_picks(items, direction)))
+            hist_max = max([sent_now.get(x.get("href") or "", (0, 0))[0]
+                            for x in items] or [0])
+            cap = repeat_cap(hist_max, per_pass, c["left"], hi=post_max)
+            passes_here = max(1, min(cap, int(max_passes) if max_passes else cap))
+            discuss.log("[循环] 课程%s：%d 条帖、还差 %d 条 → 每条帖最多回 %d 次、准备跑 %d 趟"
+                        % (c["course_id"], len(items), c["left"], cap, passes_here))
+            for pno in range(1, passes_here + 1):
                 dir_now = direction if pno % 2 == 1 else flip(direction)
-                picks = pass_picks(items, dir_now)
+                # 每个 pass 开始时重算：上一趟刚发的帖子要立刻计入，
+                # 否则 pass2 反转时还以为自己没发过。
+                skip = []
+                picks = pass_picks(items, dir_now, sent=sent_index(),
+                                   max_times=post_max, gap=post_gap,
+                                   skip=skip)
+                if skip:
+                    dup_skipped.extend(skip)
+                    dup_c += len(skip)
+                    discuss.log("[循环] 课程%s 这段跳过 %d 条重复帖（%s）"
+                                % (c["course_id"], len(skip),
+                                   "；".join("%s：%s" % (x["title"][:14] or "无题", x["why"])
+                                             for x in skip[:3])))
                 d["pass"] = pno
                 d["direction_now"] = dir_now
+                if not picks:
+                    # 全被「同一帖回够了」挡住：别再空跑一趟，直接交差，
+                    # 由上层按「素材不够」处理（否则每轮白等重抓成绩的时间）。
+                    discuss.log("[循环] 课程%s 第 %d 轮没有可发的帖子（%d 条都已回够次数）"
+                                % (c["course_id"], pno, len(skip)))
+                    break
                 discuss.log("[循环] 课程%s 第 %d 轮方向 %s，可发 %d 条"
                             % (c["course_id"], pno, DIRECTION_LABEL[dir_now], len(picks)))
                 for it, idx, tot in picks:
@@ -517,6 +634,8 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
             elif c["left"] > 0:
                 c["msg"] = ("素材不够：讨论区只找到 %d 条可回的帖子，"
                             "两轮走完还差 %d 条" % (c["topics"], c["left"]))
+                if dup_c:
+                    c["msg"] += "（其中 %d 条已回够次数被跳过）" % dup_c
             _write(d, courses)
 
         t = total_of(courses)
@@ -527,6 +646,13 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
         out["msg"] = ("第 %d 轮结束：已发 %d 条，总进度 %d%%，还剩 %d 条%s"
                       % (d["round"], t["posted"], t["pct"], t["left"],
                          "（你点了停止）" if out["stopped"] else ""))
+        if dup_skipped:
+            # 差值算不清的时候，用户第一个疑问就是「为什么不继续发」——
+            # 直接写清楚是「帖子已经回过太多次」被主动跳过的，不是程序坏了。
+            out["dup_skipped"] = len(dup_skipped)
+            out["msg"] += ("；另跳过 %d 条已回过的帖（同一帖上限 %s 次 / 间隔 %s 分钟）"
+                           % (len(dup_skipped), post_max if post_max > 0 else "不限",
+                              int(post_gap / 60) if post_gap > 0 else 0))
         if halt["why"]:
             out["halt_reason"] = halt["why"]
             out["msg"] += "；已自动停下：%s" % halt["why"]

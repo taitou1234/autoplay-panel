@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -87,6 +88,58 @@ def main():
     ck("只有一条帖的学生，第二轮允许再发（用户选的规则）",
        any(x[0]["title"] == "接口" for x in p1) and
        any(x[0]["title"] == "接口" for x in p2))
+    # ---- 2b. 同一帖跨轮次重复回复的限制（2026-11-12 晚）--------------------
+    # 起因：真实流水里 21 个帖有 12 个被回 2 次以上（「讨论」那种只有一两个
+    # 作者的帖被回了 4 次）。pass_picks 的去重原来只活在单次调用里。
+    now = time.time()
+    rows = [
+        {"action": "cycle", "href": "#/a", "submitted": True, "ts": "2026-11-12 10:00:00"},
+        {"action": "cycle", "href": "#/a", "submitted": True, "ts": "2026-11-12 11:00:00"},
+        {"action": "cycle", "href": "#/a", "submitted": False, "ts": "2026-11-12 12:00:00"},
+        {"action": "cycle", "href": "#/b", "submit_ok": False, "ts": "2026-11-12 12:10:00"},
+        {"action": "fill", "href": "#/c", "submitted": True, "ts": "2026-11-12 12:20:00"},
+    ]
+    idx = dc.sent_index(rows)
+    ck("sent_index 只数真发出去的（False 的不算）", idx["#/a"][0] == 2, str(idx.get("#/a")))
+    ck("sent_index 不统计填了没发的", "#/b" not in idx, str(sorted(idx)))
+    ck("sent_index 取最后一次成功的时间",
+       dc._parse_ts("2026-11-12 11:00:00") == idx["#/a"][1])
+
+    sk = []
+    got = dc.pass_picks(items(), "new_first",
+                        sent={"#/d/1": (2, now - 60)}, max_times=2, gap=0,
+                        now=now, skip=sk)
+    ck("发满 2 次的帖不再被选中", all(x[0]["href"] != "#/d/1" for x in got),
+       str([x[0]["href"] for x in got]))
+    ck("被跳过的帖记进 skip 且写明原因",
+       any(x["href"] == "#/d/1" and "2" in x["why"] for x in sk), str(sk))
+
+    got_gap = dc.pass_picks(items(), "new_first",
+                            sent={"#/d/1": (1, now - 60)}, max_times=2, gap=900, now=now)
+    ck("离上次不足 15 分钟也跳过", all(x[0]["href"] != "#/d/1" for x in got_gap))
+
+    got_ok = dc.pass_picks(items(), "new_first",
+                           sent={"#/d/1": (1, now - 1200)}, max_times=2, gap=900, now=now)
+    ck("超过 15 分钟可以再发", any(x[0]["href"] == "#/d/1" for x in got_ok))
+
+    ck("不传 sent 时行为与旧版一致（不限制重复）",
+       len(dc.pass_picks(items(), "new_first")) == len(p1))
+
+    # ---- 2c. 重复次数由「素材总量」算，不写死 ------------------------------
+    # 用户口径：先看总帖数；帖数不够才允许重复；连重复都补不上就换讨论区。
+    ck("20 帖一趟发 20 条、已回 4 次、还差 76 → 上限 6（4+ceil(76/20)=8，封顶 6）",
+       dc.repeat_cap(4, 20, 76, hi=6) == 6, str(dc.repeat_cap(4, 20, 76, hi=6)))
+    ck("200 帖一趟 200 条、还差 96 → 上限 1（一趟就发完，不该重复）",
+       dc.repeat_cap(0, 200, 96, hi=6) == 1, str(dc.repeat_cap(0, 200, 96, hi=6)))
+    ck("只有 5 帖一趟 5 条、还差 100 → 封顶 6，不会无限刷同一帖",
+       dc.repeat_cap(0, 5, 100, hi=6) == 6)
+    ck("历史最多回过 3 次时，上限往上抬（不会把本轮挡死）",
+       dc.repeat_cap(3, 20, 40, hi=6) == 5, str(dc.repeat_cap(3, 20, 40, hi=6)))
+    ck("还差 0 条时也不返回 0 趟",
+       dc.repeat_cap(0, 20, 0, hi=6) == 1)
+    ck("per_pass 传 0 时不炸（按 1 算，再栽到 hi）",
+       dc.repeat_cap(0, 0, 50, hi=6) == 6)
+
     ck("换方向函数正确", dc.flip("new_first") == "old_first" and
        dc.flip("old_first") == "new_first")
 
@@ -162,7 +215,10 @@ def main():
 
         discuss.run_once = fake_once
         discuss.notify_phone = lambda *a, **kw: True
-        conf = {"notify_batch": False}
+        # ds_same_post_gap=0：这两次 run_cycle 在测试里相隔毫秒，
+        # 真实场景是隔了几分钟/几小时。间隔限制单独在下面 dup_cases 里测。
+        conf = {"notify_batch": False, "ds_same_post_gap": 0,
+                "ds_same_post_max": 2}
 
         r = dc.run_cycle(conf, submit=True, order="asc", direction="new_first")
         ck("整批正常结束", r.get("ok") is True, str(r.get("msg"))[:80])
