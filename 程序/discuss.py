@@ -970,7 +970,8 @@ def rate_gate(conf):
         log("[频率] 这一小时已问 %d 次（上限 %d），等 %.0f 分钟让额度滚过去"
             % (len(calls), hourly, left / 60.0))
         write_state(phase="pacing",
-                    msg="每小时 %d 条已用完，等 %.0f 分钟继续" % (hourly, left / 60.0))
+                    msg="每小时 %d 条已用完，等 %.0f 分钟继续" % (hourly, left / 60.0),
+                    next_post_at=time.time() + left)
         t0 = time.time()
         while time.time() - t0 < left:
             time.sleep(min(1.5, left - (time.time() - t0)))
@@ -1015,6 +1016,9 @@ def rate_record(conf, risk=False):
 # （半个多小时发完、然后干等）不像人。两条真帖子之间按 3600/ds_hourly 秒做
 # 基准、±30% 随机抖动（30/小时 → 约 84~156 秒），快了就等、慢了不追。
 _LAST_POST_TS = [0.0]
+# 下一条的发帖时间点：上一条发出去那一刻就算好，写进 state（next_post_at）
+# 给看板倒计时，pace_for_next 等的也是这个点 —— 展示和实际共用一个时间戳。
+_NEXT_POST_AT = [0.0]
 
 
 def natural_gap(conf):
@@ -1032,19 +1036,34 @@ def _pace_left(last, gap, now):
 
 
 def pace_for_next(conf):
-    """发下一条真帖子之前，把和上条的间隔拉到自然值。返回实际等了多久。"""
+    """发下一条真帖子之前，等到预告的时间点。返回实际等了多久。
+
+    时间点优先用上一条提交时排好的 _NEXT_POST_AT（看板倒计时用的同一个值），
+    没有就按「上条 + 自然间隔」现算。展示与实际发帖永远对得上。
+    """
     now = time.time()
     last = _LAST_POST_TS[0]
-    if last <= 0:
+    deadline = _NEXT_POST_AT[0]
+    if last <= 0 or deadline <= 0:
         try:
-            last = float(read_state().get("last_post_at") or 0)
+            st = read_state()
+            last = last or float(st.get("last_post_at") or 0)
+            deadline = deadline or float(st.get("next_post_at") or 0)
         except Exception:
-            last = 0
-    left = _pace_left(last, natural_gap(conf), now)
+            pass
+    left = max(0.0, deadline - now) if deadline > 0 \
+        else _pace_left(last, natural_gap(conf), now)
     if left <= 0:
         return 0.0
-    log("[节奏] 距上条帖子 %.0f 秒，按自然间隔再等 %.0f 秒" % (now - last, left))
-    write_state(phase="pacing", msg="等自然间隔 %.0fs" % left)
+    if deadline <= 0:
+        deadline = now + left
+    log("[节奏] 距上条帖子 %.0f 秒，下一条 %s 发，再等 %.0f 秒"
+        % (now - last if last else 0,
+           time.strftime("%H:%M:%S", time.localtime(deadline)), left))
+    write_state(phase="pacing",
+                msg="下一条 %s 发" % time.strftime("%H:%M:%S",
+                                                  time.localtime(deadline)),
+                next_post_at=deadline)
     t0 = time.time()
     while time.time() - t0 < left:
         time.sleep(min(1.5, left - (time.time() - t0)))
@@ -1388,14 +1407,20 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
             sent = False
             msg2 = ("点了「%s」，但输入框还剩 %d 字 —— 可能被拦下了，去看一眼"
                     % (s.get("text"), left))
+        now = time.time()
+        nxt = 0.0
+        if sent is not False:
+            if pace:
+                # 下一条的时间点在发出去这一刻就算好，看板按它倒计时
+                _LAST_POST_TS[0] = now
+                nxt = now + natural_gap(conf)
+                _NEXT_POST_AT[0] = nxt
+            history_add(fp_of(qtext), topic.get("title") or qtext[:40], True)
         out.update(ok=True, stage="submitted", submit=s, submit_ok=sent, msg=msg2)
         write_state(phase="idle", stage="submitted",
                     msg=msg2, submit_ok=sent,
-                    answer=ans, last_post_at=time.time())
+                    answer=ans, last_post_at=now, next_post_at=nxt)
         log("[提交] %s" % msg2)
-        if sent is not False:
-            _LAST_POST_TS[0] = time.time()
-            history_add(fp_of(qtext), topic.get("title") or qtext[:40], True)
         if log_run:
             run_log(action="submit", **(meta or {}),
                     title=(topic.get("title") or "")[:60],

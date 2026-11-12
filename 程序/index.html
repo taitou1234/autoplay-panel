@@ -761,6 +761,9 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 .dpBar{height:4px;border-radius:var(--r-full);background:var(--line);overflow:hidden;flex:none}
 .dpBar>i{display:block;height:100%;width:0;border-radius:var(--r-full);
   background:var(--info);transition:width var(--mo)}
+/* 下一条发帖倒计时：节奏是给人看的安心线，不是要人处理的事，弱色小字 */
+.dpNext{min-width:0;font-size:11.5px;line-height:16px;color:var(--fg-3);
+  font-variant-numeric:tabular-nums;flex:none}
 .dpAct{display:flex;gap:8px;align-items:center;min-width:0}
 /* 主按钮吃满宽度：这一屏只有它一个实底按钮，点错的机会就少 */
 .dpAct .dpGo,.dpAct #dsStop{flex:1 1 auto;justify-content:center;text-align:center}
@@ -2160,7 +2163,7 @@ html[data-theme="light"] .qd-panel{
   <div class="masthead">
     <span class="mtitle">挂机台</span>
     <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.17.4</span>
+    <span class="ver" id="verTag" title="版本">v1.17.5</span>
     <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
     </button>
@@ -2353,6 +2356,7 @@ html[data-theme="light"] .qd-panel{
                 </div>
                 <div class="dpL2" id="dsSub">还没读成绩 · 开跑时会先读一次</div>
                 <div class="dpBar"><i id="dsProgFill"></i></div>
+                <div class="dpNext" id="dsNext" hidden></div>
                 <div class="dpAct">
                   <button class="qbtn qbtn-main dpGo" id="dsCycle" type="button">开始自动发表</button>
                   <button class="qbtn qbtn-stop" id="dsStop" type="button" hidden>停止</button>
@@ -5356,12 +5360,27 @@ async function openQuizItem(name, btn){
         hist.textContent = n ? ('已答 ' + n + ' 帖') : '';
       }
       const ph = s.phase || '', last = s.last || {};
+      /* 下一条发帖倒计时（2026-11-12）：后台在提交时排好 next_post_at，
+         这里只按它倒计时 —— 展示和实际发帖共用一个时间戳。 */
+      const nxEl = $id('dsNext');
+      if (nxEl) nxEl.hidden = true;
       if (s.busy){
-        /* 不再显示「等冷却 N 秒」：那是发帖节奏，不是要人处理的事。
-           一门课要发 100 条时它会整晚挂在状态行上，看着像卡住了。
-           这里只报「在做什么」——上一条的课程/学生/第几条由后台 msg 带过来。 */
+        /* 状态行只报「在做什么」——上一条的课程/学生/第几条由后台 msg 带过来。
+           发帖节奏不进状态行（挂着像卡住），单独一行倒计时。 */
         const msg = (s.msg && ph !== 'idle') ? s.msg : (PHASE[ph] || '发表中…');
         setStat(msg, '');
+        const nx = Number(s.next_post_at || 0), now = Date.now() / 1000;
+        if (nxEl && nx > now){
+          const d = new Date(nx * 1000);
+          const clk = String(d.getHours()).padStart(2, '0') + ':'
+            + String(d.getMinutes()).padStart(2, '0') + ':'
+            + String(d.getSeconds()).padStart(2, '0');
+          const r = Math.max(0, Math.round(nx - now));
+          const mm = Math.floor(r / 60), ss = r % 60;
+          nxEl.hidden = false;
+          nxEl.textContent = '下一条约 ' + clk + ' 发 · 还有 '
+            + (mm ? mm + ' 分 ' : '') + ss + ' 秒';
+        }
       } else if (last.stopped){
         setStat(last.msg || '已停止', 'warn');
       } else if (last.ok){
@@ -5783,7 +5802,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.17.4';
+const VER = '1.17.5';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
