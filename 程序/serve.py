@@ -1412,7 +1412,7 @@ def quiz_fill(answers):
 # ---- 优课讨论自动作答（discuss.py）------------------------------------------
 # 一轮要连浏览器、等 DeepSeek 出答案、再等冷却，几十秒到几分钟，绝不能同步等：
 # 前端点一下立刻返回，进度写 discuss_state.json，看板轮询它。
-_DISCUSS = {"busy": False, "started": 0.0, "round": 0, "last": {}}
+_DISCUSS = {"busy": False, "started": 0.0, "round": 0, "last": {}, "loop": False}
 _DISCUSS_LOCK = threading.Lock()
 
 
@@ -1429,6 +1429,7 @@ def discuss_state():
     except Exception:
         st["history_count"] = 0
     st["round"] = _DISCUSS["round"]
+    st["loop"] = bool(_DISCUSS.get("loop"))   # 连轮模式：前端好显示「自动连轮中」
     # 成绩缓存的年龄：界面要写「成绩读于 14:02（可复用）」，别让用户以为每次都在重抓
     try:
         import grades
@@ -1446,7 +1447,8 @@ def discuss_state():
 
 
 def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
-                    order="asc", direction="new_first", reuse_sec=None):
+                    order="asc", direction="new_first", reuse_sec=None,
+                    loop=False):
     import discuss
     try:
         # 驱动会把讨论页当成「无视频任务」抢着切走，暂停由 run_once 自己做。
@@ -1455,17 +1457,70 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
         # （刷课卡在暂停态，用户点开始以为坏了）。
         conf = discuss.load_conf()
         if mode == "cycle":
-            # 综合讨论自动发表：取成绩（优先复用缓存）→ 按进度排序 → 按方向逐名学生发，
-            # 进度和发表记录由 discuss_cycle 自己写盘，前端轮询 /discuss/state。
+            # 综合讨论+随堂讨论自动发表：取成绩（优先复用缓存）→ 按进度排序 →
+            # 按方向逐名学生发，进度和发表记录由 discuss_cycle 自己写盘，
+            # 前端轮询 /discuss/state。
+            # 2026-11-12：跑完一轮不再停手 —— 用户要求自动连轮，直到发满、
+            # 连着两轮颗粒无收、出错或点了停止。
             import discuss_cycle
-            r = discuss_cycle.run_cycle(conf, submit=True, dry=dry,
-                                        order=order, direction=direction,
-                                        only=courses or None,
-                                        reuse_sec=reuse_sec)
-            _DISCUSS["last"] = {k: v for k, v in r.items() if k in
-                                ("ok", "stage", "msg", "driver_paused",
-                                 "posted", "left", "pct", "stopped",
-                                 "grades_reused")}
+            gap = 60
+            try:
+                gap = max(15, int(conf.get("ds_round_gap") or 60))
+            except (TypeError, ValueError):
+                gap = 60
+            _DISCUSS["loop"] = bool(loop)
+            fruitless = 0
+            while True:
+                r = discuss_cycle.run_cycle(conf, submit=True, dry=dry,
+                                            order=order, direction=direction,
+                                            only=courses or None,
+                                            reuse_sec=reuse_sec)
+                _DISCUSS["last"] = {k: v for k, v in r.items() if k in
+                                    ("ok", "stage", "msg", "driver_paused",
+                                     "posted", "left", "pct", "stopped",
+                                     "halt_reason", "grades_reused")}
+                if not r.get("ok") or r.get("stopped"):
+                    break                      # 出错 / 你点了停止 → 收
+                left = int(r.get("left") or 0)
+                posted = int(r.get("posted") or 0)
+                if left <= 0:
+                    break                      # 发满了，收工
+                if r.get("halt_reason"):
+                    break                      # 防刷屏闸落下来了，别顶着继续
+                if posted <= 0:
+                    fruitless += 1
+                    if fruitless >= 2:         # 连着两轮颗粒无收，别空转刷日志
+                        discuss.write_state(
+                            phase="error", stage="cycle_gap",
+                            msg="连着两轮一条都没发出去，自动连轮停了——"
+                                "多半是剩下的帖子都回不了，去讨论页看一眼")
+                        break
+                else:
+                    fruitless = 0
+                if not _DISCUSS.get("loop"):
+                    break
+                # 轮间歇一会儿再开下一轮；期间点「停止」立即收
+                discuss.write_state(phase="pacing", stage="cycle_gap",
+                                    msg="这轮发了 %d 条，还剩 %d 条；歇 %d 秒"
+                                        "自动开下一轮（点停止就不再连）"
+                                        % (posted, left, gap))
+                t0 = time.time()
+                gap_stop = False
+                while time.time() - t0 < gap:
+                    if not _DISCUSS.get("loop"):
+                        gap_stop = True
+                        break
+                    try:
+                        if float(discuss.read_state().get("stop_ts") or 0) > t0:
+                            gap_stop = True
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(1.0)
+                if gap_stop:
+                    discuss.write_state(phase="error", stage="cycle_gap",
+                                        msg="已停止：下一轮没开（你点了停止）")
+                    break
         elif mode == "to_full":
             r = discuss.run_to_full(conf, submit=submit, dry=dry,
                                     only=courses or None)
@@ -1486,11 +1541,16 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
     finally:
         with _DISCUSS_LOCK:
             _DISCUSS["busy"] = False
+            _DISCUSS["loop"] = False
 
 
 def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None,
-                order="asc", direction="new_first", reuse_sec=None):
-    """起后台线程跑一轮 / 整批刷满 / 综合讨论循环发表。正在跑就不重复起。"""
+                order="asc", direction="new_first", reuse_sec=None, loop=False):
+    """起后台线程跑一轮 / 整批刷满 / 综合讨论循环发表。正在跑就不重复起。
+
+    loop=True（cycle 模式）：一轮跑完歇 ds_round_gap 秒自动开下一轮，
+    直到发满、出错、连着两轮颗粒无收或点了停止。
+    """
     with _DISCUSS_LOCK:
         if _DISCUSS["busy"]:
             return {"ok": False, "msg": "上一轮还没跑完，等它结束"}
@@ -1498,9 +1558,10 @@ def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None,
         _DISCUSS["started"] = time.time()
         _DISCUSS["round"] += 1
         _DISCUSS["last"] = {}
+        _DISCUSS["loop"] = bool(loop) if mode == "cycle" else False
     threading.Thread(target=_discuss_worker,
                      args=(bool(submit), bool(dry), bool(force), mode, courses,
-                           order, direction, reuse_sec),
+                           order, direction, reuse_sec, bool(loop)),
                      daemon=True).start()
     if mode == "cycle":
         return {"ok": True, "msg": "已开始（按进度顺序自动发表）"}
@@ -1519,6 +1580,7 @@ def discuss_stop():
     import discuss
     if not _DISCUSS["busy"]:
         return {"ok": False, "msg": "现在没有在跑的讨论任务"}
+    _DISCUSS["loop"] = False          # 连轮模式下：这轮跑完不再自动开下一轮
     ok = discuss.request_stop()
     return {"ok": bool(ok), "msg": "已请求停止，几秒内结束" if ok else "写不进状态文件"}
 
@@ -1895,7 +1957,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json(discuss_run(submit=submit, dry=dry, force=force,
                                           mode=mode, courses=courses,
                                           order=order, direction=direction,
-                                          reuse_sec=reuse_sec))
+                                          reuse_sec=reuse_sec,
+                                          loop=bool(body.get("loop"))))
         if parsed.path == "/discuss/config":
             # 只认这几个键，别的一律不进盘
             try:
