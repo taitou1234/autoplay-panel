@@ -276,13 +276,43 @@ def hist_write(d):
         pass
 
 
+AUTO_NAMES_PATH = os.path.join(discuss.HERE, "course_names_auto.json")
+
+
+def names_auto_read():
+    """自动抓到的课名（页面上的真名），用来在下次抓不到时兜底。"""
+    try:
+        with open(AUTO_NAMES_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def names_auto_write(d):
+    tmp = AUTO_NAMES_PATH + ".%d.tmp" % os.getpid()
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, AUTO_NAMES_PATH)
+        return True
+    except Exception:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+        return False
+
+
 def local_names():
-    """本地课程名表：courses.json（扫到的）先垫，course_names.json（手工登记）覆盖。
+    """本地课程名表，后读的覆盖先读的：
+         courses.json（超星扫到的） → course_names_auto.json（上一次从页面抓到的真名）
+         → course_names.json（手工登记，优先级最高）
 
     只取「键是数字、值是字符串」的项，course_names.json 里那两条说明/例子不会被当成课程。
     """
     out = {}
-    for fn in ("courses.json", "course_names.json"):
+    for fn in ("courses.json", "course_names_auto.json", "course_names.json"):
         try:
             with open(os.path.join(HERE, fn), "r", encoding="utf-8") as f:
                 d = json.load(f)
@@ -459,10 +489,17 @@ def all_courses(port=None, ids=None, max_age=None):
                 items = []
             ids = [x["id"] for x in items]
             # 页面上的课名补进名字表（本地表里手工登记过的优先，不覆盖）
+            # 抓到的真名顺手落盘（course_names_auto.json）：
+            # 下次页面抓不到名字时还能显示人话，而不是「课程 1206288713」。
+            auto = names_auto_read()
             for x in items:
                 nm = clean_name(x.get("name") or "")
                 if nm and not names.get(str(x["id"])):
                     names[str(x["id"])] = nm
+                if nm and auto.get(str(x["id"])) != nm:
+                    auto[str(x["id"])] = nm
+            if auto:
+                names_auto_write(auto)
         conf = load_conf()
         hist = hist_read()
         out = []
