@@ -870,7 +870,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.19.0</span>
+      <span class="ver" id="verTag" title="版本">v1.19.1</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1676,6 +1676,11 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
     if (noresp.length) push('warn','有 '+noresp.length+' 次点击后界面没反应：'+noresp.slice(-5).map(function(r){return r.m.replace('点击后 1.2 秒界面没反应 · ','');}).join(' / '), {count:noresp.length});
     var slow = recs.filter(function(r){ return r.m.indexOf('接口慢') >= 0; });
     if (slow.length) push('check','慢接口 '+slow.length+' 次，最近：'+slow.slice(-3).map(function(r){return r.m;}).join(' / '), null);
+    var g404 = recs.filter(function(r){
+      return r.lv === 'error' && r.m.indexOf('404') >= 0 && r.m.indexOf('/grades/') >= 0;
+    });
+    if (g404.length) push('warn','成绩接口 404 共 '+g404.length+' 次：看板服务是旧进程，不认识 /grades/*，重启刷课程序后恢复',
+      {count:g404.length, fix:'退出旧的 launcher 进程，再双击「一键刷课」'});
     push('check','累计 · 点击 '+stat.click+' / 接口 '+stat.fetch+' / 失败 '+stat.fail+' / 慢 '+stat.slow+' / 报错 '+stat.error+' / 无响应 '+stat.noresp+' / 状态抖动 '+stat.flip, Object.assign({}, stat));
     push('check','自检结束 · 有红/橙条目就说明抓到问题了', null);
   }
@@ -5227,7 +5232,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.19.0';
+const VER = '1.19.1';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5811,10 +5816,21 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     $('#gAudit').innerHTML = au;
   }
 
+  /* 404 不是"读取超时"，是看板服务进程还是旧版、压根没有 /grades/* 这两个路由。
+     旧文案会让人反复点「刷新成绩」，白等 3 分钟还以为网断了。 */
+  function staleTip(el){
+    if (!el) return;
+    el.className = 'dpStat err';
+    el.textContent = '看板服务是旧版（没有成绩接口）· 重启刷课程序后再试';
+  }
   function load(){
     if (MODE !== 'live'){ render(DEMO_STATS); return; }
     fetch('/grades/stats?t=' + Date.now(), {cache:'no-store'})
-      .then(r => r.json()).then(d => { if (d && d.ok) render(d); })
+      .then(r => {
+        if (r.status === 404){ staleTip($('#gStat')); return null; }
+        return r.json();
+      })
+      .then(d => { if (d && d.ok) render(d); })
       .catch(() => { /* 面板没起来就静默，别在界面上刷红字 */ });
   }
   function refresh(){
@@ -5828,7 +5844,12 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     const ctl = new AbortController();
     const tm = setTimeout(() => ctl.abort(), 180000);
     fetch('/grades/refresh?t=' + Date.now(), {cache:'no-store', signal:ctl.signal})
-      .then(r => r.json()).then(d => {
+      .then(r => {
+        if (r.status === 404){ staleTip($('#gStat')); return null; }
+        return r.json();
+      })
+      .then(d => {
+        if (!d) return;
         if (d && d.ok){ render(d); toast('成绩已更新'); }
         else {
           $('#gStat').className = 'dpStat err';
