@@ -796,6 +796,71 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   .main-hd{height:46px}
   .focus{padding:11px 15px;margin:10px 0 10px}
 }
+
+/* ---------- 前端运行日志（测试用，桌面端浮层） ----------
+   独立于业务渲染：不写屏幕宽度断点，只按面板自身定高。
+   状态色沿用语义色：绿=状态变化 / 蓝=接口 / 橙=可疑 / 红=报错 / 灰=点击。 */
+#fdbgFab{position:fixed;right:18px;bottom:18px;z-index:120}
+#fdbgFab.hide{display:none}
+#fdbgFab button{
+  display:flex;align-items:center;gap:8px;cursor:pointer;
+  background:var(--row2);border:1px solid var(--line2);color:var(--fg2);
+  font:500 12px/1 inherit;padding:9px 14px;border-radius:999px;
+  opacity:.72;transition:opacity .2s,border-color .2s}
+#fdbgFab button:hover{opacity:1;border-color:var(--line-hover);color:var(--fg)}
+#fdbgFab .fdot{min-width:17px;height:17px;padding:0 4px;border-radius:999px;
+  background:var(--err);color:#fff;font-size:10px;line-height:17px;text-align:center;display:none}
+#fdbgFab .fdot.show{display:inline-block}
+#fdbgFab button.on{border-color:var(--info);color:var(--fg);opacity:1}
+#fdbg{
+  /* 贴底放，别把 hero 顶部的 P0 告警条压住；面板开着时 fab 收起来，给面板腾位置 */
+  position:fixed;right:18px;bottom:18px;z-index:121;
+  width:min(780px,calc(100vw - 36px));height:min(450px,calc(100vh - 140px));
+  display:flex;flex-direction:column;min-height:0;
+  background:var(--card);border:1px solid var(--line-strong);border-radius:18px;
+  box-shadow:0 18px 60px rgba(0,0,0,.5);color:var(--fg);font-size:12px}
+#fdbg .fhd{display:flex;align-items:center;gap:8px;flex:none;
+  padding:11px 14px;border-bottom:1px solid var(--line)}
+#fdbg .fhd b{font-size:13px;font-weight:600;flex:none}
+#fdbg .fmeta{color:var(--fg3);font-size:11px;white-space:nowrap;flex:none;
+  max-width:240px;overflow:hidden;text-overflow:ellipsis}
+#fdbg .fsp{flex:1}
+#fdbg .fbtn{cursor:pointer;flex:none;background:var(--row);color:var(--fg2);
+  border:1px solid var(--line2);border-radius:8px;padding:5px 9px;font-size:11.5px;line-height:1.2}
+#fdbg .fbtn:hover{color:var(--fg);border-color:var(--line-hover)}
+#fdbg .fbtn.on{color:var(--ok);border-color:var(--ok)}
+#fdbg .fbar{display:flex;align-items:center;gap:6px;flex:none;
+  padding:8px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#fdbg .ftab{cursor:pointer;background:transparent;border:1px solid transparent;
+  color:var(--fg3);border-radius:999px;padding:4px 10px;font-size:11.5px}
+#fdbg .ftab:hover{color:var(--fg)}
+#fdbg .ftab.on{background:var(--row2);border-color:var(--line2);color:var(--fg)}
+#fdbg .fsearch{background:var(--row);border:1px solid var(--line2);border-radius:8px;
+  color:var(--fg);font:inherit;font-size:11.5px;padding:5px 9px;width:150px;min-width:0}
+#fdbg .fsearch::placeholder{color:var(--fg3)}
+#fdbgList{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px 14px 8px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+#fdbgList .fr{display:flex;gap:9px;padding:4px 2px;border-bottom:1px solid var(--line);
+  align-items:baseline;cursor:default;line-height:1.45}
+#fdbgList .fr.detail{cursor:pointer}
+#fdbgList .fr:hover{background:var(--row)}
+#fdbgList .ft{color:var(--fg3);flex:none;font-size:11px;font-variant-numeric:tabular-nums}
+#fdbgList .fl{flex:none;width:38px;font-size:10.5px;letter-spacing:.2px}
+#fdbgList .fm{flex:1;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;font-size:11.5px}
+#fdbgList .fr[data-lv="click"] .fl{color:var(--fg3)}
+#fdbgList .fr[data-lv="state"] .fl{color:var(--ok)}
+#fdbgList .fr[data-lv="net"]   .fl{color:var(--info)}
+#fdbgList .fr[data-lv="warn"]  .fl{color:var(--warn)}
+#fdbgList .fr[data-lv="warn"]  .fm{color:var(--warn)}
+#fdbgList .fr[data-lv="error"] .fl{color:var(--err)}
+#fdbgList .fr[data-lv="error"] .fm{color:var(--err)}
+#fdbgList .fr[data-lv="check"] .fl{color:var(--info)}
+#fdbgList .fmore{color:var(--fg3);font-size:11.5px;padding:6px 2px;line-height:1.5;
+  white-space:pre-wrap;overflow-wrap:anywhere}
+#fdbgList .fempty{color:var(--fg3);text-align:center;padding:36px 0;font-size:12px}
+#fdbg .fft{display:flex;align-items:center;gap:10px;flex:none;
+  padding:8px 14px;border-top:1px solid var(--line);color:var(--fg3);font-size:11px}
+#fdbg .fft .fsp{flex:1}
 </style>
 </head>
 <body data-boot>
@@ -805,7 +870,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.18.0</span>
+      <span class="ver" id="verTag" title="版本">v1.19.0</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1167,7 +1232,10 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
       <header class="main-hd">
         <h1>日志</h1>
         <span class="sub">驱动动作 · 被平台拦的记录也在这里</span>
-        <div class="right"><button class="btn ghost" id="btnLog" type="button">查看运行日志</button></div>
+        <div class="right">
+          <button class="btn ghost" id="btnFdbg" type="button">前端调试日志</button>
+          <button class="btn ghost" id="btnLog" type="button">查看运行日志</button>
+        </div>
       </header>
       <div class="riskpane" id="riskPane" hidden>
         <div class="rbox" id="riskBox"></div>
@@ -1344,7 +1412,460 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
 
 <div id="toast"></div>
 
+<!-- ---------- 前端运行日志：测试用浮层 ---------- -->
+<div id="fdbgFab">
+  <button type="button" id="fdbgToggle" title="Ctrl/⌘ + Shift + L">前端日志 <span class="fdot" id="fdbgDot">0</span></button>
+</div>
+<section id="fdbg" hidden aria-label="前端运行日志">
+  <div class="fhd">
+    <b>前端运行日志</b>
+    <span class="fmeta" id="fdbgMeta"></span>
+    <span class="fsp"></span>
+    <button class="fbtn" id="fdbgPause" type="button">暂停记录</button>
+    <button class="fbtn" id="fdbgCheck" type="button">自检</button>
+    <button class="fbtn" id="fdbgCopy" type="button">复制全部</button>
+    <button class="fbtn" id="fdbgSave" type="button">导出</button>
+    <button class="fbtn" id="fdbgClear" type="button">清空</button>
+    <button class="fbtn" id="fdbgClose" type="button">关闭</button>
+  </div>
+  <div class="fbar">
+    <button class="ftab on" data-f="all" type="button">全部</button>
+    <button class="ftab" data-f="click" type="button">点击</button>
+    <button class="ftab" data-f="state" type="button">状态</button>
+    <button class="ftab" data-f="net" type="button">接口</button>
+    <button class="ftab" data-f="warn" type="button">可疑</button>
+    <button class="ftab" data-f="error" type="button">报错</button>
+    <button class="ftab" data-f="check" type="button">自检</button>
+    <span class="fsp"></span>
+    <input class="fsearch" id="fdbgSearch" type="search" placeholder="搜内容…" autocomplete="off">
+  </div>
+  <div id="fdbgList"></div>
+  <div class="fft">
+    <span id="fdbgCount">0 条</span>
+    <span id="fdbgStat"></span>
+    <span class="fsp"></span>
+    <span>Ctrl/⌘ + Shift + L 开关 · 点一行看详情</span>
+  </div>
+</section>
 
+<script>
+/* ═══════════════════════════════════════════════════════════════
+   前端运行日志 FLOG（测试用，独立于业务渲染）
+   记四件事：点了什么 / 状态什么时候变了 / 接口通不通 / JS 有没有报错。
+   另外自动挑两种可疑情况：点了没反应、状态来回跳。
+   日志存 localStorage，刷新不丢，方便复现完把文本发给开发者。
+   控制台可用：FLOG.open() FLOG.check() FLOG.text() FLOG.verbose() FLOG.clear()
+   ═══════════════════════════════════════════════════════════════ */
+(function(){
+  'use strict';
+  if (window.FLOG) return;
+  var MAX = 600, KEY = 'fdbg.log.v1', KEY_ON = 'fdbg.on.v1', KEY_OPEN = 'fdbg.open.v1';
+  var recs = [], on = true, paused = false, verbose = false, filter = 'all', query = '';
+  var unread = 0, seq = 0, saveTimer = null, renderTimer = null;
+  var netSeq = 0, toastSeq = 0, quietCount = 0, flipTimes = {}, prevSnap = null;
+  var stat = {click:0, fetch:0, fail:0, slow:0, error:0, warn:0, noresp:0, flip:0};
+  var LV = {click:'点击', state:'状态', net:'接口', warn:'可疑', error:'报错', check:'自检'};
+  var $id = function(id){ return document.getElementById(id); };
+  var panel = $id('fdbg'), fabBtn = $id('fdbgToggle'), box = $id('fdbgList');
+  var bar = panel.querySelector('.fbar'), dot = $id('fdbgDot');
+  var rawFetch = window.fetch.bind(window);
+  var rawErr = console.error.bind(console);
+
+  function pad(n, w){ return String(n).padStart(w || 2, '0'); }
+  function hh(d){ return pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())+'.'+pad(d.getMilliseconds(),3); }
+  function stamp(){ var d=new Date(); return d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'-'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds()); }
+  function fmt(v){ return (v === undefined || v === null || v === '') ? '空' : String(v); }
+  function get(k, dflt){ try{ var v = localStorage.getItem(k); return v === null ? dflt : v; }catch(e){ return dflt; } }
+  function set(k, v){ try{ localStorage.setItem(k, v); }catch(e){} }
+  function ver(){ try{ return VER; }catch(e){ return '?'; } }
+  function short(u){ return String(u).replace(/[?&]t=\d+/g,'').slice(0,110); }
+  function curBoard(){
+    /* 点击后「有没有反应」靠这组信号判断：导航选中态、页签选中态、当前板块、弹层。
+       故意不看整页文字 —— 状态轮询每秒重画，会把时间列的变化误当成点击生效。 */
+    var a = [];
+    document.querySelectorAll('.nav-i.on, .nav-i[aria-current="page"], .nav-i.active, .ftab.on, .dtab.on, [aria-selected="true"], [aria-current="page"]')
+      .forEach(function(x){ a.push(x.id || (x.textContent || '').replace(/\s+/g,' ').trim().slice(0,10)); });
+    var p = document.querySelector('.panel:not([hidden])');
+    return a.join('|') + '/' + (p ? p.id : '?');
+  }
+  function visPanels(){
+    return Array.prototype.map.call(document.querySelectorAll('.panel'), function(p){ return p.hidden ? '' : p.id; }).filter(Boolean).join(',');
+  }
+  function overlaySig(){
+    return ['.dlg:not([hidden])', '.ndlg:not([hidden])', '.qdrawer.open', '.qs:not([data-state="idle"])']
+      .map(function(s){ return document.querySelectorAll(s).length; }).join('/');
+  }
+  function snap(){
+    /* 状态日志只看业务状态。选中态那些拼起来的信号交给 curBoard() 判断点击有没有反应，
+       不在这里重复打一条。 */
+    var s = {};
+    try{ s.mode = MODE; }catch(e){ s.mode = '?'; }
+    try{ s.tab = dTab; }catch(e){ s.tab = '?'; }
+    try{ s.stale = !!LIVE_STALE; }catch(e){ s.stale = false; }
+    try{
+      var st = (V && V.s) || {};
+      s.running = !!st.running; s.paused = !!st.paused; s.login = !!st.needs_login;
+      s.alert = String(st.alert || '').slice(0,60); s.skip = !!st.skip;
+    }catch(e){}
+    return s;
+  }
+
+  /* ---------- 存取 ---------- */
+  try{
+    var raw = get(KEY, '');
+    if (raw){ var a = JSON.parse(raw); if (Array.isArray(a)) recs = a.slice(-MAX); }
+    if (get(KEY_ON,'1') === '0') on = false;
+    seq = recs.length ? recs[recs.length-1].i : 0;
+  }catch(e){ recs = []; }
+  function save(){
+    if (saveTimer) return;
+    saveTimer = setTimeout(function(){
+      saveTimer = null;
+      set(KEY, JSON.stringify(recs.slice(-MAX)));
+    }, 600);
+  }
+  function badge(){
+    if (!dot) return;
+    dot.textContent = unread > 99 ? '99+' : String(unread);
+    dot.classList.toggle('show', unread > 0 && panel.hidden);
+  }
+  function meta(){
+    var m = $id('fdbgMeta'); if (!m) return;
+    m.textContent = 'v'+ver()+' · '+snap().mode+' · '+(paused ? '已暂停' : (on ? '记录中' : '已关闭'));
+  }
+  function statText(){
+    var e = $id('fdbgStat'); if (!e) return;
+    e.textContent = '静默轮询 '+quietCount+' · 失败 '+stat.fail+' · 慢 '+stat.slow+' · 报错 '+stat.error+' · 无响应 '+stat.noresp;
+  }
+  function push(lv, msg, data){
+    if (!on || paused) return;
+    try{
+      var r = {i:++seq, t:Date.now(), h:hh(new Date()), lv:lv, m:String(msg), d:data || null};
+      recs.push(r);
+      if (recs.length > MAX) recs.splice(0, recs.length - MAX);
+      if (lv === 'error') stat.error++;
+      if (lv === 'warn') stat.warn++;
+      save();
+      if (panel.hidden) unread++;
+      badge();
+      scheduleRender();
+    }catch(e){ /* 日志自己不能把页面搞崩 */ }
+  }
+  function matches(r){
+    if (filter !== 'all' && r.lv !== filter) return false;
+    if (!query) return true;
+    var extra = '';
+    try{ extra = r.d ? JSON.stringify(r.d) : ''; }catch(e){}
+    return (r.m + ' ' + extra).toLowerCase().indexOf(query) >= 0;
+  }
+  function render(){
+    if (panel.hidden) { badge(); return; }
+    var stick = box.scrollHeight - box.scrollTop - box.clientHeight < 50;
+    var list = recs.filter(matches), show = list.slice(-300);
+    var frag = document.createDocumentFragment();
+    if (!show.length){
+      var empty = document.createElement('div'); empty.className = 'fempty';
+      empty.textContent = query || filter !== 'all' ? '没有匹配的记录' : '还没有记录 · 随便点几个按钮试试';
+      frag.appendChild(empty);
+    }
+    show.forEach(function(r){
+      var row = document.createElement('div');
+      row.className = 'fr' + (r.d ? ' detail' : '');
+      row.dataset.lv = r.lv; row.dataset.i = r.i;
+      var t = document.createElement('span'); t.className = 'ft'; t.textContent = r.h;
+      var l = document.createElement('span'); l.className = 'fl'; l.textContent = LV[r.lv] || r.lv;
+      var m = document.createElement('span'); m.className = 'fm'; m.textContent = r.m;
+      row.appendChild(t); row.appendChild(l); row.appendChild(m);
+      frag.appendChild(row);
+    });
+    box.replaceChildren(frag);
+    if (stick) box.scrollTop = box.scrollHeight;
+    $id('fdbgCount').textContent = recs.length + ' 条' + (list.length !== recs.length ? '（显示 '+show.length+'）' : '');
+    statText(); meta();
+  }
+  function scheduleRender(){
+    if (panel.hidden) { badge(); return; }
+    if (renderTimer) return;
+    renderTimer = setTimeout(function(){ renderTimer = null; render(); }, 80);
+  }
+  function flash(msg){
+    var e = $id('fdbgStat'); if (!e) return;
+    e.textContent = msg;
+    setTimeout(statText, 1800);
+  }
+
+  /* ---------- 面板操作 ---------- */
+  function setOpen(v){
+    panel.hidden = !v;
+    /* 面板贴底展开时和 fab 占同一块地方，把 fab 收起来，关掉面板再放回 */
+    fabBtn.parentNode.classList.toggle('hide', v);
+    fabBtn.classList.toggle('on', v);
+    if (v){ unread = 0; badge(); render(); }
+    else meta();
+    set(KEY_OPEN, v ? '1' : '0');
+  }
+  function setFilter(f){
+    filter = f;
+    bar.parentNode.querySelectorAll('.ftab').forEach(function(b){ b.classList.toggle('on', b.dataset.f === f); });
+    render();
+  }
+  function text(){
+    var head = '挂机台 · 前端运行日志\n导出：'+new Date().toLocaleString('zh-CN')+
+      '\n前端版本：'+ver()+' · 模式：'+snap().mode+'\nURL：'+location.href+
+      '\nUA：'+navigator.userAgent+'\n共 '+recs.length+' 条 · 统计 '+JSON.stringify(stat)+
+      '\n'+'-'.repeat(64)+'\n';
+    return head + recs.map(function(r){
+      var extra = '';
+      try{ extra = r.d ? '\n    '+JSON.stringify(r.d) : ''; }catch(e){}
+      return '['+r.h+'] ['+(LV[r.lv]||r.lv)+'] '+r.m+extra;
+    }).join('\n');
+  }
+  function legacyCopy(t){
+    var ta = document.createElement('textarea');
+    ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta); ta.select();
+    var ok = false;
+    try{ ok = document.execCommand('copy'); }catch(e){}
+    ta.remove();
+    flash(ok ? '已复制 '+recs.length+' 条' : '复制不了，点「导出」存文件');
+  }
+  function copy(){
+    var t = text();
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(t).then(
+        function(){ flash('已复制 '+recs.length+' 条'); },
+        function(){ legacyCopy(t); }
+      );
+    } else legacyCopy(t);
+  }
+  function exportFile(){
+    try{
+      var blob = new Blob([text()], {type:'text/plain;charset=utf-8'});
+      var a = document.createElement('a');
+      var url = URL.createObjectURL(blob);
+      a.href = url; a.download = '前端日志-'+stamp()+'.txt';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 3000);
+      flash('已导出 '+recs.length+' 条');
+    }catch(e){ flash('导出失败：'+e.message); }
+  }
+  function clear(){
+    recs = []; seq = 0; unread = 0; prevSnap = null; flipTimes = {}; set(KEY, '[]');
+    badge(); render(); flash('已清空（累计统计保留）');
+  }
+
+  /* ---------- 自检：把「看得见的疑点」直接列出来 ---------- */
+  function check(){
+    setFilter('check');
+    push('check','自检开始 · 前端 v'+ver()+' · 模式 '+snap().mode+' · '+navigator.userAgent.slice(0,90), null);
+    rawFetch('/version?t='+Date.now(), {cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+      var be = (j && (j.version || j.v)) || '?';
+      if (be !== ver()) push('warn','前后端版本不一致：前端 v'+ver()+' / 后端 v'+be+'（后端是旧进程，重启刷课程序即可）', {front:ver(), back:be});
+      else push('check','前后端版本一致 v'+ver(), null);
+    }).catch(function(e){ push('check','读不到后端版本：离线打开就是正常的', {err:String(e)}); });
+    var seen = {}, dups = [];
+    document.querySelectorAll('[id]').forEach(function(el){
+      if (seen[el.id]) dups.push(el.id); else seen[el.id] = 1;
+    });
+    if (dups.length) push('error','页面有重复 id（getElementById 会拿错元素）：'+dups.join(', '), {ids:dups});
+    else push('check','id 无重复', null);
+    var vis = document.querySelectorAll('.panel:not([hidden])');
+    if (vis.length > 1) push('warn','同时有 '+vis.length+' 个板块可见', {ids:Array.prototype.map.call(vis,function(p){return p.id;})});
+    else push('check','当前板块：'+(vis.length ? vis[0].id : '无'), null);
+    var noresp = recs.filter(function(r){ return r.m.indexOf('界面没反应') >= 0; });
+    if (noresp.length) push('warn','有 '+noresp.length+' 次点击后界面没反应：'+noresp.slice(-5).map(function(r){return r.m.replace('点击后 1.2 秒界面没反应 · ','');}).join(' / '), {count:noresp.length});
+    var slow = recs.filter(function(r){ return r.m.indexOf('接口慢') >= 0; });
+    if (slow.length) push('check','慢接口 '+slow.length+' 次，最近：'+slow.slice(-3).map(function(r){return r.m;}).join(' / '), null);
+    push('check','累计 · 点击 '+stat.click+' / 接口 '+stat.fetch+' / 失败 '+stat.fail+' / 慢 '+stat.slow+' / 报错 '+stat.error+' / 无响应 '+stat.noresp+' / 状态抖动 '+stat.flip, Object.assign({}, stat));
+    push('check','自检结束 · 有红/橙条目就说明抓到问题了', null);
+  }
+
+  /* ---------- 采集：点击 ---------- */
+  function describe(el){
+    /* 导航按钮里带徽标数字（"日志 30"），别把数字当按钮名；
+       输入框只记占位名，不记 value —— 设置里有推送密钥。 */
+    var lbl = el.querySelector('.lbl');
+    var isInput = el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA';
+    var raw = lbl ? lbl.textContent
+      : isInput ? (el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.name || '')
+      : (el.innerText || el.getAttribute('title') || el.getAttribute('aria-label') || '');
+    var txt = raw.replace(/\s+/g,' ').trim().replace(/\s+\d{1,4}$/,'').slice(0,28);
+    return '点击 ' + (txt || el.tagName.toLowerCase()) + (el.id ? ' [#'+el.id+']' : '');
+  }
+  function watchClick(label, before){
+    setTimeout(function(){
+      var after = {net:netSeq, toast:toastSeq, board:curBoard(), panels:visPanels(),
+                   overlay:overlaySig(), hash:location.hash || ''};
+      var changed = after.net > before.net || after.toast > before.toast ||
+                    after.board !== before.board || after.panels !== before.panels ||
+                    after.overlay !== before.overlay || after.hash !== before.hash;
+      if (!changed){
+        stat.noresp++;
+        push('warn','点击后 1.2 秒界面没反应 · '+label,
+          {before:before, after:after, hint:'按钮可能没绑事件、动作被静默吞掉，或只是切换了没被计入的信号'});
+      }
+    }, 1200);
+  }
+  document.addEventListener('click', function(e){
+    if (!on || paused) return;
+    var t = e.target;
+    if (!(t instanceof Element) || t.closest('#fdbg, #fdbgFab')) return;
+    var el = t.closest('button, a, [role="button"], input, select, label, .nav-i, .qmini');
+    if (!el) return;
+    var label = describe(el);
+    stat.click++;
+    push('click', label, {
+      tag:el.tagName.toLowerCase(), id:el.id || '', cls:String(el.className || '').slice(0,80),
+      trusted:!!e.isTrusted, disabled:!!el.disabled, hash:location.hash || '',
+      board:curBoard(), x:e.clientX, y:e.clientY, text:(el.innerText||'').replace(/\s+/g,' ').trim().slice(0,40)
+    });
+    if (!el.disabled && (el.tagName === 'BUTTON' || el.tagName === 'A' || el.getAttribute('role') === 'button')){
+      watchClick(label, {net:netSeq, toast:toastSeq, board:curBoard(), panels:visPanels(),
+                         overlay:overlaySig(), hash:location.hash || ''});
+    }
+    /* 连续快点两个页签时，900ms 一轮的状态采样会漏掉中间那一次，补两拍 */
+    setTimeout(tickSnap, 80);
+    setTimeout(tickSnap, 450);
+  }, true);
+  var toastEl = $id('toast');
+  if (toastEl && window.MutationObserver){
+    new MutationObserver(function(){ toastSeq++; }).observe(toastEl,
+      {childList:true, characterData:true, subtree:true, attributes:true});
+  }
+
+  /* ---------- 采集：接口 ---------- */
+  var POLL = /\/status\.json|\/tasks\.json|\/courses\.json|\/memory\.json|\/course_progress|\/progress\.json|\/notify(\?|$)|\/version|\/grades\/stats|\/course_names|\/discuss\/(state|progress|runs)|\/cleanup\/scan/;
+  window.fetch = function(input, init){
+    var url = (typeof input === 'string') ? input : ((input && input.url) || String(input));
+    var method = String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
+    var t0 = Date.now();
+    netSeq++; stat.fetch++;
+    var p;
+    try{ p = rawFetch.apply(window, arguments); }
+    catch(e){
+      stat.fail++;
+      push('error','fetch 直接抛错 '+method+' '+short(url), {url:url, method:method, err:String(e)});
+      throw e;
+    }
+    return p.then(function(r){
+      var ms = Date.now() - t0, code = r ? r.status : '?';
+      if (!r || !r.ok){
+        stat.fail++;
+        push('error','接口失败 '+code+' '+method+' '+short(url)+' · '+ms+'ms', {url:url, method:method, status:code, ms:ms});
+      } else if (ms > 1500){
+        stat.slow++;
+        push('warn','接口慢 '+method+' '+short(url)+' · '+ms+'ms', {url:url, method:method, ms:ms});
+      } else if (method === 'GET' && POLL.test(url) && !verbose){
+        quietCount++;
+      } else {
+        push('net',method+' '+code+' '+short(url)+' · '+ms+'ms', {url:url, method:method, status:code, ms:ms});
+      }
+      return r;
+    }, function(e){
+      var ms = Date.now() - t0, aborted = e && e.name === 'AbortError';
+      stat.fail++;
+      push(aborted ? 'warn' : 'error', (aborted ? '接口超时被取消 ' : '接口没送出去 ')+method+' '+short(url)+' · '+ms+'ms',
+        {url:url, method:method, ms:ms, err:String(e)});
+      throw e;
+    });
+  };
+
+  /* ---------- 采集：JS 异常 ---------- */
+  window.addEventListener('error', function(e){
+    push('error','JS 异常：'+(e.message || (e.target && e.target.src) || '未知错误'), {
+      file:e.filename || '', line:e.lineno || 0, col:e.colno || 0,
+      target:e.target && e.target.tagName, stack:String((e.error && e.error.stack) || '').slice(0,600)
+    });
+  }, true);
+  window.addEventListener('unhandledrejection', function(e){
+    var r = e.reason;
+    push('error','未处理的 Promise 拒绝：'+String((r && r.message) || r || '未知'),
+      {stack:String((r && r.stack) || '').slice(0,600)});
+  });
+  console.error = function(){
+    var parts = Array.prototype.map.call(arguments, function(a){
+      try{ return typeof a === 'object' ? JSON.stringify(a).slice(0,300) : String(a); }catch(e){ return String(a); }
+    });
+    push('error','console.error: '+parts.join(' ').slice(0,400), null);
+    return rawErr.apply(console, arguments);
+  };
+
+  /* ---------- 采集：状态变化（不侵入业务函数，定时 + 点击后补拍比对快照） ---------- */
+  function tickSnap(){
+    if (!on || paused) return;
+    var s = snap();
+    if (!prevSnap){
+      push('state','页面初始状态 · '+fmt(s.mode)+' · tab='+fmt(s.tab)+' · running='+fmt(s.running), s);
+      prevSnap = s; return;
+    }
+    Object.keys(s).forEach(function(k){
+      if (String(prevSnap[k]) === String(s[k])) return;
+      push('state',k+'：'+fmt(prevSnap[k])+' → '+fmt(s[k]), {field:k, from:prevSnap[k], to:s[k]});
+      var arr = (flipTimes[k] || []).filter(function(t){ return Date.now() - t < 10000; });
+      arr.push(Date.now()); flipTimes[k] = arr;
+      if (arr.length >= 4){
+        stat.flip++;
+        push('warn','状态来回跳：'+k+' 在 10 秒内变了 '+arr.length+' 次', {field:k, times:arr.length});
+        flipTimes[k] = [];
+      }
+    });
+    prevSnap = s;
+  }
+  setInterval(tickSnap, 900);
+
+  /* ---------- 面板事件 ---------- */
+  fabBtn.addEventListener('click', function(){ setOpen(panel.hidden); });
+  $id('fdbgClose').addEventListener('click', function(){ setOpen(false); });
+  var pageBtn = $id('btnFdbg');
+  if (pageBtn) pageBtn.addEventListener('click', function(){ setOpen(true); });
+  $id('fdbgPause').addEventListener('click', function(){
+    paused = !paused;
+    this.textContent = paused ? '继续记录' : '暂停记录';
+    this.classList.toggle('on', paused);
+    meta(); flash(paused ? '已暂停记录' : '继续记录');
+  });
+  $id('fdbgCheck').addEventListener('click', check);
+  $id('fdbgCopy').addEventListener('click', copy);
+  $id('fdbgSave').addEventListener('click', exportFile);
+  $id('fdbgClear').addEventListener('click', clear);
+  panel.querySelectorAll('.fbar').forEach(function(b){
+    b.addEventListener('click', function(e){
+      var t = e.target.closest('.ftab'); if (t) setFilter(t.dataset.f);
+    });
+  });
+  $id('fdbgSearch').addEventListener('input', function(){
+    query = this.value.trim().toLowerCase(); render();
+  });
+  box.addEventListener('click', function(e){
+    var row = e.target.closest('.fr.detail'); if (!row) return;
+    var next = row.nextElementSibling;
+    if (next && next.classList.contains('fmore')){ next.remove(); return; }
+    var r = null;
+    for (var i = recs.length - 1; i >= 0; i--){ if (String(recs[i].i) === row.dataset.i){ r = recs[i]; break; } }
+    if (!r || !r.d) return;
+    var d = document.createElement('div'); d.className = 'fmore';
+    try{ d.textContent = JSON.stringify(r.d, null, 2); }catch(err){ d.textContent = String(r.d); }
+    row.after(d);
+  });
+  addEventListener('keydown', function(e){
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key).toLowerCase() === 'l'){
+      e.preventDefault(); setOpen(panel.hidden);
+    }
+  });
+
+  /* ---------- 对外 API + 启动 ---------- */
+  window.FLOG = {
+    push:push, open:function(){ setOpen(true); }, close:function(){ setOpen(false); },
+    check:check, text:text, clear:clear, stat:function(){ return Object.assign({}, stat); },
+    verbose:function(v){ verbose = v === undefined ? !verbose : !!v; return verbose; },
+    records:function(){ return recs.slice(); },
+    enable:function(v){ on = v === undefined ? !on : !!v; set(KEY_ON, on ? '1' : '0'); meta(); return on; }
+  };
+  badge(); meta(); statText();
+  push('state','日志已启动 · 记录点击 / 状态 / 接口 / 报错，刷新不丢', {max:MAX, ver:ver()});
+  if (/(?:^|[?&])dbg=1(?:&|$)/.test(location.search) || get(KEY_OPEN,'0') === '1') setOpen(true);
+})();
+</script>
 <script>
 const $ = s => document.querySelector(s);
 /* 首屏入场动画只在开头 1.2 秒内挂 body[data-boot]，之后摘掉，
@@ -4706,7 +5227,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.18.0';
+const VER = '1.19.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
