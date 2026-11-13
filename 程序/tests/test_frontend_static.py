@@ -29,6 +29,9 @@ def check(name, cond, detail=""):
 
 # 小窗（Document PiP）里的元素是运行时新建的，不在主文档里，单独排除
 PIP_PREFIX = "p-"
+# #dtInd 是旧版页签滑块，DOM 里已移除；syncTabIndicator() 第一行
+# `if (!bar || !ind) return` 有 null 检查，不会抛异常，别当成"缺失 id"误报。
+OPTIONAL = {"dtInd"}
 
 
 def main():
@@ -42,7 +45,8 @@ def main():
                 r"querySelector\(\s*'#([A-Za-z][\w-]*)'\s*\)"):
         refs |= set(re.findall(pat, html))
 
-    missing = sorted(r for r in refs - defined if not r.startswith(PIP_PREFIX))
+    missing = sorted(r for r in refs - defined - OPTIONAL
+                     if not r.startswith(PIP_PREFIX))
     check("JS 里用到的 id 都在 HTML 里", not missing, missing or "全部命中")
 
     # 版本号一致

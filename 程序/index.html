@@ -646,6 +646,40 @@ svg{display:block;flex:none}
 .dbox{display:flex;flex-direction:column;gap:7px}
 .dbox.empty{justify-content:center}
 .dbox-hint{font-size:11.5px;color:var(--fg3);padding:14px 4px;line-height:1.6}
+/* ---------- 成绩统计：平台 → 课程 → 考核项 ---------- */
+.gsum{display:flex;align-items:baseline;gap:22px;flex-wrap:wrap}
+.gsum .cell{min-width:82px}
+.gsum .k{display:block;font-size:11px;color:var(--fg3);margin-bottom:3px}
+.gsum .v{font-size:26px;font-weight:600;letter-spacing:-.5px;
+  font-variant-numeric:tabular-nums;line-height:1}
+.gsum .v.sm{font-size:15px;font-weight:500}
+.gplat{flex:none;display:flex;align-items:center;gap:8px;padding:9px 2px 7px;
+  font-size:11.5px;color:var(--fg3);border-bottom:1px solid var(--line)}
+.gplat b{font-size:12px;color:var(--fg);font-weight:500}
+.gplat .r{margin-left:auto;font-variant-numeric:tabular-nums}
+.gplat .none{font-size:11px;color:var(--fg3)}
+.gc{border:1px solid var(--line);border-radius:9px;padding:8px 11px;background:var(--card2);
+  display:flex;flex-direction:column;gap:5px;flex:none;cursor:pointer}
+.gc:hover{border-color:var(--line2)}
+.gc.on{border-color:var(--blue);background:rgba(47,107,255,.07)}
+.gc-l1{display:flex;align-items:center;gap:8px;min-width:0}
+.gc-l1 b{flex:1;min-width:0;font-size:12.5px;font-weight:500;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.gc-l1 .v{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;flex:none}
+.gc-l2{font-size:11px;color:var(--fg3);font-variant-numeric:tabular-nums}
+.gc .dpBar{max-width:none}
+.gi{display:grid;grid-template-columns:minmax(0,1fr) 50px 60px 44px 58px;gap:8px;
+  align-items:center;padding:7px 4px;border-bottom:1px solid var(--line);
+  font-size:11.5px;font-variant-numeric:tabular-nums}
+.gi:last-child{border-bottom:0}
+.gi.hd{color:var(--fg3);font-size:11px;border-bottom-color:var(--line2)}
+.gi .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+.gi .num{text-align:right;color:var(--fg2)}
+.gi .w{color:var(--ok)}
+.gaudit{flex:none;padding:9px 13px;border-top:1px solid var(--line);
+  font-size:11px;color:var(--fg3);line-height:1.65}
+.gaudit b{color:var(--fg2);font-weight:500}
+.gaudit .bad{color:var(--warn)}
 /* 正在发这一条 / 手动单题 */
 .cur{flex:none;border-top:1px solid var(--line);background:rgba(47,107,255,.045);
   padding:10px 13px 11px;display:flex;flex-direction:column;gap:7px}
@@ -771,7 +805,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.17.27</span>
+      <span class="ver" id="verTag" title="版本">v1.18.0</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -801,6 +835,11 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
         <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2.6" y="2.6" width="10.8" height="10.8" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.6 8.2l1.9 1.9 3.1-3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span class="lbl">答题</span>
         <span class="badge bn warn" id="bNQuiz" hidden></span>
+      </button>
+      <button class="nav-i brow" data-board="grades" type="button">
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.4 13.3h11.2M4.3 10.7V6.9M7.5 10.7V3.4M10.7 10.7V8.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        <span class="lbl">成绩</span>
+        <span class="badge bn" id="bNGrades"></span>
       </button>
     </nav>
 
@@ -1091,7 +1130,39 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
       </div>
     </section>
 
-    <!-- ---- 板块 4：日志 ---- -->
+    <!-- ---- 板块 4：成绩统计 ---- -->
+    <section class="panel" id="p-grades" hidden>
+      <header class="main-hd">
+        <h1>成绩统计</h1>
+        <span class="sub">平台 → 课程 → 考核项 · 口径沿用成绩页</span>
+        <div class="right"><button class="btn ghost" id="btnGradeRefresh" type="button">刷新成绩</button></div>
+      </header>
+      <div class="focus">
+        <div class="focus-main">
+          <div class="focus-k">全部课程 · <span id="gMeta">还没读成绩</span></div>
+          <div class="gsum">
+            <div class="cell"><span class="k">课程</span><span class="v num" id="gCourses">—</span></div>
+            <div class="cell"><span class="k">考核项</span><span class="v num" id="gItems">—</span></div>
+            <div class="cell"><span class="k">平均总分</span><span class="v num" id="gAvg">—</span></div>
+            <div class="cell"><span class="k">成绩读于</span><span class="v sm num" id="gTime">—</span></div>
+          </div>
+          <div class="dpStat" id="gStat"></div>
+        </div>
+      </div>
+      <div class="content">
+        <div class="col" style="flex:1.05">
+          <div class="col-hd"><b>按平台分组</b><span class="r num" id="gPlatMeta"></span></div>
+          <div class="col-body dbox" id="gCourseBox"></div>
+        </div>
+        <div class="col">
+          <div class="col-hd"><b>考核项明细</b><span class="r num" id="gDetailMeta"></span></div>
+          <div class="col-body dbox" id="gDetailBox"></div>
+          <div class="gaudit" id="gAudit"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---- 板块 5：日志 ---- -->
     <section class="panel" id="p-logs" hidden>
       <header class="main-hd">
         <h1>日志</h1>
@@ -3180,6 +3251,7 @@ function setDT(t){
   syncTabIndicator();
   /* 切进讨论页就刷一次执行流水（渲染函数在讨论那段的闭包里，用事件解耦） */
   if (t === 'discuss') document.dispatchEvent(new CustomEvent('discuss:open'));
+  if (t === 'grades') document.dispatchEvent(new CustomEvent('grades:open'));
   syncBoard(t);
 }
 
@@ -3188,7 +3260,8 @@ function setDT(t){
    courses 和 logs 都属于「刷课」板块，所以用 lastWorkTab 记住上次停在哪一页。 */
 var lastWorkTab = 'overview';
 function boardOf(t){
-  return t === 'discuss' ? 'discuss' : t === 'quiz' ? 'quiz' : 'work';
+  return t === 'discuss' ? 'discuss' : t === 'quiz' ? 'quiz'
+    : t === 'grades' ? 'grades' : 'work';
 }
 function syncBoard(t){
   const b = boardOf(t);
@@ -3196,7 +3269,7 @@ function syncBoard(t){
   document.body.dataset.board = b;
   /* 一板块一屏：主区四个 panel 按 board 显隐（logs 独立成屏，不归刷课） */
   const _pid = t === 'logs' ? 'p-logs'
-    : ({work:'p-work', discuss:'p-discuss', quiz:'p-quiz'})[b];
+    : ({work:'p-work', discuss:'p-discuss', quiz:'p-quiz', grades:'p-grades'})[b];
   document.querySelectorAll('.main > .panel').forEach(p=>{ p.hidden = (p.id !== _pid); });
   /* 日志从侧栏也能进，但它属于「刷课」板块：这时刷课行不亮、日志行亮 */
   const isLogs = (t === 'logs');
@@ -3210,15 +3283,7 @@ function syncBoard(t){
     _lg.classList.toggle('on', isLogs);
     if (isLogs) _lg.setAttribute('aria-current','page'); else _lg.removeAttribute('aria-current');
   }
-  /* 标题行跟板块走：这是「我在哪」的唯一答案，不能只靠侧栏高亮 */
-  const T = {
-    work:    ['刷课', ''],
-    discuss: ['讨论', '按课程差额自动发表 · 不碰提交'],
-    quiz:    ['答题', '抓题 → 问 DeepSeek → 填答案 · 不碰提交']
-  }[b];
-  const _h1 = $('#bhTitle'), _sub = $('#bhSub');
-  if (_h1 && T) _h1.textContent = T[0];
-  if (_sub && T) _sub.textContent = T[1];
+  /* 板块标题写在各自的 <h1> 里；bhTitle/bhSub 两个元素早就没有了 */
   /* 课程树会随板块收起/展开，页签宽度跟着变，滑块要重算 */
   requestAnimationFrame(()=>{ try{ syncTabIndicator(); }catch(_){} });
 }
@@ -4266,7 +4331,7 @@ function applyDemo(k, sc){
   syncBoard(dTab);
   /* #discuss / #quiz / #logs 书签直达：放在这里才不会被上面的重置覆盖 */
   const _h = (location.hash || '').slice(1);
-  if (['overview','logs','discuss','quiz'].includes(_h)) setDT(_h);
+  if (['overview','logs','discuss','quiz','grades'].includes(_h)) setDT(_h);
   keepRestore();
 }
 
@@ -4641,7 +4706,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.17.27';
+const VER = '1.18.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5122,6 +5187,147 @@ async function liveLoop(){
   }
 }
 
+/* ---------- 成绩统计板块 ----------
+   数据源：/grades/stats 读快照（秒开） / /grades/refresh 点按钮才真读成绩页。
+   离线双击时用同一套口径预先算好的演示数据，界面写明「演示数据」不混淆。
+   演示数据由 grades_stat.build() 生成，口径与实盘完全一致。 */
+const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"2026-11-13 20:42","source":"演示数据","platforms":[{"key":"uooc","name":"优课","has_source":true,"planned":false,"course_count":3,"item_count":11,"total_sum":228.5,"total_avg":76.17,"weighted_sum":228.5,"courses":[{"course_id":"826159103","course":"环境化学","platform":"uooc","platform_src":"tasks.json","total":95.5,"weighted_sum":95.5,"diff":0.0,"item_count":4,"items":[{"name":"视频","weight":50.0,"weight_raw":"50%","score":95.0,"score_raw":"95.00","done":20,"weighted":47.5,"weighted_calc":47.5},{"name":"作业","weight":20.0,"weight_raw":"20%","score":100.0,"score_raw":"100.00","done":10,"weighted":20.0,"weighted_calc":20.0},{"name":"讨论","weight":10.0,"weight_raw":"10%","score":100.0,"score_raw":"100.00","done":10,"weighted":10.0,"weighted_calc":10.0},{"name":"测验","weight":20.0,"weight_raw":"20%","score":90.0,"score_raw":"90.00","done":6,"weighted":18.0,"weighted_calc":18.0}]},{"course_id":"1249260683","course":"Java 语言程序设计","platform":"uooc","platform_src":"tasks.json","total":57.0,"weighted_sum":57.0,"diff":0.0,"item_count":3,"items":[{"name":"视频","weight":60.0,"weight_raw":"60%","score":50.0,"score_raw":"50.00","done":12,"weighted":30.0,"weighted_calc":30.0},{"name":"作业","weight":20.0,"weight_raw":"20%","score":70.0,"score_raw":"70.00","done":4,"weighted":14.0,"weighted_calc":14.0},{"name":"测验","weight":20.0,"weight_raw":"20%","score":65.0,"score_raw":"65.00","done":3,"weighted":13.0,"weighted_calc":13.0}]},{"course_id":"1206288713","course":"马克思主义基本原理概论","platform":"uooc","platform_src":"按成绩页来源推断","total":76.0,"weighted_sum":76.0,"diff":0.0,"item_count":4,"items":[{"name":"视频","weight":50.0,"weight_raw":"50%","score":80.0,"score_raw":"80.00","done":16,"weighted":40.0,"weighted_calc":40.0},{"name":"讨论","weight":10.0,"weight_raw":"10%","score":40.0,"score_raw":"40.00","done":2,"weighted":4.0,"weighted_calc":4.0},{"name":"作业","weight":20.0,"weight_raw":"20%","score":90.0,"score_raw":"90.00","done":9,"weighted":18.0,"weighted_calc":18.0},{"name":"测验","weight":20.0,"weight_raw":"20%","score":70.0,"score_raw":"70.00","done":5,"weighted":14.0,"weighted_calc":14.0}]}]},{"key":"chaoxing","name":"学习通","has_source":false,"planned":false,"course_count":2,"item_count":8,"total_sum":187.1,"total_avg":93.55,"weighted_sum":187.1,"courses":[{"course_id":"265454404","course":"计算机网络","platform":"chaoxing","platform_src":"tasks.json","total":89.0,"weighted_sum":89.0,"diff":0.0,"item_count":4,"items":[{"name":"视频","weight":40.0,"weight_raw":"40%","score":90.0,"score_raw":"90.00","done":18,"weighted":36.0,"weighted_calc":36.0},{"name":"作业","weight":20.0,"weight_raw":"20%","score":80.0,"score_raw":"80.00","done":8,"weighted":16.0,"weighted_calc":16.0},{"name":"讨论","weight":10.0,"weight_raw":"10%","score":70.0,"score_raw":"70.00","done":7,"weighted":7.0,"weighted_calc":7.0},{"name":"测验","weight":30.0,"weight_raw":"30%","score":100.0,"score_raw":"100.00","done":5,"weighted":30.0,"weighted_calc":30.0}]},{"course_id":"265876361","course":"基础生物化学","platform":"chaoxing","platform_src":"tasks.json","total":98.1,"weighted_sum":98.1,"diff":0.0,"item_count":4,"items":[{"name":"视频","weight":40.0,"weight_raw":"40%","score":100.0,"score_raw":"100.00","done":20,"weighted":40.0,"weighted_calc":40.0},{"name":"作业","weight":30.0,"weight_raw":"30%","score":95.0,"score_raw":"95.00","done":12,"weighted":28.5,"weighted_calc":28.5},{"name":"讨论","weight":10.0,"weight_raw":"10%","score":100.0,"score_raw":"100.00","done":10,"weighted":10.0,"weighted_calc":10.0},{"name":"测验","weight":20.0,"weight_raw":"20%","score":98.0,"score_raw":"98.00","done":6,"weighted":19.6,"weighted_calc":19.6}]}]},{"key":"zhihuishu","name":"智慧树","has_source":false,"planned":true,"course_count":0,"item_count":0,"total_sum":0.0,"total_avg":0.0,"weighted_sum":0.0,"courses":[]},{"key":"yuketang","name":"雨课堂","has_source":false,"planned":true,"course_count":0,"item_count":0,"total_sum":0.0,"total_avg":0.0,"weighted_sum":0.0,"courses":[]}],"totals":{"course_count":5,"item_count":19,"total_sum":415.6,"total_avg":83.12,"weighted_sum":415.6},"audit":{"source_courses":5,"unique_courses":5,"dropped_courses":0,"source_items":19,"unique_items":19,"dropped_items":0,"coverage_ok":true,"dedup_key":"platform+course_id / platform+course_id+item.name","formula":"考核项取页面「加权得分」列；课程总分取页面「当前得分」（缺失时 Σ 加权）","check_formula":"score/100×weight 仅作校验，不参与合计","formula_diff_items":0,"total_diff_courses":[]},"empty":false,"hint":"","snapshot_at":"2026-11-13 21:00:00"};
+(function(){
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const n2 = v => (Math.round((+v || 0) * 100) / 100).toFixed(2);
+  let STATS = null, SEL = '', busy = false;
+
+  function allCourses(){
+    const out = [];
+    (STATS && STATS.platforms || []).forEach(p => (p.courses || []).forEach(c => out.push(c)));
+    return out;
+  }
+  function render(st){
+    STATS = st || STATS;
+    if (!STATS) return;
+    const T = STATS.totals || {}, A = STATS.audit || {};
+    $('#gCourses').textContent = T.course_count || 0;
+    $('#gItems').textContent = T.item_count || 0;
+    $('#gAvg').textContent = T.course_count ? n2(T.total_avg) : '—';
+    $('#gTime').textContent = (STATS.cached_at || '—').slice(5) || '—';
+    const demo = (MODE !== 'live');
+    $('#gMeta').textContent = demo ? '演示数据'
+      : (STATS.empty ? '还没读过成绩' : ('快照 ' + (STATS.snapshot_at || '').slice(5)));
+    const gs = $('#gStat');
+    gs.className = 'dpStat' + (STATS.empty ? ' warn' : '');
+    gs.textContent = STATS.hint || (demo
+      ? '未连接面板 · 从面板地址打开可看真实成绩'
+      : (STATS.source || '') + ' · 共 ' + (T.course_count || 0) + ' 门课');
+    const bg = $('#bNGrades');
+    if (bg){ bg.textContent = T.course_count || ''; bg.hidden = !T.course_count; }
+    $('#gPlatMeta').textContent =
+      (STATS.platforms || []).filter(p => p.course_count).length + ' 个平台有数据';
+
+    /* 左列：平台分组。空平台也列出来并写明原因，不让人以为漏了 */
+    const box = $('#gCourseBox');
+    let h = '';
+    (STATS.platforms || []).forEach(p => {
+      h += '<div class="gplat"><b>' + esc(p.name) + '</b>'
+         + '<span>' + (p.course_count || 0) + ' 门 · ' + (p.item_count || 0) + ' 项</span>'
+         + '<span class="r">' + (p.course_count ? '平均总分 ' + n2(p.total_avg)
+             : (p.planned ? '未接入' : (p.has_source ? '暂无成绩' : '无成绩页接口'))) + '</span></div>';
+      (p.courses || []).forEach(c => {
+        const k = c.platform + ':' + c.course_id;
+        h += '<div class="gc' + (SEL === k ? ' on' : '') + '" data-k="' + esc(k) + '"'
+           + ' title="归属来源：' + esc(c.platform_src || '') + '">'
+           + '<div class="gc-l1"><b>' + esc(c.course) + '</b>'
+           + '<span class="v">' + n2(c.total) + '</span></div>'
+           + '<div class="dpBar"><i style="width:' + Math.max(0, Math.min(100, +c.total || 0)) + '%"></i></div>'
+           + '<div class="gc-l2">' + (c.item_count || 0) + ' 项 · Σ加权 ' + n2(c.weighted_sum)
+           + ' · ' + esc(p.name) + ' · 归属 ' + esc(c.platform_src || '') + '</div></div>';
+      });
+    });
+    if (!allCourses().length) h = '<div class="dbox-hint">' + esc(STATS.hint || '还没有成绩数据') + '</div>';
+    box.innerHTML = h;
+    box.querySelectorAll('.gc').forEach(el => { el.onclick = () => { SEL = el.dataset.k; render(); }; });
+
+    /* 右列：选中课程的考核项明细 */
+    const cs = allCourses();
+    if (!cs.some(c => c.platform + ':' + c.course_id === SEL))
+      SEL = cs.length ? cs[0].platform + ':' + cs[0].course_id : '';
+    const cur = cs.find(c => c.platform + ':' + c.course_id === SEL);
+    const dbox = $('#gDetailBox');
+    $('#gDetailMeta').textContent = cur ? (cur.item_count + ' 项 · 总分 ' + n2(cur.total)) : '';
+    if (!cur){
+      dbox.innerHTML = '<div class="dbox-hint">点左边一门课，看它每一项的成绩。</div>';
+    } else {
+      let d = '<div class="gi hd"><span class="n">考核项</span><span class="num">权重</span>'
+            + '<span class="num">累计分</span><span class="num">完成</span><span class="num">加权</span></div>';
+      (cur.items || []).forEach(i => {
+        d += '<div class="gi"><span class="n">' + esc(i.name) + '</span>'
+           + '<span class="num">' + n2(i.weight) + '%</span>'
+           + '<span class="num">' + n2(i.score) + '</span>'
+           + '<span class="num">' + (i.done || 0) + '</span>'
+           + '<span class="num w">' + n2(i.weighted) + '</span></div>';
+      });
+      d += '<div class="gi"><span class="n">合计</span><span class="num">—</span>'
+         + '<span class="num">—</span><span class="num">—</span>'
+         + '<span class="num w">' + n2(cur.weighted_sum) + '</span></div>';
+      dbox.innerHTML = d;
+    }
+
+    /* 核对条：口径、去重、平台小计与合计、页面总分差额 */
+    const ok = A.coverage_ok !== false;
+    let au = '<b>口径</b> ' + esc(A.formula || '') + '。' + esc(A.check_formula || '') + '<br>';
+    au += '<b>核对</b> 上游 ' + (A.source_courses || 0) + ' 行 → 去重后 '
+        + (A.unique_courses || 0) + ' 门课（丢弃 ' + (A.dropped_courses || 0) + '）；考核项 '
+        + (A.source_items || 0) + ' → ' + (A.unique_items || 0) + '（丢弃 '
+        + (A.dropped_items || 0) + '）。去重键 ' + esc(A.dedup_key || '') + '。';
+    au += ok ? ' <b>平台小计与全局合计一致 ✓</b>'
+             : ' <span class="bad">平台小计与合计对不上，请检查</span>';
+    if (cur && Math.abs(+cur.diff || 0) > 0.05)
+      au += '<br>本课 Σ加权 ' + n2(cur.weighted_sum) + ' 与页面总分 ' + n2(cur.total)
+          + ' 差 ' + n2(cur.diff) + ' 分（页面另有计分项）。';
+    if (A.formula_diff_items)
+      au += '<br>有 ' + A.formula_diff_items + ' 项页面加权与 score/100×weight 不同，统计以页面值为准。';
+    $('#gAudit').innerHTML = au;
+  }
+
+  function load(){
+    if (MODE !== 'live'){ render(DEMO_STATS); return; }
+    fetch('/grades/stats?t=' + Date.now(), {cache:'no-store'})
+      .then(r => r.json()).then(d => { if (d && d.ok) render(d); })
+      .catch(() => { /* 面板没起来就静默，别在界面上刷红字 */ });
+  }
+  function refresh(){
+    if (busy) return;
+    if (MODE !== 'live'){ render(DEMO_STATS); toast('演示版：真实版本会去成绩页重读一次'); return; }
+    busy = true;
+    const b = $('#btnGradeRefresh');
+    b.disabled = true; b.textContent = '读取中…';
+    $('#gStat').className = 'dpStat warn';
+    $('#gStat').textContent = '正在逐课读成绩页，约 15 秒一门，别切走浏览器…';
+    const ctl = new AbortController();
+    const tm = setTimeout(() => ctl.abort(), 180000);
+    fetch('/grades/refresh?t=' + Date.now(), {cache:'no-store', signal:ctl.signal})
+      .then(r => r.json()).then(d => {
+        if (d && d.ok){ render(d); toast('成绩已更新'); }
+        else {
+          $('#gStat').className = 'dpStat err';
+          $('#gStat').textContent = '没读到成绩：' + (d && d.msg || '面板没响应');
+        }
+      })
+      .catch(() => {
+        $('#gStat').className = 'dpStat err';
+        $('#gStat').textContent = '读取超时或面板没响应，稍后再试';
+      })
+      .finally(() => {
+        clearTimeout(tm); busy = false;
+        b.disabled = false; b.textContent = '刷新成绩';
+      });
+  }
+  const rb = $('#btnGradeRefresh');
+  if (rb) rb.onclick = refresh;
+  document.addEventListener('grades:open', () => load());
+})();
+
 /* ---------- 启动：能连上驱动就是实盘，连不上就是演示 ---------- */
 (async () => {
   let ok = false;
@@ -5136,6 +5342,8 @@ async function liveLoop(){
   } else {
     applyDemo('chaoxing');
   }
+  /* 书签直达成绩统计：live 态不走 applyDemo，这里补一次 */
+  if ((location.hash || '').slice(1) === 'grades') setDT('grades');
 })();
 </script>
 </body>

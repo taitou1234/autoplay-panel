@@ -1875,6 +1875,53 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                    "reused": reused})
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/grades/stats":
+            # 成绩统计（只读）：直接吃上次真读留下的快照，秒回，不碰浏览器。
+            # 没快照也返回完整的空结构，前端不用特判。
+            try:
+                import grades_stat
+                snap = grades_stat.snapshot_load()
+                tasks = {}
+                try:
+                    tasks = json.loads(read("tasks.json") or "{}")
+                except Exception:
+                    tasks = {}
+                rows = (snap or {}).get("courses") or []
+                st = grades_stat.build(rows, tasks,
+                                       overrides=grades_stat.overrides_load(),
+                                       cached_at=(snap or {}).get("cached_at", ""))
+                st["snapshot_at"] = (snap or {}).get("updated_at", "")
+                st["empty"] = not snap
+                if not snap:
+                    st["hint"] = "还没读过成绩 · 点「刷新成绩」读一次"
+                return self._json(st)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/grades/refresh":
+            # 唯一会真读成绩页的入口：点按钮才走，免得看一眼统计就把正在刷的课打断。
+            # 读完落一份快照，服务重启后统计板块照样能秒开。
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            try:
+                import grades
+                import grades_stat
+                res = grades.all_courses(_cdp_port(), ids=None, max_age=0)
+                now = time.strftime("%Y-%m-%d %H:%M:%S")
+                grades_stat.snapshot_save(res, cached_at=now)
+                tasks = {}
+                try:
+                    tasks = json.loads(read("tasks.json") or "{}")
+                except Exception:
+                    tasks = {}
+                st = grades_stat.build(res, tasks,
+                                       overrides=grades_stat.overrides_load(),
+                                       cached_at=now)
+                st["snapshot_at"] = now
+                st["empty"] = False
+                st["reused"] = False
+                return self._json(st)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/discuss/stop":
             # 让正在跑的那一轮停下（协作式，最多 1.2 秒）
             if not self._origin_ok():
