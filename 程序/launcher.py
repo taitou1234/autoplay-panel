@@ -9,10 +9,16 @@
     python launcher.py --platform chaoxing   # 学习通在前台
     python launcher.py --driver        # 只当驱动跑（serve.py 内部会用这个拉起子进程）
     python launcher.py --no-browser    # 不动浏览器，只起看板
+
+看板进程会盯着 程序/*.py：代码一改就自动用新代码重启自己，不用手动 kill + 双击。
+只换看板进程，驱动（独立子进程）和浏览器都不受影响，刷课不中断。
+关掉：AUTOPLAY_AUTORELOAD=0 ；手动催一次：touch 程序/.reload
 """
+import glob
 import json
 import os
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -37,6 +43,102 @@ DOMAIN = {
     "chaoxing": ("chaoxing.com", "edu.cn/star3"),
 }
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+# ═══════════════════════════════════════════════════════════════
+# 自动重启：改了 程序/*.py 就用新代码重起看板，不用人手动 kill + 双击。
+# 只换「看板服务」这一个进程；驱动是独立子进程、浏览器不碰，刷课不中断。
+#   · 关掉：环境变量 AUTOPLAY_AUTORELOAD=0
+#   · 手动催一次：touch 程序/.reload
+#   · 记录：程序/autoreload.log（*.log 已在 .gitignore 里）
+# ═══════════════════════════════════════════════════════════════
+PROG_DIR = os.path.dirname(os.path.abspath(__file__))
+RESTART_FLAG = "AUTOPLAY_RESTART"
+RELOAD_MARK = os.path.join(PROG_DIR, ".reload")
+RELOAD_LOG = os.path.join(PROG_DIR, "autoreload.log")
+
+
+def _reload_log(msg):
+    line = time.strftime("%H:%M:%S") + " [自动重启] " + msg
+    print(line, flush=True)
+    try:
+        with open(RELOAD_LOG, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def _py_snapshot():
+    """只盯会被看板进程 import 的 .py。index.html / json / ui 不算 —— 那些刷新页面就够，
+       没必要让看板跟着闪断。__pycache__ 里的 .pyc 也不是 .py，不会误触发。"""
+    paths = glob.glob(os.path.join(PROG_DIR, "*.py")) + \
+            glob.glob(os.path.join(PROG_DIR, "platforms", "*.py"))
+    out = {}
+    for p in paths:
+        try:
+            st = os.stat(p)
+            out[p] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            pass
+    return out
+
+
+def _restart_budget_ok():
+    """1 分钟内最多重启 3 次。超了就停手，别把看板转进无限重启循环。"""
+    now = time.time()
+    try:
+        last = float(os.environ.get("AUTOPLAY_RELOAD_LAST", "0") or 0)
+        n = int(os.environ.get("AUTOPLAY_RELOAD_N", "0") or 0)
+    except ValueError:
+        last, n = 0.0, 0
+    n = n + 1 if now - last < 60 else 1
+    if n > 3:
+        _reload_log("1 分钟内已重启 3 次，暂停自动重启（服务继续跑，不会一直闪断）")
+        return False
+    os.environ["AUTOPLAY_RELOAD_LAST"] = str(now)
+    os.environ["AUTOPLAY_RELOAD_N"] = str(n)
+    return True
+
+
+def _restart_self(reason, args):
+    """execv 换掉自己：PID 不变、stdout 不丢、监听 socket 随 exec 关闭，新进程能立刻绑回原端口。
+       Windows 没有真正的 exec，改成拉起新进程再退出，新进程会等 1 秒让端口释放。"""
+    path = os.path.abspath(__file__)
+    _reload_log(reason + " → 重新加载看板服务（不动驱动、不动浏览器）")
+    os.environ[RESTART_FLAG] = "1"
+    if os.name == "nt":
+        import subprocess
+        subprocess.Popen([sys.executable, path] + args, cwd=PROG_DIR,
+                         creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        os._exit(0)
+    os.execv(sys.executable, [sys.executable, path] + args)
+
+
+def _autoreload_loop(args):
+    # 先等一会儿：serve.main() 发现「看板已在跑」会直接退出，那种情况不该留监督线程
+    time.sleep(5)
+    base = _py_snapshot()
+    while True:
+        time.sleep(2)
+        try:
+            manual = os.path.exists(RELOAD_MARK)
+            if manual:
+                try:
+                    os.remove(RELOAD_MARK)
+                except OSError:
+                    pass
+            now = _py_snapshot()
+            changed = [os.path.basename(p) for p in set(base) | set(now)
+                       if base.get(p) != now.get(p)]
+            if not manual and not changed:
+                continue
+            time.sleep(1.5)                 # 编辑器可能分两次落盘，等文件写稳再重起
+            base = _py_snapshot()
+            if not _restart_budget_ok():
+                return
+            why = "手动 .reload 标记" if manual else "检测到 " + ", ".join(changed[:4])
+            _restart_self(why, args)
+        except Exception as e:
+            _reload_log("检查出错（忽略，继续盯着）：%r" % (e,))
 
 
 def debug_up(port=PORT):
@@ -277,6 +379,10 @@ def main():
         return 1
     print("挂机助手 v%s" % APP_VERSION, flush=True)
     args = sys.argv[1:]
+    if os.environ.pop(RESTART_FLAG, None):
+        # 旧进程的监听 socket 要彻底关掉，新进程才绑得回同一个端口（Windows 上尤其需要）
+        time.sleep(1.0)
+        _reload_log("已用新代码重新起来")
     if "--driver" in args:
         import driver
         return driver.main()
@@ -301,6 +407,9 @@ def main():
         # 显式给了 --platform 就听用户的；没给就让启动器按"上次那家"来
         ensure_browser(platform if explicit else None)
 
+    if os.environ.get("AUTOPLAY_AUTORELOAD", "1") != "0":
+        threading.Thread(target=_autoreload_loop, args=(args,), daemon=True,
+                         name="autoreload").start()
     import serve
     return serve.main()
 

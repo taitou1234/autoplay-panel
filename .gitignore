@@ -33,6 +33,7 @@ caffeinate.log
 # ---- 本机状态（端口/地址，跟这台机器绑定，入库只会让仓库每次运行都变脏）----
 程序/panel-url.txt
 程序/cdp-port.txt
+程序/.reload
 # 讨论逐条流水：每台机器的发帖记录，不入库
 程序/discuss_runs.jsonl
 程序/grades_hist.json
