@@ -1346,6 +1346,10 @@ html[data-theme="light"] #dList .row.now-row{background:rgba(154,103,0,.05)}
     height:calc(100dvh - 4px);
     padding:0 clamp(12px,1.6vw,20px) 0 0;
     max-width:1600px;
+    /* 骨架是死的：248 侧栏 + 两栏明细，压到 1040 以下主区就不够用了
+       （900 宽实测右栏只剩 290，课名竖排、章节名全省略成「10.1 Fi…」）。
+       窗口更窄就让整页横向滚动，不把侧栏拉满、也不把主区挤碎。 */
+    min-width:1040px;
   }
   .sidebar{grid-area:side;margin:10px 0 10px 12px;min-height:0}
   /* 左侧已经是完整课程导航：右侧不再重复一份课程列表，只显示选中的小节 */
@@ -2052,11 +2056,20 @@ html[data-theme="light"] .track{background:rgba(16,19,23,.08)}
       hero 被右栏撑高时，多出来的高度全落在这块面板内部，
       空白读起来是「日志还有空间」，不是「卡片漏渲染」。 */
 .hero > .h-events{
-  flex:1 1 auto;min-height:132px;max-height:none;
+  /* 面板吃掉 hero 的多余高度（hero 被右栏等高撑开，不留一块黑）。
+     条目少的时候由 .he-list 垂直居中，空白分在上下两头，
+     不会全堆在「只显示最近几条」上面像漏渲染。 */
+  flex:1 1 auto;min-height:0;max-height:none;
   margin-top:14px;padding:12px 14px 10px;
   background:var(--row);border-radius:var(--r-nest);
   border-top:0;border-bottom:0;display:flex;flex-direction:column;
 }
+/* 条目占不满面板时垂直居中：空白分在上下两头，不会全堆在页脚上面 */
+.hero > .h-events .he-list:not(.scrollable){justify-content:center}
+/* 面板再高也不超过 340：多出来的高度交给下面的按钮吸底（margin-top:auto），
+   否则高屏上「最近动作」会拉成一整块空面板，两条动作漂在正中间。 */
+.hero > .h-events{max-height:340px}
+.hero > .hero-actions{margin-top:auto}
 .he-head{
   display:flex;align-items:baseline;justify-content:space-between;gap:8px;
   flex:none;font-size:var(--fs-xs);line-height:18px;color:var(--fg-3);
@@ -2206,7 +2219,7 @@ button:active:not(:disabled){transform:scale(.97)}
 /* ⑥ 侧边隐藏区入口 */
 .quiet-toggle{
   display:flex;align-items:center;gap:8px;width:100%;min-height:44px;
-  padding:10px 12px;margin-top:4px;border-radius:10px;
+  padding:10px 12px;margin-top:10px;border-radius:10px;
   background:var(--row);color:var(--fg-2);font-size:13px;line-height:18px;
   text-align:left;
 }
@@ -2325,6 +2338,57 @@ html[data-theme="light"] .qd-panel{
 /* 导语一行放得下：课数 / 完成 / 要人工 / 失败 */
 #dLead{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
+/* ══════════════════════════════════════════════════════════════════════
+   细节收口 v1.17.22 · 2026-11-13
+   只改「看得见但说不通」的地方：空态的破折号、被滚动条压住的文字、
+   一行放不下的课名、贴边的页脚。不动结构、不动接口。
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* ① 没有正在播的视频时，hero 不要一条 28px 的「—」占着半个屏：
+      28px 的破折号是 .h-num b 的字号，空态下它读起来像渲染失败。
+      轨道和「本节进度」标签一起收掉，只留一句人话。 */
+.hero.novideo #bar,
+.hero.novideo .h-num-lab,
+.hero.novideo #vpct{display:none}
+.hero.novideo .h-num{margin-top:12px;display:flex;align-items:center;gap:0}
+.hero.novideo #vtime{font-size:12.5px;line-height:18px;color:var(--fg-3)}
+
+/* ② 明细列表的滚动条原来压在「待刷 / 箭头」上：给滚动条留出 8px 过道 */
+.detail .drows{padding-right:8px}
+
+/* ③ 侧栏课名一行显示：平台名后面的括号备注已经由 shortCourseName 剥掉，
+      单行就够；两行会把卡撑高，一屏少看一门课。 */
+.cnav-i .cn{white-space:nowrap;text-overflow:ellipsis}
+
+/* ④ 课程卡片里的长课名两行时右对齐断行，不让「期）」这种尾巴单独占一行 */
+#dList .row.crow .t1{text-wrap:balance}
+
+/* ⑤ 侧栏最后一行「已连接 · 运行在 macOS」原来贴着窗口底边，留一口气 */
+.sidebar{padding-bottom:10px}
+
+/* ⑥ 明细筛选条：展开/收起两个按钮包成一组贴右，
+      窄栏换行时整组一起走，不会一左一右分家 */
+.tfbar .tf-acts{margin-left:auto;display:flex;gap:2px;flex:none;align-items:center}
+.tfbar .tf-acts .tf-allbtn{margin-left:0}
+
+/* ⑦ 课程列表滚到底时最后一张卡贴着「已收起」，把底部渐隐拉长到 34px，
+      滚到底留 6px 余量，读起来是「还能滚」不是「被切了」 */
+.cnav[data-edge="down"]{
+  -webkit-mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 34px),transparent 100%);
+          mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 34px),transparent 100%);}
+.cnav[data-edge="mid"]{
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 26px,#000 calc(100% - 34px),transparent 100%);
+          mask-image:linear-gradient(to bottom,transparent 0,#000 26px,#000 calc(100% - 34px),transparent 100%);}
+.cnav{padding-bottom:6px}
+
+/* ⑧ 行内说明「测验/作业，需要人工处理」在窄栏被硬切成「…人工处:」：
+      .t2 是 flex 容器，text-overflow 对它自己的文本不生效，
+      得让真正装文字的那层（.tval）自己省略。 */
+#dList .row .t2 .tval,#dList .row .t2 .nm{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+
+
 </style>
 </head>
 <body data-boot>
@@ -2334,7 +2398,7 @@ html[data-theme="light"] .qd-panel{
 
     <div class="masthead">
       <span class="mtitle">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.17.21</span>
+      <span class="ver" id="verTag" title="版本">v1.17.22</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -2348,7 +2412,7 @@ html[data-theme="light"] .qd-panel{
         <span class="bstat-st" id="bSt">—</span>
       </div>
       <div class="bstat-bar"><i id="bFill"></i></div>
-      <div class="bstat-num"><b id="bPct">0%</b><span>·</span><span id="bTime">—</span></div>
+      <div class="bstat-num"><b id="bPct">0%</b><span id="bSep">·</span><span id="bTime">—</span></div>
     </div>
 
     <!-- 一级导航：三个并列板块 -->
@@ -3313,6 +3377,9 @@ function renderHero(S){
   /* 大进度条 + 数字 */
   /* 大进度条 + 数字（没有视频时给个明白的空态） */
   const bar = $('#bar');
+  /* 空态换一套排版：隐藏 28px 的「—」和空轨道（见 CSS .hero.novideo），
+     由 renderHero 每次刷新同步，避免停在空态后又切回有视频时样式不还原。 */
+  $('#pane-hero').classList.toggle('novideo', !v.exists);
   /* 底色只认"真的在跑"：停了/断连时留一条绿进度，读起来像还在刷 */
   let bcls='bigtrack';
   if (v.exists && s.running){ bcls += (v.ended ? ' done' : ' live'); }
@@ -3344,7 +3411,13 @@ function renderHero(S){
       _bp.textContent = _pn;
       const _pct = (v.exists && d>0) ? Math.round(t/d*100) : 0;
       _bf.style.width = _pct + '%';
-      _bn.textContent = (v.exists && d>0) ? (_pct + '%') : '—';
+      /* 没有进度就不写「— · 本次 1:52」：破折号加圆点是两个占位符叠在一起，
+         空态下只留「本次 1:52:59」一行。 */
+      const _hasPct = v.exists && d > 0;
+      _bn.textContent = _hasPct ? (_pct + '%') : '';
+      _bn.hidden = !_hasPct;
+      const _sep = $('#bSep');
+      if (_sep) _sep.hidden = !_hasPct;
       _bt.textContent = '本次 ' + fmt(se.elapsed_sec||0);
       let _st = '已暂停', _cl = 'idle';
       if (s.alert){ _st = '被拦截'; _cl = 'warn'; }
@@ -3643,6 +3716,17 @@ function navMeta(x){
   }
   return {stats, failed: x.failed || 0, manual: x.manual || 0, fresh: x.fresh || ''};
 }
+/* 平台课名后面常挂一长串备注：
+     「计算机网络 (2026秋季-湖工公选课) (业余学习，不提供学分)」
+   侧栏卡片只有一行半宽，整串铺开会把主名挤掉，显示成
+   「计算机网络（2026秋季…」，读的人还得猜这是哪门课。
+   侧栏只留主名，完整名放 title；明细页有空间，仍用全名。 */
+function shortCourseName(n){
+  const s = String(n || '').trim();
+  if (!s) return '课程';
+  const i = s.search(/[（(]/);
+  return i >= 2 ? (s.slice(0, i).trim() || s) : s;
+}
 function navScanned(x){
   /* 有任务点统计、有节数、或已经有刷课记录的，都算“扫描过” */
   return x.ptCounted === true || x.ptCounted === false
@@ -3678,7 +3762,8 @@ function navRowEl(x){
     ((counted || showSec) && pct >= 100 ? ' finished' : '');
   li.innerHTML = '<i class="cdot"></i><span class="cn"></span><span class="cnum"></span>'
     + '<div class="cbar"><i></i></div><div class="cdet"></div>';
-  li.querySelector('.cn').textContent = x.name || '课程';
+  li.querySelector('.cn').textContent = shortCourseName(x.name);
+  li.title = x.name || '';
   const num = li.querySelector('.cnum');
   const det = li.querySelector('.cdet');
   if (counted || showSec){
@@ -4238,11 +4323,10 @@ function renderDetail(){
     $('#dLead').textContent = want
       ? ('只看' + (want==='manual' ? '要人工' : want==='fail' ? '失败' : '已忽略') +
          ' · ' + (want==='manual' ? sumManual : want==='fail' ? sumFail : sumJunk) +
-         ' 项 / 共 ' + sumAll + ' 项 · 点课程标题收起')
-      : (COURSES.length + ' 门课 · 完成 ' + sumDone + ' / ' + sumAll +
-         (sumManual ? ' · 要人工 ' + sumManual : '') +
-         (sumFail ? ' · 失败 ' + sumFail : '') +
-         ' · 点课程标题折叠/展开');
+         ' 项 / 共 ' + sumAll + ' 项')
+      : (COURSES.length + ' 门课 · 完成 ' + sumDone + ' / ' + sumAll);
+    /* 「要人工 / 失败」不再在这行重复一遍：下面筛选条上已经各有一个数字，
+       同一屏里三处报同一个数，读者要花力气确认它们是不是一回事。 */
     /* 默认展开哪门：正在刷的那门；没有在跑的（刚开面板 / 已停止）就展开第一门还欠任务的，
        否则一进来全是收起状态，等于把「任务」这个信息藏起来了。 */
     const runAny = COURSES.some(x => x.plat===cur && x.name===RUNNING_COURSE[cur]);
@@ -4589,7 +4673,11 @@ function renderTF(S){
     };
     bar.appendChild(b);
   });
-  /* 展开/收起全部：533 项逐门点开太累，给一个总的 */
+  /* 展开/收起全部：533 项逐门点开太累，给一个总的。
+     两个按钮包成一组：右栏窄到 330 时它们会整组换行，
+     以前是「展开全部」留在上一行、「收起全部」掉到下一行左端。 */
+  const acts = document.createElement('span');
+  acts.className = 'tf-acts';
   const exp = document.createElement('button');
   exp.className = 'tf-allbtn';
   exp.textContent = '展开全部';
@@ -4606,7 +4694,8 @@ function renderTF(S){
     detailJumped = '';
     renderDetail();
   };
-  bar.appendChild(exp); bar.appendChild(col);
+  acts.appendChild(exp); acts.appendChild(col);
+  bar.appendChild(acts);
 }
 function syncTabOn(){
   [...$('#dtabs').children].forEach(x=>{
@@ -6115,7 +6204,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.17.21';
+const VER = '1.17.22';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
