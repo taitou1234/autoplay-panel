@@ -744,6 +744,56 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 /* 没数据时别画一个空边框盒子，看着像坏了 */
 #discussPane .dbox.empty{border:0;background:transparent;padding:0;max-height:none}
 
+/* ---------- 讨论板块独占整宽时的排布（2026-11-13） ----------
+   窄栏时是竖着往下排：还差多少 → 各课 → 流水。
+   整宽后纵向空间一大半空着，改成「各课」和「流水」并排，
+   顶部那块结论/按钮改成左信息右操作，按钮不再拉成整行。 */
+body[data-board="discuss"] #discussPane .rbox{
+  padding:0;border:0;background:transparent;height:100%;
+}
+body[data-board="discuss"] #discussPane .qs-b{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  grid-template-rows:auto auto minmax(0,1fr) auto;
+  gap:14px 18px;align-content:start;overflow:hidden;
+}
+body[data-board="discuss"] #discussPane .dpTop{
+  grid-column:1 / -1;
+  display:grid;grid-template-columns:minmax(0,1fr) auto;
+  gap:6px 28px;align-items:center;
+  padding:16px 18px;background:var(--card);
+  border:1px solid var(--line);border-radius:12px;
+}
+body[data-board="discuss"] #discussPane .dpL1{grid-column:1;grid-row:1}
+body[data-board="discuss"] #discussPane .dpL2{grid-column:1;grid-row:2}
+body[data-board="discuss"] #discussPane .dpBar{grid-column:1;grid-row:3;max-width:440px;margin-top:2px}
+body[data-board="discuss"] #discussPane .dpNext{grid-column:1;grid-row:4}
+body[data-board="discuss"] #discussPane .dpAct{
+  grid-column:2;grid-row:1 / span 4;align-self:center;
+  display:flex;flex-direction:row;gap:8px;
+}
+body[data-board="discuss"] #discussPane .dpAct .qbtn{width:auto;min-width:132px}
+body[data-board="discuss"] #discussPane .dpStat{grid-column:1 / -1;grid-row:5}
+body[data-board="discuss"] #discussPane .dpCfg{
+  grid-column:1 / -1;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+}
+body[data-board="discuss"] #discussPane .dsec{
+  grid-column:1;min-height:0;display:flex;flex-direction:column;
+}
+body[data-board="discuss"] #discussPane .dsec-runs{
+  grid-column:2;min-height:0;display:flex;flex-direction:column;
+}
+body[data-board="discuss"] #discussPane .dbox{
+  max-height:none;flex:1;min-height:0;overflow-y:auto;
+}
+body[data-board="discuss"] #discussPane .dpMore{grid-column:1 / -1}
+
+/* 答题板块：三步是一条流程，横排会打断 1→2→3 的顺序，
+   所以保持竖排，只把整块限宽居中 —— 原来拉满 1100px 时每行字长得没法读。 */
+body[data-board="quiz"] #quizPane .rbox{display:flex;justify-content:center}
+body[data-board="quiz"] #quizPane .qbox{width:100%;max-width:880px}
+
 /* ① 结论行：一个大数字 + 一句来源 + 一条总进度 + 唯一主按钮 */
 .dpTop{display:flex;flex-direction:column;gap:8px;min-width:0;flex:none}
 .dpL1{display:flex;align-items:baseline;gap:6px;min-width:0}
@@ -946,11 +996,67 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
 .masthead .ver{font-size:12px;color:var(--fg-3)}
 .masthead .icon-btn{width:30px;height:30px;border-radius:8px;background:transparent;border-color:transparent}
 
-/* ---------- ③ 侧栏：纯色块，无边框无圆角分隔 ---------- */
+/* ---------- ③ 侧栏：品牌 + 全局状态 + 一级板块 + 课程树 ---------- */
 .sidebar{
-  display:flex;flex-direction:column;min-height:0;
-  background:var(--side);border-radius:12px;padding:12px 10px;gap:14px;
+  display:grid;
+  grid-template-rows:auto auto auto minmax(0,1fr) auto auto;
+  gap:12px;min-height:0;overflow:hidden;
+  background:var(--side);border-radius:12px;padding:12px 10px;
 }
+/* grid 子项默认 min-width:auto，课程卡的课名会把整栏撑到主区上去 */
+.sidebar > *{min-width:0}
+.sidebar #sgCourses{overflow:hidden}
+/* 品牌行搬进侧栏：原来是通栏顶栏，占了 48px 却只放三样东西 */
+.sidebar .masthead{height:34px;padding:0 4px;border-bottom:0;margin-bottom:0;flex:none}
+.sidebar .masthead .mtitle{font-size:14px;font-weight:600;color:var(--fg)}
+.sidebar .masthead .ver{margin-left:auto;font-size:11px;color:var(--fg-3);font-variant-numeric:tabular-nums}
+.sidebar .masthead .icon-btn{width:28px;height:28px;flex:none}
+
+/* 全局状态卡：切到任何板块都能看见刷课在干什么 */
+.bstat{
+  flex:none;display:flex;flex-direction:column;gap:7px;
+  padding:10px 11px;background:var(--card);
+  border:1px solid var(--line);border-radius:10px;
+}
+.bstat-top{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--fg-2);min-width:0}
+.bstat-top .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none;
+  box-shadow:0 0 0 3px rgba(48,209,88,.14)}
+.bstat-top .dot.warn{background:var(--warn);box-shadow:0 0 0 3px rgba(255,159,10,.14)}
+.bstat-top .dot.idle{background:var(--fg-3);box-shadow:none}
+.bstat-top b{color:var(--fg);font-weight:500;flex:none}
+.bstat-st{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bstat-bar{height:3px;background:var(--line);border-radius:99px;overflow:hidden}
+.bstat-bar i{display:block;height:100%;background:var(--info);border-radius:99px;
+  transition:width .3s var(--ease)}
+.bstat-num{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--fg-3);
+  font-variant-numeric:tabular-nums;min-width:0}
+.bstat-num b{color:var(--fg-2);font-weight:500}
+.bstat-num span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 一级板块：三个并列，不再是「主界面 + 副栏页签」 */
+.sgboard{flex:none}
+.boards{display:flex;flex-direction:column;gap:1px;padding:0 2px}
+.brow{
+  display:flex;align-items:center;gap:9px;width:100%;height:33px;padding:0 9px;
+  border-radius:8px;font-size:13px;color:var(--fg-2);text-align:left;
+  transition:background var(--mo),color var(--mo);
+}
+.brow:hover{background:var(--row-hover);color:var(--fg)}
+.brow.on{background:var(--row-hover);color:var(--fg);font-weight:500}
+.brow svg{width:15px;height:15px;flex:none;opacity:.62}
+.brow.on svg,.brow:hover svg{opacity:1}
+.brow .bl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brow .bn{flex:none;font-size:11.5px;color:var(--fg-3);font-variant-numeric:tabular-nums}
+.brow .bn.warn{color:var(--warn)}
+/* 课程树只在刷课板块需要：切走就收起来，把高度让给别的板块 */
+body[data-board="discuss"] #sgCourses,
+body[data-board="quiz"] #sgCourses,
+body[data-board="discuss"] .quiet-toggle,
+body[data-board="quiz"] .quiet-toggle{display:none}
+.sidebar .sgend{flex:none}
+.slink{flex:none;font-size:11px;color:var(--fg-3);padding:2px 8px 0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 .sg{display:flex;flex-direction:column;min-height:0}
 .sgcap{font-size:11px;color:var(--fg-3);padding:0 8px;margin-bottom:8px;flex:none}
 .sgmain{flex:1;min-height:0}
@@ -976,7 +1082,7 @@ html[data-theme="light"] .row{box-shadow:0 1px 2px rgba(16,19,23,.06)}
 .cnav-i{
   display:flex;align-items:center;gap:7px;flex-wrap:wrap;
   padding:9px 11px;border:1px solid transparent;border-radius:10px;
-  cursor:pointer;min-width:0;font-size:13px;color:var(--fg-2);
+  cursor:pointer;min-width:0;font-size:13px;color:var(--fg-2);flex:none;
   transition:background var(--mo),color var(--mo),border-color var(--mo);
 }
 .cnav-i:hover{background:rgba(255,255,255,.05);color:var(--fg)}
@@ -1194,25 +1300,33 @@ html[data-theme="light"] #dList .row.now-row{background:rgba(154,103,0,.05)}
 .hero-actions .chip:hover:not(:disabled){background:var(--row);border-color:var(--line-strong);color:var(--fg)}
 .hero-actions .chip.danger:hover:not(:disabled){color:var(--err);border-color:rgba(248,81,73,.4)}
 /* ---------- 栅格：按功能分区 ---------- */
-/* ── 电脑端页面骨架：侧栏 + 工作区（唯一布局） ── */
+/* ── 电脑端页面骨架：侧栏（一级板块）+ 工作区（唯一布局） ── */
   .app{
     display:grid;
-    grid-template-columns:256px minmax(0,1fr);
-    grid-template-rows:auto minmax(0,1fr);
-    grid-template-areas:"top top" "side work";
+    grid-template-columns:248px minmax(0,1fr);
+    grid-template-rows:minmax(0,1fr);
+    grid-template-areas:"side work";
     column-gap:14px;row-gap:0;
     height:calc(100dvh - 4px);
-    padding:0 clamp(12px,2vw,24px) 0;
-    max-width:1440px;
+    padding:0 clamp(12px,1.6vw,20px) 0 0;
+    max-width:1600px;
   }
-  .masthead{grid-area:top}
-  .sidebar{grid-area:side;margin:10px 0;min-height:0}
+  .sidebar{grid-area:side;margin:10px 0 10px 12px;min-height:0}
   /* 左侧已经是完整课程导航：右侧不再重复一份课程列表，只显示选中的小节 */
   .drows .back-row{display:none}
-  /* 主区左右并排：左＝当前任务与控制，右＝课程/任务/日志/风险工作区 */
+  /* 主区：刷课板块两栏（当前任务 + 明细），讨论/答题独占整宽 */
   .grid{grid-area:work;display:grid;
     grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);
     gap:14px;min-height:0;height:auto !important;margin:10px 0}
+  body[data-board="discuss"] .grid,
+  body[data-board="quiz"] .grid{grid-template-columns:minmax(0,1fr)}
+  body[data-board="discuss"] .hero,
+  body[data-board="quiz"] .hero{display:none}
+  /* 板块只靠侧栏切换，明细栏里的「答题 / 讨论」页签退役 */
+  #dtabs [data-dt="quiz"],#dtabs [data-dt="discuss"]{display:none}
+  /* 讨论 / 答题板块没有二级页签，整条收掉 */
+  body[data-board="discuss"] #dtabs,
+  body[data-board="quiz"] #dtabs{display:none}
 /* ---------- 弹窗（Apps SDK Modal：遮罩 + 居中面板 + 标题/描述/清单/操作） ----------
    四种弹窗（旧版清理 / 手机通知 / 刷课偏好 / 停止确认）共用这套外壳：
    同一遮罩、同一 16px 圆角、同一 20px 内边距、同一标题字号。 */
@@ -2165,26 +2279,61 @@ html[data-theme="light"] .qd-panel{
 <body data-boot>
 <div class="app">
 
-  <div class="masthead">
-    <span class="mtitle">挂机台</span>
-    <span class="link" id="mastLink">本地运行 · 演示数据</span>
-    <span class="ver" id="verTag" title="版本">v1.17.18</span>
-    <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
-    </button>
-  </div>
-
-
   <aside class="sidebar">
-    <div class="sg sgmain">
+
+    <div class="masthead">
+      <span class="mtitle">挂机台</span>
+      <span class="ver" id="verTag" title="版本">v1.17.19</span>
+      <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+      </button>
+    </div>
+
+    <!-- 全局状态：切到任何板块都看得见刷课在干什么 -->
+    <div class="bstat" id="bStat">
+      <div class="bstat-top">
+        <span class="dot" id="bDot"></span>
+        <b id="bPlat">—</b>
+        <span class="bstat-st" id="bSt">—</span>
+      </div>
+      <div class="bstat-bar"><i id="bFill"></i></div>
+      <div class="bstat-num"><b id="bPct">0%</b><span>·</span><span id="bTime">—</span></div>
+    </div>
+
+    <!-- 一级导航：三个并列板块 -->
+    <div class="sg sgboard">
+      <div class="sgcap">板块</div>
+      <nav class="boards" id="boards" aria-label="板块">
+        <button class="brow on" data-board="work" type="button" aria-current="page">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.2v9.6L13 8z" fill="currentColor"/></svg>
+          <span class="bl">刷课</span>
+          <span class="bn" id="bNWork"></span>
+        </button>
+        <button class="brow" data-board="discuss" type="button">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 3.4h10.4v7.2H7.6L4.4 13V10.6H2.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+          <span class="bl">讨论</span>
+          <span class="bn warn" id="bNDiscuss" hidden></span>
+        </button>
+        <button class="brow" data-board="quiz" type="button">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.6" y="2.6" width="10.8" height="10.8" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.6 8.2l1.9 1.9 3.1-3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="bl">答题</span>
+          <span class="bn warn" id="bNQuiz" hidden></span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- 课程树已移到刷课板块左栏：它是刷课的内容，不是全局导航 -->
+    <!-- 刷课板块的二级导航：课程树。切到讨论/答题自动收起 -->
+    <div class="sg sgmain" id="sgCourses">
       <div class="sgcap">课程 · 完成度</div>
       <ul class="cnav" id="courseNav" tabindex="0" role="list"
           aria-label="课程列表（↑↓ 滚动，PgUp/PgDn 翻页，Home/End 到两端）"></ul>
+      <button class="quiet-toggle" id="quietToggle" type="button" aria-expanded="false" hidden>
+        <span>已收起</span><b id="quietCount">0</b>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+      </button>
     </div>
-    <button class="quiet-toggle" id="quietToggle" type="button" aria-expanded="false" hidden>
-      <span>已收起</span><b id="quietCount">0</b>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-    </button>
+
     <div class="sg sgend">
       <div class="sgcap">设置</div>
       <button class="sbtn" id="btnNotify" title="设置手机通知">
@@ -2194,6 +2343,8 @@ html[data-theme="light"] .qd-panel{
         <span class="sbt">刷课偏好</span><small id="setSub">默认</small>
       </button>
     </div>
+
+    <span class="slink" id="mastLink">本地运行 · 演示数据</span>
   </aside>
 
   <div class="grid">
@@ -3114,6 +3265,25 @@ function renderHero(S){
     vtEl.textContent = t>0 ? ('已到 '+fmt(t)+' · 总时长没读出来') : '总时长没读出来';
     vtEl.title = '';
   }
+
+  /* 侧栏全局状态卡：和 hero 用同一份数据渲染，避免两处对不上 */
+  try{
+    const _bp = $('#bPlat'), _bs = $('#bSt'), _bd = $('#bDot'),
+          _bf = $('#bFill'), _bn = $('#bPct'), _bt = $('#bTime');
+    if (_bp){
+      const _pn = {chaoxing:'学习通', uooc:'优课', zhihuishu:'智慧树'}[S.plat] || S.plat || '—';
+      _bp.textContent = _pn;
+      const _pct = (v.exists && d>0) ? Math.round(t/d*100) : 0;
+      _bf.style.width = _pct + '%';
+      _bn.textContent = (v.exists && d>0) ? (_pct + '%') : '—';
+      _bt.textContent = '本次 ' + fmt(se.elapsed_sec||0);
+      let _st = '已暂停', _cl = 'idle';
+      if (s.alert){ _st = '被拦截'; _cl = 'warn'; }
+      else if (s.running){ _st = (PS === 'playing') ? '播放中' : '运行中'; _cl = ''; }
+      _bs.textContent = _st;
+      _bd.className = 'dot' + (_cl ? ' ' + _cl : '');
+    }
+  }catch(_){}
 
   /* 统计行：口径单一化——
      · 小节 = 这门课的进度记忆（已完成小节/总小节），节和章绝不再混用；
@@ -4432,6 +4602,27 @@ function setDT(t){
   syncTabIndicator();
   /* 切进讨论页就刷一次执行流水（渲染函数在讨论那段的闭包里，用事件解耦） */
   if (t === 'discuss') document.dispatchEvent(new CustomEvent('discuss:open'));
+  syncBoard(t);
+}
+
+/* ---------- 板块（一级导航） ----------
+   刷课 / 讨论 / 答题 是三个并列板块，不是同一个对象的三个视图。
+   courses 和 logs 都属于「刷课」板块，所以用 lastWorkTab 记住上次停在哪一页。 */
+var lastWorkTab = 'courses';
+function boardOf(t){
+  return t === 'discuss' ? 'discuss' : t === 'quiz' ? 'quiz' : 'work';
+}
+function syncBoard(t){
+  const b = boardOf(t);
+  if (b === 'work') lastWorkTab = t;
+  document.body.dataset.board = b;
+  document.querySelectorAll('#boards .brow').forEach(el=>{
+    const on = el.dataset.board === b;
+    el.classList.toggle('on', on);
+    if (on) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');
+  });
+  /* 课程树会随板块收起/展开，页签宽度跟着变，滑块要重算 */
+  requestAnimationFrame(()=>{ try{ syncTabIndicator(); }catch(_){} });
 }
 function findRunningCourse(){
   return COURSES.find(c=>c.plat === cur && c.name === RUNNING_COURSE[cur]) || null;
@@ -4462,6 +4653,13 @@ $('#dtabs').addEventListener('click',e=>{
   if(!b) return;
   /* 一个页签一套内容：课程页永远＝课程列表，展开就在原地展开 */
   setDT(b.dataset.dt);
+});
+/* 侧栏点板块：刷课回到上次那个页（课程 / 日志），讨论和答题各自独占 */
+$('#boards').addEventListener('click',e=>{
+  const b = e.target.closest('.brow');
+  if(!b) return;
+  const target = b.dataset.board;
+  setDT(target === 'work' ? (lastWorkTab || 'courses') : target);
 });
 
 /* 展开层点「打开」：让浏览器自己点开那一节，然后切到答题页签 */
@@ -5809,7 +6007,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.17.18';
+const VER = '1.17.19';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5836,6 +6034,11 @@ async function loadVersion(){
 setTimeout(loadVersion, 1000);
 /* 页签滑块的初始位置（字体加载完再算一次，避免宽度差一两个像素） */
 setTimeout(syncTabIndicator, 0);
+/* 书签直达：#discuss / #quiz / #logs 打开就落在对应板块 */
+{
+  const _h = (location.hash || '').slice(1);
+  if (['courses','logs','discuss','quiz'].includes(_h)) setTimeout(()=>setDT(_h), 500);
+}
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncTabIndicator);
 addEventListener('resize', syncTabIndicator);
 /* 调试/截图用：地址后面加 ?ntf=1 直接弹出通知设置 */
