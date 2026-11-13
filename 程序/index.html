@@ -33,6 +33,9 @@
   --info:#2f81f7;
   --blue:#2f6bff;
   --plat:#a371f7;
+  --track:#1c2027;
+  --bar-fill:#5a6272;
+  --line-hover:#3d434f;
   --r-full:999px;
   --spring:cubic-bezier(.34,1.56,.64,1);
 }
@@ -46,6 +49,9 @@ html[data-theme="light"]{
   --fg-2:#48484a; --fg-3:#6c6c70;
   --ok:#137a33; --warn:#8a5c00; --err:#c81e24; --info:#0b63c5;
   --blue:#0b63c5; --plat:#8957e5;
+  --track:#e3e3e9;
+  --bar-fill:#8b919c;
+  --line-hover:#9a9aa2;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none !important}
@@ -60,8 +66,16 @@ ul,ol{list-style:none}
 li{list-style:none}
 h1,h2,h3,p{margin:0}
 button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
-select{font:inherit;color:var(--fg);background:var(--row);border:1px solid var(--line2);
-  border-radius:7px;padding:4px 8px;font-size:12px;outline:none}
+/* 下拉框统一外观：原生箭头在深色主题里是系统灰块，和旁边药丸按钮完全两种质感 */
+select{font:inherit;color:var(--fg);background-color:var(--row);
+  border:1px solid var(--line2);border-radius:7px;height:28px;
+  padding:0 24px 0 9px;font-size:12px;outline:none;cursor:pointer;
+  appearance:none;-webkit-appearance:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%238b919c' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 7px center;
+  transition:border-color .14s,color .14s}
+select:hover{border-color:var(--line-hover);color:var(--fg)}
+html[data-theme="light"] select{background-color:#fff}
 select:focus-visible{border-color:var(--info)}
 svg{display:block;flex:none}
 :focus-visible{outline:2px solid var(--info);outline-offset:2px}
@@ -101,7 +115,7 @@ svg{display:block;flex:none}
   border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;gap:7px}
 .statbox .top{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--fg2)}
 .statbox .top b{color:var(--fg);font-weight:500}
-.prog{height:3px;background:#22262e;border-radius:99px;overflow:hidden}
+.prog{height:3px;background:var(--track);border-radius:99px;overflow:hidden}
 .prog i{display:block;height:100%;width:0;background:var(--blue);border-radius:99px;transition:width .4s}
 .statbox .nums{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--fg3);
   font-variant-numeric:tabular-nums}
@@ -120,7 +134,8 @@ svg{display:block;flex:none}
 .nav-i.on{background:var(--row2);color:var(--fg);font-weight:500}
 .nav-i svg{width:15px;height:15px;flex:none;opacity:.7}
 .nav-i.on svg{opacity:1;color:var(--fg)}
-.nav-i .lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 标签永不省略：徽标长起来时宁可整行收窄，也不要把「刷课偏好」压成「刷…」 */
+.nav-i .lbl{flex:1 1 auto;min-width:min-content;white-space:nowrap}
 .badge{font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--fg3);flex:none;
   display:flex;align-items:center;gap:5px}
 .badge.warn{color:var(--warn)}
@@ -168,7 +183,7 @@ svg{display:block;flex:none}
 .btn.main{background:var(--blue);color:#fff}
 .btn.main:hover{background:#3d78ff}
 .btn.ghost{background:transparent;border:1px solid var(--line2);color:var(--fg2)}
-.btn.ghost:hover{color:var(--fg);border-color:#3d434f}
+.btn.ghost:hover{color:var(--fg);border-color:var(--line-hover)}
 .btn.lg{height:36px;padding:0 18px;font-size:13px}
 /* 主操作按钮（JS 会整只改 className = 'cta ' + mk，四个态都要有样子） */
 .cta{height:38px;padding:0 20px;border-radius:999px;font-size:13.5px;font-weight:500;
@@ -177,7 +192,10 @@ svg{display:block;flex:none}
 .cta:hover{background:#3d78ff}
 .cta:active{transform:scale(.97)}
 .cta.pause{background:var(--row2);color:var(--fg);border:1px solid var(--line2)}
-.cta.pause:hover{background:#232833}
+.cta.pause:hover{background:var(--row2)}
+/* 纯跳转类主按钮：不能和板块里真正的主操作抢蓝底 */
+.cta.ghost{background:transparent;color:var(--fg2);border:1px solid var(--line2)}
+.cta.ghost:hover{background:var(--row);color:var(--fg);border-color:var(--line-hover)}
 .cta.warn{background:rgba(210,153,34,.14);color:var(--warn);border:1px solid rgba(210,153,34,.35)}
 .cta.warn:hover{background:rgba(210,153,34,.22)}
 .cta.err{background:rgba(248,81,73,.12);color:var(--err);border:1px solid rgba(248,81,73,.35);cursor:default}
@@ -191,7 +209,7 @@ svg{display:block;flex:none}
 .chip{height:32px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);
   color:var(--fg2);font-size:12.5px;font-weight:500;
   display:inline-flex;align-items:center;transition:color .14s,border-color .14s}
-.chip:hover{color:var(--fg);border-color:#3d434f}
+.chip:hover{color:var(--fg);border-color:var(--line-hover)}
 .chip.danger:hover{color:var(--err);border-color:rgba(248,81,73,.5)}
 .chip.retry{color:var(--warn);border-color:rgba(210,153,34,.4)}
 
@@ -213,12 +231,16 @@ svg{display:block;flex:none}
 .focus-meta b{color:var(--fg2);font-weight:500}
 .focus-meta .stat-jump{color:var(--warn);font-size:11.5px}
 /* 本节进度细条（renderHero 仍写 .bigtrack 类名，这里按 demo 的细条出） */
-.bigtrack{flex:1;min-width:60px;max-width:280px;height:3px;background:#22262e;
+.bigtrack{flex:1;min-width:60px;max-width:280px;height:3px;background:var(--track);
   border-radius:99px;overflow:hidden}
-.bigtrack i{display:block;height:100%;width:0;background:#4a5160;border-radius:99px;transition:width .3s}
+.bigtrack i{display:block;height:100%;width:0;background:var(--bar-fill);border-radius:99px;transition:width .3s}
 .bigtrack.live i{background:var(--ok)}
 .bigtrack.done i{background:var(--ok)}
-.novideo .bigtrack{opacity:.4}
+/* 没有视频时的空态：轨道和那个 28px 的「—」全收掉，只留一行说明
+   （v1.17.22 只加了 class 切换，CSS 规则一直缺，界面还是「— ——— —」四个占位） */
+.hero.novideo .bigtrack{display:none}
+.hero.novideo #vpct{display:none}
+.hero.novideo .hero-row #vtime{color:var(--fg2)}
 /* 状态词（播放中/已暂停/…） */
 .h-state{font-size:11px;font-weight:500;border-radius:5px;padding:1px 7px;flex:none}
 .h-state.live{color:var(--ok);border:1px solid rgba(63,185,80,.32)}
@@ -287,21 +309,22 @@ svg{display:block;flex:none}
 
 /* ---------- 课程完成度（原侧栏课程树搬进刷课板块） ---------- */
 .cnav{padding:6px 8px 10px}
-.cnav-i{padding:8px 6px;display:flex;flex-direction:column;gap:6px;border-radius:8px;
+.cnav-i{padding:7px 7px 8px;display:flex;flex-direction:column;gap:5px;border-radius:8px;
   cursor:pointer;position:relative}
 .cnav-i:hover{background:var(--row)}
 .cnav-i.sel{background:var(--row2)}
 .cnav-i .cdot{display:none}
-.cnav-top{display:flex;align-items:center;gap:6px}
+.cnav-top{display:flex;align-items:center;gap:6px;min-width:0}
 .cnav-i .cn{flex:1;min-width:0;font-size:12.5px;color:var(--fg);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cnav-i .cnum{font-size:11.5px;color:var(--fg2);font-variant-numeric:tabular-nums;flex:none}
+.cnav-i .cnum{font-size:11.5px;color:var(--fg2);font-variant-numeric:tabular-nums;flex:none;
+  min-width:34px;text-align:right}
 .cnav-i .cflag{font-size:10.5px;font-variant-numeric:tabular-nums;flex:none;
-  border-radius:5px;padding:0 5px}
-.cnav-i .cflag.err{color:var(--err);background:rgba(248,81,73,.1)}
-.cnav-i .cflag.warn{color:var(--warn);background:rgba(210,153,34,.1)}
-.cnav-i .cbar{height:2px;background:#22262e;border-radius:99px;overflow:hidden}
-.cnav-i .cbar i{display:block;height:100%;width:0;background:#c8ccd4;border-radius:99px}
+  border-radius:5px;padding:0 5px;line-height:15px}
+.cnav-i .cflag.err{color:var(--err);background:rgba(248,81,73,.14)}
+.cnav-i .cflag.warn{color:var(--warn);background:rgba(210,153,34,.14)}
+.cnav-i .cbar{height:4px;background:#1c2027;border-radius:99px;overflow:hidden}
+.cnav-i .cbar i{display:block;height:100%;width:0;background:var(--bar-fill);border-radius:99px}
 .cnav-i.finished .cbar i{background:var(--ok)}
 .cnav-i.nocount .cn,.cnav-i.unknown .cn{color:var(--fg2)}
 .cnav-i .cdet{display:none;flex-direction:column;gap:6px}
@@ -370,17 +393,20 @@ svg{display:block;flex:none}
 .drows .row .ptag{display:inline-flex;align-items:center;gap:5px;font-size:11px;flex:none}
 .drows .row .ptag i{width:6px;height:6px;border-radius:99px;flex:none}
 .drows .row .tval{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.drows .row .mini{display:flex;align-items:center;gap:8px;min-width:0}
-.drows .row .mini .track{flex:1;max-width:220px;height:3px;background:#22262e;
+.drows .row .mini{display:flex;align-items:center;justify-content:flex-end;gap:10px;min-width:0}
+.drows .row .mini .track{flex:1;max-width:180px;height:3px;background:var(--track);
   border-radius:99px;overflow:hidden}
-.drows .row .mini .track i{display:block;height:100%;width:0;background:#4a5160;border-radius:99px}
+.drows .row .mini .track i{display:block;height:100%;width:0;background:var(--bar-fill);border-radius:99px}
 .drows .row .mini .track.live i{background:var(--ok)}
 .drows .row .mini .track.done i{background:var(--ok)}
 .drows .row .mini b{font-size:11.5px;color:var(--fg3);font-weight:400;
-  font-variant-numeric:tabular-nums;flex:none}
+  font-variant-numeric:tabular-nums;flex:none;min-width:132px;text-align:right}
 .drows .row.nobar .mini .track{display:none}
 .drows .row.noline .mini{display:none}
-.drows .row .side{display:flex;align-items:center;gap:9px;flex:none}
+/* 右侧状态列给固定最小宽：各行「待刷 / 失败 / 已刷完」宽度不同，
+   不锁的话左边的进度文字会跟着一起左右跳 */
+.drows .row .side{display:flex;align-items:center;justify-content:flex-end;
+  gap:9px;flex:none;min-width:78px}
 .drows .row .hit{font-size:11px;color:var(--warn);font-variant-numeric:tabular-nums}
 .drows .row .st{font-size:11.5px;color:var(--fg2);font-variant-numeric:tabular-nums;flex:none}
 .drows .row .st.done{color:var(--ok)}
@@ -422,6 +448,7 @@ svg{display:block;flex:none}
   padding-left:18px}
 /* 日志时间轴 */
 .drows.log .row{gap:12px;padding:8px 10px}
+.drows.log{padding-bottom:16px}
 .drows.log .row .th{color:var(--fg3);font-variant-numeric:tabular-nums;flex:none;width:56px}
 .drows.log .row .tt{font-size:12px;color:var(--fg2);flex:1;min-width:0;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -437,7 +464,7 @@ svg{display:block;flex:none}
 .dfoot{flex:none;padding:8px 0 0}
 .ctaGhost{height:30px;padding:0 14px;border-radius:8px;border:1px solid var(--line2);
   color:var(--fg2);font-size:12px}
-.ctaGhost:hover{color:var(--fg);border-color:#3d434f}
+.ctaGhost:hover{color:var(--fg);border-color:var(--line-hover)}
 
 /* ---------- 被拦概览卡（日志页顶部） ---------- */
 .riskpane{flex:none;padding:12px 0 0}
@@ -456,13 +483,22 @@ svg{display:block;flex:none}
 .rb-tl{margin-top:10px;display:flex;flex-direction:column;gap:5px}
 .rb-tl li{display:flex;gap:10px;font-size:11.5px}
 .rb-tl li.hide{opacity:.55}
-.rb-tl .rb-time{color:var(--fg3);font-variant-numeric:tabular-nums;flex:none;width:52px}
+.rb-tl .rb-time{color:var(--fg3);font-variant-numeric:tabular-nums;flex:none;
+  white-space:nowrap}
 .rb-tl .rb-desc{color:var(--fg2);min-width:0}
 
 #quizPane{flex:1;min-height:0;display:flex}
+/* 卡片仍占满高度（否则底下空一大片），但里面不留无主空白：
+   三步折叠时的空余交给 .qnote 居中说明「下一步会自动展开什么」 */
 #quizPane .rbox{flex:1;min-height:0;overflow-y:auto}
+.qnote{flex:none;display:flex;align-items:center;justify-content:center;text-align:center;
+  font-size:12px;color:var(--fg3);line-height:1.6;padding:6px 6px 0}
 /* ---------- 答题助手（qbox，三步流） ---------- */
 .qbox{display:flex;flex-direction:column;gap:9px}
+/* 三步内容少的时候整组垂直居中（空白平均分在上下，读起来是"留白"而不是"没加载完"）。
+   用 auto margin 而不是 justify-content:center —— 后者在内容超长时会顶掉顶部且滚不到 */
+.qbox > .qs:first-of-type{margin-top:auto}
+.qbox > .qnote:last-child{margin-bottom:auto}
 .qintro{display:flex;align-items:baseline;gap:9px;font-size:12px;color:var(--fg3)}
 .qintro b{font-size:13px;color:var(--fg);font-weight:500}
 .qs{border:1px solid var(--line);border-radius:10px;background:var(--card2);overflow:hidden}
@@ -491,7 +527,7 @@ svg{display:block;flex:none}
   color:var(--fg2);font-size:12.5px;font-weight:500;
   display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;
   transition:color .14s,border-color .14s,background .14s}
-.qbtn:hover:enabled{color:var(--fg);border-color:#3d434f}
+.qbtn:hover:enabled{color:var(--fg);border-color:var(--line-hover)}
 .qbtn:disabled{opacity:.5;cursor:default}
 .qbtn-main{background:var(--blue);border-color:var(--blue);color:#fff}
 .qbtn-main:hover:enabled{background:#3d78ff;border-color:#3d78ff;color:#fff}
@@ -539,8 +575,12 @@ svg{display:block;flex:none}
 .dpTag.ok{color:var(--ok);border-color:rgba(63,185,80,.35)}
 .dpTag.warn{color:var(--warn);border-color:rgba(210,153,34,.35)}
 .dpL2{font-size:12px;color:var(--fg3)}
-.dpBar{height:3px;background:#22262e;border-radius:99px;overflow:hidden;max-width:280px}
+.dpBar{height:3px;background:var(--track);border-radius:99px;overflow:hidden;max-width:280px}
 .dpBar i{display:block;height:100%;width:0;background:var(--blue);border-radius:99px;transition:width .4s}
+.dpProg{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--fg3);min-width:0}
+.dpProg .dpBar{flex:1;max-width:200px}
+.dpProgCap{flex:none}
+.dpProgVal{font-weight:400;color:var(--fg2);font-variant-numeric:tabular-nums;flex:none}
 .dpNext{font-size:11.5px;color:var(--warn)}
 .dpCfg{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--fg3)}
 .dpCfg label{display:inline-flex;align-items:center;gap:6px}
@@ -601,7 +641,7 @@ html[data-theme="light"] .dlg-box{box-shadow:0 24px 48px -24px rgba(16,19,23,.35
 .dlg-foot{display:flex;justify-content:flex-end;gap:9px;padding-top:2px}
 .btn-ghost{height:32px;padding:0 15px;border-radius:8px;border:1px solid var(--line2);
   color:var(--fg2);font-size:12.5px;font-weight:500}
-.btn-ghost:hover{color:var(--fg);border-color:#3d434f}
+.btn-ghost:hover{color:var(--fg);border-color:var(--line-hover)}
 .btn-main{height:32px;padding:0 15px;border-radius:8px;background:var(--blue);color:#fff;
   font-size:12.5px;font-weight:500}
 .btn-main:hover{background:#3d78ff}
@@ -701,7 +741,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.17.25</span>
+      <span class="ver" id="verTag" title="版本">v1.17.26</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -866,7 +906,12 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
             <span class="dpTag" id="dsRoundTag" hidden></span>
           </div>
           <div class="dpL2" id="dsSub">还没读成绩 · 开跑时会先读一次</div>
-          <div class="dpBar"><i id="dsProgFill"></i></div>
+          <!-- 进度条必须带标签和数字：以前是一根光秃秃的蓝线，读起来像条分割线 -->
+          <div class="dpProg">
+            <span class="dpProgCap">本轮进度</span>
+            <div class="dpBar"><i id="dsProgFill"></i></div>
+            <b class="dpProgVal" id="dsProgPct">0%</b>
+          </div>
           <div class="dpNext" id="dsNext" hidden></div>
           <div class="dpCfg">
             <label>方式
@@ -942,7 +987,8 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
           <div class="focus-s">清单在「刷课 → 任务」里，点「打开」直接跳到那一节</div>
         </div>
         <div class="focus-acts">
-          <button class="cta start" id="qzGo" type="button">去看要处理的</button>
+          <!-- 这按钮只是跳转，「抓题并复制」才是本板块唯一的主操作：一屏不能两个实底蓝按钮 -->
+          <button class="cta ghost" id="qzGo" type="button">去看要处理的</button>
         </div>
       </div>
 
@@ -1003,6 +1049,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
                 <p class="qhint warn">程序只点选项 / 写填空，不碰提交按钮；填空答案格式不一致时要手动改。</p>
               </div>
             </div>
+            <p class="qnote" id="quizNote">抓完题这里会自动展开第 2 步 · 答案贴回来点「填入答案」就行</p>
           </div>
         </div>
       </div>
@@ -2068,7 +2115,10 @@ function navRowEl(x){
   li.className = 'cnav-i' + (isRun ? ' on' : '') + (isSel ? ' sel' : '') +
     (counted || showSec ? '' : (unknown ? ' unknown' : ' nocount')) +
     ((counted || showSec) && pct >= 100 ? ' finished' : '');
-  li.innerHTML = '<i class="cdot"></i><span class="cn"></span><span class="cnum"></span>'
+  /* 课名 / 百分比 / 失败角标必须包在 .cnav-top 里排一行（以前直接挂 li，
+     li 是 column flex，于是课名、75%、进度条、角标各占一行，角标还被拉成满宽色带） */
+  li.innerHTML = '<div class="cnav-top"><i class="cdot"></i><span class="cn"></span>'
+    + '<span class="cnum"></span></div>'
     + '<div class="cbar"><i></i></div><div class="cdet"></div>';
   li.querySelector('.cn').textContent = shortCourseName(x.name);
   li.title = x.name || '';
@@ -2110,7 +2160,7 @@ function navRowEl(x){
     f.className = 'cflag ' + cls;
     f.textContent = n;
     f.title = tip;
-    li.insertBefore(f, num);
+    num.parentNode.insertBefore(f, num);
   });
   const titleBits = [x.name || '课程',
     (PLATS[x.plat] ? PLATS[x.plat].name : x.plat)]
@@ -2830,6 +2880,11 @@ function renderDetail(){
           if (t.reason) row.querySelector('.tval').textContent = t.reason;
           row.querySelector('.st').textContent = w[0] || (t.state==='more'?'—':(t.state==='none'?'—':''));
           row.querySelector('.st').className = 'st ' + w[1];
+          /* 「还没读到清单」的占位行不是真小节：右侧那个孤零零的「—」看着像加载失败 */
+          if (t.state === 'none'){
+            row.classList.add('ph');
+            row.querySelector('.side').hidden = true;
+          }
           if (canOpen){
             const ob = row.querySelector('.topen');
             ob.onclick = (ev)=>{ ev.stopPropagation(); openQuizItem(t.name, ob); };
@@ -2871,7 +2926,7 @@ function renderDetail(){
       const d = new Date(r.ts*1000);
       const today = S.s.ts && new Date(S.s.ts*1000).toDateString() === d.toDateString();
       evs.push({ts: r.ts, t: (today?'':'') + ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'+('0'+d.getSeconds()).slice(-2),
-                a: '被平台拦截（9010 验证）· ' + bits.join(' - ')});
+                a: '被平台拦截（9010 验证）· ' + bits.join(' · ')});
     });
     evs.sort((x,y)=>y.ts-x.ts);
     evs.forEach(e=>{
@@ -3231,6 +3286,12 @@ async function openQuizItem(name, btn){
     if (title){
       const t = e.querySelector('.qs-t');
       if (t) t.textContent = title;
+    }
+    /* 三步折叠时那块空白里放一句「下一步会发生什么」，展开后就不再需要它 */
+    const note = document.getElementById('quizNote');
+    if (note){
+      const s2 = document.getElementById('qs2');
+      note.hidden = !!(s2 && s2.dataset.state !== 'idle');
     }
   };
   /* ---------- 答案对账 ----------
@@ -3652,6 +3713,13 @@ async function openQuizItem(name, btn){
   const errText = (e)=> (e && e.name === 'AbortError')
     ? '超时：浏览器没回话，看看优课/DeepSeek 两个标签页都开着没'
     : ('请求失败：' + (e && e.message || e));
+  /* 本轮进度：条和数字同源更新，别只剩一根没标注的线 */
+  const setProg = (v)=>{
+    const w = pctClamp(v);
+    pFill.style.width = w + '%';
+    const pc = $id('dsProgPct');
+    if (pc) pc.textContent = Math.round(w) + '%';
+  };
   const setStat = (txt, cls)=>{ statEl.textContent = txt || '';
     statEl.className = 'dpStat' + (cls ? ' ' + cls : ''); };
 
@@ -3692,7 +3760,7 @@ async function openQuizItem(name, btn){
     if (hasProg){
       leftEl.textContent = num(t.left, 0);
       unitEl.textContent = '条待发';
-      pFill.style.width = pctClamp(t.pct) + '%';
+      setProg(t.pct);
       subEl.textContent = '第 ' + (p.round || 1) + ' 轮 · 本轮已发 '
         + num(t.posted, 0) + '/' + num(t.need, 0) + ' 条 · 成绩 '
         + (fmtClock(p.refreshed_at) || '—') + (p.grades_reused ? '（复用）' : '');
@@ -3704,7 +3772,7 @@ async function openQuizItem(name, btn){
       const n = planLeft();
       leftEl.textContent = n;
       unitEl.textContent = '条待发';
-      pFill.style.width = '0%';
+      setProg(0);
       subEl.textContent = gradeRows.length + ' 门课 · 成绩 '
         + (fmtClock(gradeTs) || '刚刚') + (gradeAge !== null && gradeAge > 90
           ? '（' + Math.round(gradeAge / 60) + ' 分钟前）' : '');
@@ -3714,7 +3782,7 @@ async function openQuizItem(name, btn){
       leftEl.textContent = '还没读成绩';
       leftEl.parentNode.classList.add('blank');
       unitEl.hidden = true;
-      pFill.style.width = '0%';
+      setProg(0);
       subEl.textContent = '点「重读成绩」读一次（每门约 15 秒）';
       roundTag.hidden = true;
     }
@@ -4333,13 +4401,14 @@ setTimeout(loadNotify, 900);
    单源在 settings.json；驱动每轮自己读，≤3 秒生效。
    面板只负责：拉取 → 高亮 → 保存 → 把当前偏好写进粒面小字。 */
 const SETT = {rate: 0, allow_sound: false, pace: 'normal', finish: 'finish'};
-function settWord(){
+function settWord(max){
   const bits = [];
   bits.push(SETT.rate ? SETT.rate + 'x' : '跟平台');
   bits.push(SETT.allow_sound ? '出声' : '静音');
   bits.push({fast:'紧凑', normal:'稳妥', slow:'悠着点'}[SETT.pace] || '稳妥');
   bits.push(SETT.finish === 'skip' ? '90%就走' : '看完再走');
-  return bits.join(' · ');
+  /* 侧栏只有 236px：默认全量给 title，徽标只取前 max 项，不然会把「刷课偏好」挤成「刷…」 */
+  return (max ? bits.slice(0, max) : bits).join(' · ');
 }
 function renderSett(){
   document.querySelectorAll('#sDlg [data-rate]').forEach(b=>b.classList.toggle('on', +b.dataset.rate === SETT.rate));
@@ -4347,7 +4416,9 @@ function renderSett(){
   document.querySelectorAll('#sDlg [data-pace]').forEach(b=>b.classList.toggle('on', b.dataset.pace === SETT.pace));
   document.querySelectorAll('#sDlg [data-finish]').forEach(b=>b.classList.toggle('on', b.dataset.finish === SETT.finish));
   const sub = $('#setSub');
-  if (sub) sub.textContent = settWord();
+  if (sub) sub.textContent = settWord(3);
+  const btnSet = $('#btnSet');
+  if (btnSet) btnSet.title = '刷课偏好：' + settWord() + '（点开改）';
 }
 async function loadSett(){
   try{
@@ -4526,7 +4597,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.17.25';
+const VER = '1.17.26';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
