@@ -56,7 +56,8 @@ html[data-theme="light"]{
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none !important}
 html,body{height:100%}
-html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+/* .app 有 min-width，窗口比它窄时靠 html 横向滚动找回右侧内容，别直接切掉 */
+html{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent;overflow-x:auto}
 body{
   background:var(--bg);color:var(--fg);
   font:400 13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
@@ -132,6 +133,7 @@ svg{display:block;flex:none}
   transition:background .12s,color .12s}
 .nav-i:hover{background:var(--row);color:var(--fg)}
 .nav-i.on{background:var(--row2);color:var(--fg);font-weight:500}
+.nav-i.ok{color:var(--ok)}
 .nav-i svg{width:15px;height:15px;flex:none;opacity:.7}
 .nav-i.on svg{opacity:1;color:var(--fg)}
 /* 标签永不省略：徽标长起来时宁可整行收窄，也不要把「刷课偏好」压成「刷…」 */
@@ -170,7 +172,10 @@ svg{display:block;flex:none}
 .main-hd .right{margin-left:auto;display:flex;align-items:center;gap:9px}
 
 /* 板块内二级视图（Tier 2） */
-.vtabs{display:flex;gap:2px}
+.vtabs{display:flex;gap:2px;position:relative}
+.dt-ind{position:absolute;left:0;bottom:0;height:2px;width:0;background:var(--fg);
+  border-radius:2px;pointer-events:none;opacity:0;
+  transition:transform .2s var(--spring),width .2s var(--spring),opacity .2s}
 .vtab{height:27px;padding:0 11px;border-radius:6px;font-size:12.5px;color:var(--fg3)}
 .vtab:hover{color:var(--fg2);background:var(--row)}
 .vtab.on{color:var(--fg);background:var(--row2)}
@@ -797,6 +802,32 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   .focus{padding:11px 15px;margin:10px 0 10px}
 }
 
+/* ---------- 整屏设置页：手机通知 / 刷课偏好 ----------
+   这两个层平时是弹层外壳，切到对应板块时加 .as-page：
+   铺满主区（让开左侧栏）、背景完全不透明、内容自己滚，
+   后面的日志列表不再透出来。 */
+.ndlg.as-page{
+  z-index:40;background:var(--bg);
+  /* 从侧栏右边缘开始铺，别把左侧导航盖成一条纯黑 */
+  inset:0 0 0 var(--page-left,236px);
+  padding:14px 20px 18px 20px;
+  align-items:stretch;justify-content:stretch}
+.ndlg.as-page .nfoot{margin-top:auto;padding-top:16px}
+/* 整屏页右下角就是「保存并生效」，别让调试日志的悬浮胶囊压住它 */
+body.setting-page #fdbgFab{display:none}
+.ndlg.as-page .nbox{
+  width:auto;max-width:none;height:100%;max-height:none;margin:0;
+  flex:1 1 auto;min-height:0;overflow-y:auto;padding:20px 24px;
+  border-radius:18px;background:var(--card);border:1px solid var(--line-strong);
+  box-shadow:none}
+.ndlg.as-page .nhead{padding-bottom:12px;border-bottom:1px solid var(--line)}
+.ndlg.as-page .nhead b{font-size:17px;font-weight:600}
+.ndlg.as-page .nstate{font-size:12.5px}
+/* 切板块的轻淡入：只在 setDT 里触发，状态轮询不碰，所以不会每 3 秒闪一遍。
+   重播靠 JS 的 remove → void offsetWidth → add，见 animatePanelIn()。 */
+@keyframes panelIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.panel-in{animation:panelIn .22s ease-out both}
+
 /* ---------- 前端运行日志（测试用，桌面端浮层） ----------
    独立于业务渲染：不写屏幕宽度断点，只按面板自身定高。
    状态色沿用语义色：绿=状态变化 / 蓝=接口 / 橙=可疑 / 红=报错 / 灰=点击。 */
@@ -870,7 +901,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.20.0</span>
+      <span class="ver" id="verTag" title="版本">v1.21.0</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -942,6 +973,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
           <nav class="vtabs" id="dtabs" aria-label="刷课视图">
             <button class="vtab on" data-dt="overview" type="button">课程</button>
             <button class="vtab" data-dt="courses" type="button">任务<span class="bdg" id="tBdg" hidden>0</span></button>
+            <i class="dt-ind" id="dtInd" aria-hidden="true"></i>
           </nav>
         </div>
       </header>
@@ -1268,9 +1300,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   <div class="nbox">
     <div class="nhead">
       <b>手机通知</b>
-      <button class="icon-btn" id="nClose" title="关闭">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
+      <button class="btn ghost" id="nClose" type="button" title="返回刷课">返回</button>
     </div>
     <div class="nstate" id="nState">还没配</div>
 
@@ -1337,9 +1367,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   <div class="nbox">
     <div class="nhead">
       <b>刷课偏好</b>
-      <button class="icon-btn" id="sClose" title="关闭">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
+      <button class="btn ghost" id="sClose" type="button" title="返回刷课">返回</button>
     </div>
     <div class="nstate" id="sState">改完点右下角「保存并生效」，不用重启，约 3 秒自动跟上。</div>
 
@@ -3266,6 +3294,9 @@ function closeQuiet(){
   if (t) t.setAttribute('aria-expanded','false');
 }
 function renderDetail(){
+  /* 手机通知 / 刷课偏好是独立整屏页，不参与右侧列表渲染；
+     状态轮询每 2 秒会走这里，不早退会白刷一遍还可能动到隐藏列表 */
+  if (dTab === 'notify' || dTab === 'pref') return;
   const S = V || DEMOS[cur];
   /* 四板块各一屏：overview=课程总览（完成度+最近动作）、courses=任务树、
      quiz/discuss 各自面板、logs=日志面板（概览 + 时间轴） */
@@ -3718,12 +3749,13 @@ function visibleTabButtons(){
 }
 function syncTabIndicator(){
   const bar = $('#dtabs'), ind = $('#dtInd');
-  if (!bar || !ind) return;
+  if (!bar) return;
   const btns = visibleTabButtons();
-  if (!btns.length){ ind.style.opacity = '0'; return; }
+  /* ind 允许缺失：以前这里直接 return，连带把 aria-selected 也一起废掉了 */
+  if (!btns.length){ if (ind) ind.style.opacity = '0'; return; }
   const hit = btns.find(b=>b.dataset.dt===dTab);
   /* 找不到对应页签时不显示滑块，不贴到别的按钮上 */
-  if (!hit){ ind.style.opacity = '0'; return; }
+  if (!hit){ if (ind) ind.style.opacity = '0'; return; }
   /* 滑块和文字高亮必须同一个来源。原来 HTML 里「课程」写死 class="on"，
      切到别的页签后滑块跟着 dTab 走、文字还留在「课程」上 ——
      看着就是「选中框跑到任务上，白的却是课程」（2026-10-29 用户截图）。 */
@@ -3732,9 +3764,11 @@ function syncTabIndicator(){
     b.classList.toggle('on', on);
     b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
-  ind.style.width = hit.offsetWidth + 'px';
-  ind.style.transform = 'translateX(' + hit.offsetLeft + 'px)';
-  ind.style.opacity = '1';
+  if (ind){
+    ind.style.width = hit.offsetWidth + 'px';
+    ind.style.transform = 'translateX(' + hit.offsetLeft + 'px)';
+    ind.style.opacity = '1';
+  }
 }
 /* 列表切页动画：方向跟着页签从左到右的顺序走 */
 function animTabList(dir){
@@ -3762,6 +3796,7 @@ function setDT(t){
      任何残留调用（旧代码 / 书签）都安全落到合并后的那个页签 */
   if (t === 'risk') t = 'logs';
   if (t === 'tasks' || t === 'course') t = 'courses';
+  const prevTab = dTab;
   const oldPos = tabPosOf(dTab);
   dTab = t;
   /* 每次切到课程页都重新定位到当前进度；用户自己滚过也不会被后续轮询拽走 */
@@ -3778,40 +3813,79 @@ function setDT(t){
   /* 切进讨论页就刷一次执行流水（渲染函数在讨论那段的闭包里，用事件解耦） */
   if (t === 'discuss') document.dispatchEvent(new CustomEvent('discuss:open'));
   if (t === 'grades') document.dispatchEvent(new CustomEvent('grades:open'));
-  syncBoard(t);
+  if (t === 'notify') openNotify();
+  if (t === 'pref') loadSett();
+  const pid = syncBoard(t);
+  /* 切板块给一次轻淡入。只在 setDT 里调用，状态轮询不碰它，
+     所以不会像首屏 bootIn 那样每 3 秒闪一遍。 */
+  if (prevTab !== t) animatePanelIn(pid);
 }
 
 /* ---------- 板块（一级导航） ----------
-   刷课 / 讨论 / 答题 是三个并列板块，不是同一个对象的三个视图。
-   courses 和 logs 都属于「刷课」板块，所以用 lastWorkTab 记住上次停在哪一页。 */
+   一板块一屏。lastWorkTab 只记「课程 / 任务」这两个刷课页签：
+   以前 boardOf('logs') 也返回 work，点过日志后 lastWorkTab 被写成 'logs'，
+   再点「刷课」就被送回日志（2026-11-13 修）。设置页同理，不许污染它。 */
 var lastWorkTab = 'overview';
+const WORK_TABS = ['overview','courses'];
 function boardOf(t){
   return t === 'discuss' ? 'discuss' : t === 'quiz' ? 'quiz'
     : t === 'grades' ? 'grades' : 'work';
 }
+/* 切板块的入场动画：移除 class → 强制重排 → 重新加，CSS 动画才会每次重播。
+   GitHub 上重启 CSS animation 的通用做法（void el.offsetWidth），
+   项目里 animTabList 已是同一套写法。 */
+function animatePanelIn(pid){
+  const el = document.getElementById(pid);
+  if (!el) return;
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('.panel-in').forEach(x=>x.classList.remove('panel-in'));
+  el.classList.remove('panel-in');
+  void el.offsetWidth;
+  el.classList.add('panel-in');
+}
 function syncBoard(t){
   const b = boardOf(t);
-  if (b === 'work') lastWorkTab = t;
+  if (b === 'work' && WORK_TABS.indexOf(t) >= 0) lastWorkTab = t;
   document.body.dataset.board = b;
-  /* 一板块一屏：主区四个 panel 按 board 显隐（logs 独立成屏，不归刷课） */
-  const _pid = t === 'logs' ? 'p-logs'
+  const isLogs   = (t === 'logs');
+  const isNotify = (t === 'notify');
+  const isPref   = (t === 'pref');
+  const isPage   = isNotify || isPref;
+  document.body.classList.toggle('setting-page', isPage);
+  /* 设置页是整屏层，此时主区所有 panel 都收起 */
+  const _pid = isLogs ? 'p-logs' : isNotify ? 'nDlg' : isPref ? 'sDlg'
     : ({work:'p-work', discuss:'p-discuss', quiz:'p-quiz', grades:'p-grades'})[b];
-  document.querySelectorAll('.main > .panel').forEach(p=>{ p.hidden = (p.id !== _pid); });
-  /* 日志从侧栏也能进，但它属于「刷课」板块：这时刷课行不亮、日志行亮 */
-  const isLogs = (t === 'logs');
+  document.querySelectorAll('.main > .panel').forEach(p=>{
+    p.hidden = isPage || (p.id !== _pid);
+  });
+  /* 两个设置层平时是弹层外壳，切到对应板块时加 .as-page 铺满主区当整屏页面。
+     --page-left 按 .app 实际左边缘算，窗口拉宽居中时也不会压住侧栏。 */
+  const appEl = document.querySelector('.app');
+  const left = appEl ? Math.max(0, Math.round(appEl.getBoundingClientRect().left)) + 236 : 236;
+  [['#nDlg', isNotify], ['#sDlg', isPref]].forEach(pair=>{
+    const el = $(pair[0]);
+    if (!el) return;
+    el.classList.toggle('as-page', pair[1]);
+    if (pair[1]) el.style.setProperty('--page-left', left + 'px');
+    el.hidden = !pair[1];
+  });
   document.querySelectorAll('#boards .brow').forEach(el=>{
-    const on = el.dataset.board === b && !isLogs;
+    const on = el.dataset.board === b && !isLogs && !isPage;
     el.classList.toggle('on', on);
     if (on) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');
   });
-  const _lg = $('#bLogs');
-  if (_lg){
-    _lg.classList.toggle('on', isLogs);
-    if (isLogs) _lg.setAttribute('aria-current','page'); else _lg.removeAttribute('aria-current');
-  }
+  const navHi = (sel, on)=>{
+    const el = $(sel); if (!el) return;
+    el.classList.toggle('on', on);
+    if (on) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');
+  };
+  navHi('#bLogs', isLogs);
+  navHi('#btnNotify', isNotify);
+  navHi('#btnSet', isPref);
   /* 板块标题写在各自的 <h1> 里；bhTitle/bhSub 两个元素早就没有了 */
   /* 课程树会随板块收起/展开，页签宽度跟着变，滑块要重算 */
   requestAnimationFrame(()=>{ try{ syncTabIndicator(); }catch(_){} });
+  return _pid;
 }
 function findRunningCourse(){
   return COURSES.find(c=>c.plat === cur && c.name === RUNNING_COURSE[cur]) || null;
@@ -4819,8 +4893,8 @@ async function openQuizItem(name, btn){
         preview.hidden = false;
         preview.textContent = (last.question ? '【话题】\n' + last.question + '\n\n' : '') +
                               (last.answer ? '【回复】\n' + last.answer : '');
-        const more = $id('dsMore');
-        if (more) more.open = true;      // 手动答完把结果露出来，否则白填了没处看
+        /* 结果已经在上面的 preview 里露出来了。原来这里找一个页面上不存在的
+           #dsMore 再 .open = true，恒为 null，是死代码（2026-11-13 清掉）。 */
       }
     }catch(e){ /* 看板没起来时静默，别在界面上刷红字 */ }
   };
@@ -4857,7 +4931,7 @@ function applyDemo(k, sc){
   syncBoard(dTab);
   /* #discuss / #quiz / #logs 书签直达：放在这里才不会被上面的重置覆盖 */
   const _h = (location.hash || '').slice(1);
-  if (['overview','logs','discuss','quiz','grades'].includes(_h)) setDT(_h);
+  if (['overview','logs','discuss','quiz','grades','notify','pref'].includes(_h)) setDT(_h);
   keepRestore();
 }
 
@@ -4908,12 +4982,13 @@ async function loadNotify(){
     if (on.length){
       nm.textContent = on.map(k=>NLABEL[k]||k).join(' / ');
       sb.textContent = j.last_test_ok ? '已验证' : '待验证';
-      pi.classList.remove('on','warn');
-      pi.classList.add(j.last_test_ok ? 'on' : 'warn');
+      /* 'on' 是导航选中态，归 syncBoard 管；「已验证」用专用 ok，别互相抢 class */
+      pi.classList.remove('ok','warn');
+      if (j.last_test_ok) pi.classList.add('ok');
     } else {
       nm.textContent = '手机通知';
       sb.textContent = '未配置 · 点此设置';
-      pi.classList.remove('on','warn');
+      pi.classList.remove('ok','warn');
     }
     for (const [ch] of NCH){
       const dot = document.getElementById('dot-' + ch);
@@ -4965,7 +5040,7 @@ async function openNotify(){
     if (el) el.value = c[ch] || '';
   }
   $('#nStat').textContent = '';
-  $('#nDlg').hidden = false;
+  /* 显隐交给 syncBoard 管：这里是异步回包，不能自己把整屏页面重新打开 */
   const first = (j.channels || [])[0];
   if (first) pickChannel(first);
   else {
@@ -4992,10 +5067,13 @@ async function testNotify(){
   return await r.json();
 }
 
-$('#btnNotify').onclick = openNotify;
-$('#nClose').onclick = ()=>{ $('#nDlg').hidden = true; };
-$('#nDlg').addEventListener('click', e=>{ if (e.target && e.target.id === 'nDlg') $('#nDlg').hidden = true; });
-document.addEventListener('keydown', e=>{ if (e.key === 'Escape') $('#nDlg').hidden = true; });
+$('#btnNotify').onclick = ()=>setDT('notify');
+$('#nClose').onclick = ()=>setDT(lastWorkTab || 'overview');
+/* 整屏页面点空白处不关闭；只有返回按钮 / ESC 能退出，避免误触 */
+document.addEventListener('keydown', e=>{
+  if (e.key === 'Escape' && (dTab === 'notify' || dTab === 'pref'))
+    setDT(lastWorkTab || 'overview');
+});
 document.querySelectorAll('#nPick button').forEach(b=>{
   b.onclick = ()=>pickChannel(b.dataset.pick);
 });
@@ -5066,7 +5144,7 @@ async function loadSett(){
     renderSett();
   }catch(e){/* 面板没后端（演示）就保持默认 */}
 }
-function openSett(){ $('#sDlg').hidden = false; }
+function openSett(){ renderSett(); }   /* 显隐由 syncBoard 管，这里只刷新选中态 */
 
 /* —— 风控记录，一套内容两处显示 ——
    明细面板的「风险」页签（跟课程/任务/日志同一级；角标亮被拦次数，
@@ -5139,9 +5217,8 @@ function renderRiskPane(){
   if (bdg){ bdg.textContent = String(r.total || 0); bdg.hidden = !(r.total > 0); }
   box.innerHTML = buildRiskHtml(r);
 }
-$('#btnSet').onclick = ()=>{ loadSett(); openSett(); };
-$('#sClose').onclick = ()=>{ $('#sDlg').hidden = true; };
-$('#sDlg').addEventListener('click', e=>{ if (e.target && e.target.id === 'sDlg') $('#sDlg').hidden = true; });
+$('#btnSet').onclick = ()=>setDT('pref');
+$('#sClose').onclick = ()=>setDT(lastWorkTab || 'overview');
 document.querySelectorAll('#sDlg [data-rate]').forEach(b=>b.onclick = ()=>{ SETT.rate = +b.dataset.rate; renderSett(); });
 document.querySelectorAll('#sDlg [data-sound]').forEach(b=>b.onclick = ()=>{ SETT.allow_sound = b.dataset.sound === '1'; renderSett(); });
 document.querySelectorAll('#sDlg [data-pace]').forEach(b=>b.onclick = ()=>{ SETT.pace = b.dataset.pace; renderSett(); });
@@ -5232,7 +5309,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.20.0';
+const VER = '1.21.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5271,7 +5348,14 @@ async function ctl(cmd){
   try{
     const r = await fetch('/control?cmd=' + cmd + '&t=' + Date.now(), {cache:'no-store'});
     let j = null; try{ j = await r.json(); }catch(e){}
-    if (j && j.msg) toast(j.msg + (j.ok ? '' : ' · 未生效'));
+    /* 以前不看状态码：后端 404/500 或返回错误页时，照样弹「命令已发出」，
+       启动/暂停/继续/停止全被误导。先判 HTTP，再判业务回执。 */
+    if (!r.ok){
+      toast('命令没生效 · 面板返回 ' + r.status + (j && j.msg ? '（' + j.msg + '）' : ''));
+      return;
+    }
+    if (j && j.ok === false){ toast('命令没生效' + (j.msg ? ' · ' + j.msg : '')); return; }
+    if (j && j.msg) toast(j.msg);
     else toast((CTL_WORDS[cmd] || cmd) + '命令已发出');
   }catch(e){ toast('命令没有送出去 · 检查面板服务是否还在'); }
 }
@@ -5284,7 +5368,7 @@ $('#qzGo').onclick = ()=>{ tFilter='manual'; setDT('courses'); };
 
 /* ---------- 键盘：空格 = 暂停 / 继续 ---------- */
 addEventListener('keydown',e=>{
-  if (e.code!=='Space' || e.target.closest('input,textarea,button')) return;
+  if (e.code!=='Space' || (e.target instanceof Element && e.target.closest('input,textarea,button'))) return;
   e.preventDefault();
   if (MODE === 'live'){
     if (!V || !V.s) return;
@@ -5460,7 +5544,7 @@ async function toggleMini(){
   const sb = pipWin.document.getElementById('p-stop');
   if (pb) pb.onclick = ()=>{
     if (MODE === 'live'){ ctl(V && V.s && V.s.paused ? 'resume' : 'pause'); return; }
-    if(!V) return; V.s.paused = !V.s.paused; renderHero(V); renderDetail();
+    if(!V || !V.s) return; V.s.paused = !V.s.paused; renderHero(V); renderDetail();
   };
   if (sb) sb.onclick = ()=>{
     if (MODE === 'live'){ ctl('stop'); return; }
@@ -5730,6 +5814,28 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     (STATS && STATS.platforms || []).forEach(p => (p.courses || []).forEach(c => out.push(c)));
     return out;
   }
+  /* 平台分组：只认真正有课的平台。后端固定铺 4 家（含 2 个「未接入」空壳），
+     全列出来会让人以为平台算错了；空平台折成一行说明。
+     选中键用「分组 key + 课程 id」而不是 c.platform，避免平台改判后点 A 课显示 B 课。 */
+  function groupsOf(){
+    const groups = [], empties = [];
+    ((STATS && STATS.platforms) || []).forEach(p=>{
+      const cs = (p.courses || []).slice();
+      if (!cs.length){ empties.push(p.name + (p.planned ? ' 未接入' : ' 暂无成绩')); return; }
+      groups.push({p:p, courses:cs});
+    });
+    return {groups:groups, empties:empties};
+  }
+  function flatOf(G){
+    const out = [];
+    G.groups.forEach(g=>g.courses.forEach(c=>out.push({c:c, p:g.p, k:g.p.key + ':' + c.course_id})));
+    return out;
+  }
+  function ownerWord(c, p){
+    if (c.platform !== p.key) return '归属待确认';
+    if (/推断|兜底|未知/.test(c.platform_src || '')) return '归属待确认';
+    return p.name;
+  }
   function render(st){
     STATS = st || STATS;
     if (!STATS) return;
@@ -5748,37 +5854,42 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
       : (STATS.source || '') + ' · 共 ' + (T.course_count || 0) + ' 门课');
     const bg = $('#bNGrades');
     if (bg){ bg.textContent = T.course_count || ''; bg.hidden = !T.course_count; }
-    $('#gPlatMeta').textContent =
-      (STATS.platforms || []).filter(p => p.course_count).length + ' 个平台有数据';
+    const G = groupsOf(), flat = flatOf(G);
+    $('#gPlatMeta').textContent = G.groups.length + ' 个平台有数据';
 
-    /* 左列：平台分组。空平台也列出来并写明原因，不让人以为漏了 */
+    /* 左列：只列有课的平台；没数据的折成一行小字，别混进分组冒充平台 */
     const box = $('#gCourseBox');
     let h = '';
-    (STATS.platforms || []).forEach(p => {
+    G.groups.forEach(g => {
+      const p = g.p;
       h += '<div class="gplat"><b>' + esc(p.name) + '</b>'
-         + '<span>' + (p.course_count || 0) + ' 门 · ' + (p.item_count || 0) + ' 项</span>'
-         + '<span class="r">' + (p.course_count ? '平均总分 ' + n2(p.total_avg)
-             : (p.planned ? '未接入' : (p.has_source ? '暂无成绩' : '无成绩页接口'))) + '</span></div>';
-      (p.courses || []).forEach(c => {
-        const k = c.platform + ':' + c.course_id;
+         + '<span>' + g.courses.length + ' 门 · ' + (p.item_count || 0) + ' 项</span>'
+         + '<span class="r">平均总分 ' + n2(p.total_avg) + '</span></div>';
+      g.courses.forEach(c => {
+        const k = p.key + ':' + c.course_id;
+        const owner = ownerWord(c, p);
         h += '<div class="gc' + (SEL === k ? ' on' : '') + '" data-k="' + esc(k) + '"'
            + ' title="归属来源：' + esc(c.platform_src || '') + '">'
            + '<div class="gc-l1"><b>' + esc(c.course) + '</b>'
            + '<span class="v">' + n2(c.total) + '</span></div>'
            + '<div class="dpBar"><i style="width:' + Math.max(0, Math.min(100, +c.total || 0)) + '%"></i></div>'
            + '<div class="gc-l2">' + (c.item_count || 0) + ' 项 · Σ加权 ' + n2(c.weighted_sum)
-           + ' · ' + esc(p.name) + ' · 归属 ' + esc(c.platform_src || '') + '</div></div>';
+           + ' · ' + esc(owner)
+           + (owner === '归属待确认' ? '（' + esc(c.platform_src || '缺平台标签') + '）'
+                                    : ' · 归属 ' + esc(c.platform_src || ''))
+           + '</div></div>';
       });
     });
-    if (!allCourses().length) h = '<div class="dbox-hint">' + esc(STATS.hint || '还没有成绩数据') + '</div>';
+    if (G.empties.length)
+      h += '<div class="dbox-hint">其它平台：' + esc(G.empties.join('、')) + '</div>';
+    if (!flat.length) h = '<div class="dbox-hint">' + esc(STATS.hint || '还没有成绩数据') + '</div>';
     box.innerHTML = h;
     box.querySelectorAll('.gc').forEach(el => { el.onclick = () => { SEL = el.dataset.k; render(); }; });
 
-    /* 右列：选中课程的考核项明细 */
-    const cs = allCourses();
-    if (!cs.some(c => c.platform + ':' + c.course_id === SEL))
-      SEL = cs.length ? cs[0].platform + ':' + cs[0].course_id : '';
-    const cur = cs.find(c => c.platform + ':' + c.course_id === SEL);
+    /* 右列：选中课程的考核项明细（用分组 key 定位，不用课程自带的 platform） */
+    if (!flat.some(x => x.k === SEL)) SEL = flat.length ? flat[0].k : '';
+    const hit = flat.find(x => x.k === SEL);
+    const cur = hit && hit.c;
     const dbox = $('#gDetailBox');
     $('#gDetailMeta').textContent = cur ? (cur.item_count + ' 项 · 总分 ' + n2(cur.total)) : '';
     if (!cur){
