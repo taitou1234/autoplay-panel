@@ -106,6 +106,9 @@ svg{display:block;flex:none}
 .statbox .nums{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--fg3);
   font-variant-numeric:tabular-nums}
 .statbox .nums b{color:var(--fg2);font-weight:500}
+.stask .sdot{width:5px;height:5px;border-radius:99px;background:#4a4f5c;flex:none;box-shadow:none}
+.stask .sdot.live{background:var(--ok)}
+.stask .sdot.warn{background:var(--warn)}
 
 .nav-sec{flex:none;font-size:10.5px;letter-spacing:.7px;color:var(--fg3);
   padding:14px 9px 6px}
@@ -698,7 +701,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.17.24</span>
+      <span class="ver" id="verTag" title="版本">v1.17.25</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -709,6 +712,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
       <div class="top"><span class="dot" id="bDot"></span><b id="bPlat">—</b><span id="bSt">—</span></div>
       <div class="prog"><i id="bFill"></i></div>
       <div class="nums"><b id="bPct">0%</b><span id="bSep">·</span><span id="bTime">—</span></div>
+      <div class="nums stask"><span class="sdot" id="bTDot"></span><span id="bTDiscuss">讨论 · 空闲</span></div>
     </div>
 
     <div class="nav-sec">板块</div>
@@ -4062,6 +4066,13 @@ async function openQuizItem(name, btn){
         renderCourses();
       }
       setRun(s.busy);
+      /* 侧栏状态卡第二行：讨论发表在不在跑。状态卡第一行是刷课，
+         这里补第二个焦点任务 —— 项目是单线程，卡里就是「全部在跑的事」 */
+      const _btD = document.getElementById('bTDiscuss'), _btDot = document.getElementById('bTDot');
+      if (_btD){
+        _btD.textContent = '讨论 · ' + (s.busy ? '发表中' : '空闲');
+        if (_btDot) _btDot.className = 'sdot' + (s.busy ? ' live' : '');
+      }
       if (prevSrv && !s.busy) loadRuns();      // 一轮跑完自动刷流水
       prevSrv = !!s.busy;
       if (hist){
@@ -4515,7 +4526,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.17.24';
+const VER = '1.17.25';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
