@@ -158,7 +158,8 @@ svg{display:block;flex:none}
 .nav-foot .mk.off{color:var(--fg3)}
 
 /* ---------- 主区 ---------- */
-.main{display:flex;flex-direction:column;min-height:0;min-width:0;padding:0 22px 16px}
+.main{display:flex;flex-direction:column;min-height:0;min-width:0;padding:0 22px 16px;
+  container-type:inline-size;container-name:main}
 .panel{flex:1;min-height:0;display:flex;flex-direction:column}
 .panel[hidden]{display:none}
 
@@ -290,10 +291,39 @@ svg{display:block;flex:none}
   color:var(--fg2);font-style:normal;font-size:11px;font-weight:600;
   display:inline-flex;align-items:center;justify-content:center;flex:none}
 .alert-help b{color:var(--fg);font-weight:500}
+.help-set{display:flex;flex-direction:column;gap:8px}
+
+/* 焦点卡三栏：信息 / 处理指引 / 操作。出事时中间那栏填上三步，
+   空态下不再只剩左侧一坨字、右边悬两行按钮；底部告警条跨整卡，不留缺口。 */
+.focus.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;
+  column-gap:18px;row-gap:12px;align-items:center;padding:15px 18px}
+.focus.hero > .alert-top{grid-column:1/-1;margin-bottom:0}
+.focus.hero > .focus-main{grid-column:1}
+.focus.hero > .focus-acts{grid-column:2;flex-direction:row;align-items:center;gap:10px}
+.focus.hero > .focus-acts .chips{flex-wrap:nowrap}
+.focus.hero > .alert-bar{grid-column:1/-1;margin-top:0}
+/* 只有真显示指引时才开第三列，平时别在中间留一条空槽 */
+.focus.hero.has-help{grid-template-columns:minmax(0,1fr) minmax(200px,290px) auto}
+.focus.hero.has-help > .focus-acts{grid-column:3}
+.focus.hero > .alert-help{grid-column:2;margin:0;flex:none;justify-content:center}
+/* 出事时主标题直接说「要你干什么」，别还写着上一节课的名字 */
+.focus.hero .focus-t{font-size:20px}
+.focus.hero.blocked .focus-t{font-size:23px;color:var(--warn);letter-spacing:-.3px}
+.focus-k > span:first-child{white-space:nowrap;flex:none}
+/* 主区不够宽就别硬塞三列：三步指引改成横排另起一行，
+   否则左栏被压到一百多像素，「当前课程」都会竖着换行（按面板宽度，不按屏幕） */
+@container main (max-width:950px){
+  .focus.hero.has-help{grid-template-columns:minmax(0,1fr) auto}
+  .focus.hero.has-help > .focus-acts{grid-column:2}
+  .focus.hero.has-help > .alert-help{grid-column:1/-1;grid-row:2;
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .focus.hero.has-help .help-set{display:contents}
+  .focus.hero.has-help > .alert-bar{grid-row:3}
+}
 
 /* ---------- 内容区 ---------- */
 .content{flex:1;min-height:0;display:flex;gap:12px}
-.col{background:var(--card);border:1px solid var(--line);border-radius:12px;
+.col{flex:1;background:var(--card);border:1px solid var(--line);border-radius:12px;
   display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
 .col-hd{flex:none;display:flex;align-items:center;gap:8px;padding:11px 13px 9px;
   border-bottom:1px solid rgba(35,39,47,.8)}
@@ -741,7 +771,7 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.17.26</span>
+      <span class="ver" id="verTag" title="版本">v1.17.27</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -814,16 +844,16 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
 
       <!-- 焦点卡：一眼先看"刷到哪了"，主操作在右侧 -->
       <div class="focus hero" id="pane-hero">
+        <div class="alert-top" id="alertTop" hidden>
+          <span class="aico" id="aicoTop">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" x2="12" y1="9" y2="13"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>
+          </span>
+          <span class="amain">
+            <span id="alertTopText">被平台拦截</span>
+            <span class="asub" id="alertTopSub"></span>
+          </span>
+        </div>
         <div class="focus-main">
-          <div class="alert-top" id="alertTop" hidden>
-            <span class="aico" id="aicoTop">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" x2="12" y1="9" y2="13"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>
-            </span>
-            <span class="amain">
-              <span id="alertTopText">被平台拦截</span>
-              <span class="asub" id="alertTopSub"></span>
-            </span>
-          </div>
           <div class="focus-k"><span>当前课程</span><span class="fk-c" id="hCourse">—</span></div>
           <div class="focus-t" id="hTask">—</div>
           <div class="focus-s">
@@ -845,22 +875,28 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
           <div class="prow" id="pills"><span class="cap">平台</span></div>
           <div class="prow" id="tabrow" hidden><span class="cap">标签</span></div>
           <div class="prow scnrow" id="scns" hidden><span class="cap">不顺利时</span></div>
-          <div class="alert-bar warn" id="alertBar" hidden>
-            <span class="aico" id="aico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></span>
-            <span id="alertText">等待事件</span>
-            <button class="jump" id="alertJump" hidden>去看</button>
+        </div>
+        <div class="alert-help" id="alertHelp" hidden>
+          <div class="help-set" id="helpBlock">
+            <div class="step"><i class="n">1</i><span>切到<b>刷课用的那个浏览器窗口</b>，找到地址栏是 chaoxing.com 的标签</span></div>
+            <div class="step"><i class="n">2</i><span>照着页面上的图输<b>验证码</b>，点「提交」</span></div>
+            <div class="step"><i class="n">3</i><span>回到这里，最多 5 秒会自动变绿接着刷，<b>不用重启</b></span></div>
+          </div>
+          <div class="help-set" id="helpLogin" hidden>
+            <div class="step"><i class="n">1</i><span>切到刷课浏览器，<b>重新登录</b>学习通</span></div>
+            <div class="step"><i class="n">2</i><span>回到这里点右上角<b>「登录好了 · 继续」</b></span></div>
+            <div class="step"><i class="n">3</i><span>进度已记住，<b>不用重启</b>，会自动接着刷</span></div>
           </div>
         </div>
         <div class="focus-acts">
           <button class="cta start" id="btnPrimary">开始刷课</button>
           <div class="chips" id="chips"></div>
         </div>
-      </div>
-      <!-- 拦截三步指引：压在焦点卡下面，填空白也指路 -->
-      <div class="alert-help" id="alertHelp" hidden>
-        <div class="step"><i class="n">1</i><span>切到<b>刷课用的那个浏览器窗口</b>，找到地址栏是 chaoxing.com 的标签</span></div>
-        <div class="step"><i class="n">2</i><span>照着页面上的图输<b>验证码</b>，点「提交」</span></div>
-        <div class="step"><i class="n">3</i><span>回到这里，最多 5 秒会自动变绿接着刷，<b>不用重启</b></span></div>
+        <div class="alert-bar warn" id="alertBar" hidden>
+          <span class="aico" id="aico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg></span>
+          <span id="alertText">等待事件</span>
+          <button class="jump" id="alertJump" hidden>去看</button>
+        </div>
       </div>
 
       <!-- 二级视图 1：课程总览（课程完成度 + 最近动作） -->
@@ -1672,7 +1708,7 @@ function renderHero(S){
   if (s.alert){ word='被平台拦住了'; cls='err'; }
   else if (liveStopped()){ word='已停止'; cls='off'; }
   else if (liveDead()){ word='连接中断'; cls='off'; }
-  else if (s.needs_login){ word='等你登录'; cls='paused'; }
+  else if (s.needs_login){ word='已停手'; cls='paused'; }
   else if (!s.running){ word='已停止'; cls='off'; }
   else if (s.rest_until && Date.now()/1000 < s.rest_until){
     /* 节间随机停顿：这是正常的挂机节奏，不是故障。给名字 + 剩余时间，
@@ -1699,7 +1735,6 @@ function renderHero(S){
   const note = [];
   if (restNote) note.push(restNote);
   if (s.alert) note.push('已停手 · 弄好会自动继续');
-  else if (s.needs_login) note.push('等登录');
   if (PS === 'playing' && s.rate_target){
     note.push(Math.abs(xs - s.rate_target) > 0.35 && xs > 0
       ? '实测 ' + xs.toFixed(1) + 'x'
@@ -1718,6 +1753,7 @@ function renderHero(S){
     (' · 第 '+c.current_chapter+' / '+c.chapters_total+' 章') : '');
   $('#hTask').textContent = s.alert
     ? ((s.alert.code ? s.alert.code + ' ' : '') + '去刷课浏览器里输验证码')
+    : s.needs_login ? '等你登录'
     : (useful(c.current_section) || '暂无正在播放的小节');
 
   /* 大进度条 + 数字 */
@@ -1726,6 +1762,7 @@ function renderHero(S){
   /* 空态换一套排版：隐藏 28px 的「—」和空轨道（见 CSS .hero.novideo），
      由 renderHero 每次刷新同步，避免停在空态后又切回有视频时样式不还原。 */
   $('#pane-hero').classList.toggle('novideo', !v.exists);
+  $('#pane-hero').classList.toggle('blocked', !!(s.alert || s.needs_login));
   /* 底色只认"真的在跑"：停了/断连时留一条绿进度，读起来像还在刷 */
   let bcls='bigtrack';
   if (v.exists && s.running){ bcls += (v.ended ? ' done' : ' live'); }
@@ -1864,16 +1901,23 @@ function renderHero(S){
   /* 致命拦截走置顶大条（超星 9010 / 学习状态异常），其余常规提示留在底部 */
   const at = $('#alertTop');
   const ah = $('#alertHelp');
+  /* 拦截和登录过期都要给下一步：三步指引填住焦点卡中间，别只剩左边一坨字 */
+  const helpOn = !!(s.alert || s.needs_login);
+  if (ah){
+    ah.hidden = !helpOn;
+    const hb = $('#helpBlock'), hl = $('#helpLogin');
+    if (hb) hb.hidden = !s.alert;
+    if (hl) hl.hidden = !!s.alert || !s.needs_login;
+  }
+  $('#pane-hero').classList.toggle('has-help', helpOn);
   if (at){
     if (s.alert){
       at.hidden = false;
-      if (ah) ah.hidden = false;
       $('#alertTopText').textContent = (s.alert.code ? s.alert.code + ' · ' : '') + '被平台拦下来了';
       $('#alertTopSub').textContent = (s.alert.text || '平台要求人工处理')
         + ' · 驱动已停手，处理完会自动继续';
     } else {
       at.hidden = true;
-      if (ah) ah.hidden = true;
     }
   }
   let tone = 'info';
@@ -4597,7 +4641,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.17.26';
+const VER = '1.17.27';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
