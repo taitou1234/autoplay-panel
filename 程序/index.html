@@ -399,8 +399,14 @@ svg{display:block;flex:none}
 .cnav-i .cbar i{display:block;height:100%;width:0;background:var(--bar-fill);border-radius:99px}
 .cnav-i.finished .cbar i{background:var(--ok)}
 .cnav-i.nocount .cn,.cnav-i.unknown .cn{color:var(--fg2)}
-.cnav-i .cdet{display:none;flex-direction:column;gap:6px}
-.cnav-i.sel .cdet{display:flex}
+/* 点开课程卡时这块统计格原来是 display:none ↔ flex，高度瞬间跳 50px，
+   没有任何过渡 —— 加上外面那次整表重建，点一下就是"卡"。
+   改成 grid 0fr ↔ 1fr 平滑长高；margin-top:-5px 抵掉 .cnav-i 的 gap，
+   否则收起态每张卡都会白多 5px */
+.cnav-i .cdet{display:grid;grid-template-rows:0fr;overflow:hidden;margin-top:-5px;
+  transition:grid-template-rows 220ms var(--e-out),margin-top 220ms var(--e-out)}
+.cnav-i.sel .cdet{grid-template-rows:1fr;margin-top:0}
+.cnav-i .cdet > .cstats{min-height:0;overflow:hidden}
 .cnav-i .cstats{display:flex;gap:14px}
 .cnav-i .cstat{display:flex;flex-direction:column;gap:1px}
 .cnav-i .cstat b{font-size:12.5px;font-weight:500;color:var(--fg);font-variant-numeric:tabular-nums}
@@ -979,7 +985,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.26.2</span>
+      <span class="ver" id="verTag" title="版本">v1.26.3</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -2908,7 +2914,9 @@ function navRowEl(x){
   const isRun = x.plat === cur && x.name === RUNNING_COURSE[cur];
   /* 左栏只给「最近点过」的那门课一个选中态：展开了 13 门时
      不能 13 张卡同时撑开显示统计，那样整栏没法看 */
-  const isSel = dTab === 'courses' && focusCid === String(x.id || x.name);
+  /* 选中态只认 focusCid，不再限定板块：成绩页点了课，原来只手动加 .sel，
+     一旦列表因为别的数据变化重建，class 就没了，选中态凭空消失 */
+  const isSel = focusCid === String(x.id || x.name);
   const counted = x.ptCounted === true;
   /* 还没有任务点统计（演示版 / 还没刷过的课）但有节数时，退回节进度 */
   const secPct = x.total ? Math.round((x.done||0) / x.total * 100) : null;
@@ -3016,7 +3024,10 @@ function renderCourseNav(){
   const ul = $('#courseNav');
   if (!ul) return;
   const scanning = !!(liveData.progress && liveData.progress.scanning);
-  const sig = 'nav4|' + (scanning ? '1' : '0') + '|' + dTab + '|' + focusCid + '|' +
+  /* sig 里不放 focusCid：点选一门课只是换个高亮，原来把它算进签名会让整张表
+     innerHTML='' 重建 14 张卡（每张卡都带进度条 + 统计格），点一下就是一次全量重排 ——
+     用户感知就是「点开很卡」。选中态改用 isSel 单独算，重建时也不会丢。 */
+  const sig = 'nav5|' + (scanning ? '1' : '0') + '|' + dTab + '|' +
     COURSES.map(x => [String(x.id||''), x.done||0, x.total||0, x.ptDone, x.ptTotal,
       x.ptPct, x.ptCounted, x.plat, x.failed||0, x.manual||0, x.fresh||'',
       x.current||'', (x.plat === cur && x.name === RUNNING_COURSE[cur] ? 'r' : '')].join(':')).join('.');
@@ -5478,7 +5489,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.26.2';
+const VER = '1.26.3';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
