@@ -121,6 +121,12 @@ svg{display:block;flex:none}
 .statbox .nums{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--fg3);
   font-variant-numeric:tabular-nums}
 .statbox .nums b{color:var(--fg2);font-weight:500}
+/* 状态词三档色：绿=在干 / 橙=要人处理 / 灰=没在干。只给文字上色，不加底色 */
+#bSt.ok{color:var(--ok)}
+#bSt.warn{color:var(--warn)}
+#bSt.off{color:var(--fg3)}
+/* 主位不是刷课时进度条没意义：留位置不显示，免得卡片高度来回跳 */
+.statbox .prog.off{visibility:hidden}
 .stask .sdot{width:5px;height:5px;border-radius:99px;background:#4a4f5c;flex:none;box-shadow:none}
 .stask .sdot.live{background:var(--ok)}
 .stask .sdot.warn{background:var(--warn)}
@@ -901,7 +907,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.21.0</span>
+      <span class="ver" id="verTag" title="版本">v1.22.0</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -910,8 +916,8 @@ body.setting-page #fdbgFab{display:none}
     <!-- 全局状态卡：切到任何板块都看得见刷课在干什么 -->
     <div class="statbox" id="bStat">
       <div class="top"><span class="dot" id="bDot"></span><b id="bPlat">—</b><span id="bSt">—</span></div>
-      <div class="prog"><i id="bFill"></i></div>
-      <div class="nums"><b id="bPct">0%</b><span id="bSep">·</span><span id="bTime">—</span></div>
+      <div class="prog" id="bProg"><i id="bFill"></i></div>
+      <div class="nums" id="bNum"><b id="bPct">0%</b><span id="bSep">·</span><span id="bTime">—</span></div>
       <div class="nums stask"><span class="sdot" id="bTDot"></span><span id="bTDiscuss">讨论 · 空闲</span></div>
     </div>
 
@@ -2410,28 +2416,75 @@ function renderHero(S){
     vtEl.title = '';
   }
 
-  /* 侧栏全局状态卡：和 hero 用同一份数据渲染，避免两处对不上 */
+  /* 侧栏全局状态卡（2026-11-14 重做）
+     驱动是单线程，一次只干一件事，所以主位必须给「正在干的那件」。
+     以前把刷课钉死在主位、讨论缩成最后一行小字 —— 发帖时主次是反的，
+     而且只判断 running，暂停了照样亮绿灯。现在按优先级取第一个命中的。 */
   try{
     const _bp = $('#bPlat'), _bs = $('#bSt'), _bd = $('#bDot'),
-          _bf = $('#bFill'), _bn = $('#bPct'), _bt = $('#bTime');
+          _bf = $('#bFill'), _bn = $('#bPct'), _bt = $('#bTime'),
+          _sep = $('#bSep'), _prog = $('#bProg'),
+          _subT = $('#bTDiscuss'), _subD = $('#bTDot');
     if (_bp){
       const _pn = {chaoxing:'学习通', uooc:'优课', zhihuishu:'智慧树'}[S.plat] || S.plat || '—';
-      _bp.textContent = _pn;
-      const _pct = (v.exists && d>0) ? Math.round(t/d*100) : 0;
-      _bf.style.width = _pct + '%';
-      /* 没有进度就不写「— · 本次 1:52」：破折号加圆点是两个占位符叠在一起，
-         空态下只留「本次 1:52:59」一行。 */
-      const _hasPct = v.exists && d > 0;
-      _bn.textContent = _hasPct ? (_pct + '%') : '';
-      _bn.hidden = !_hasPct;
-      const _sep = $('#bSep');
-      if (_sep) _sep.hidden = !_hasPct;
-      _bt.textContent = '本次 ' + fmt(se.elapsed_sec||0);
-      let _st = '已暂停', _cl = 'idle';
-      if (s.alert){ _st = '被拦截'; _cl = 'warn'; }
-      else if (s.running){ _st = (PS === 'playing') ? '播放中' : '运行中'; _cl = ''; }
-      _bs.textContent = _st;
-      _bd.className = 'dot' + (_cl ? ' ' + _cl : '');
+      const _disc = window.DISC_STATE || {};
+      const _rest = s.rest_until ? Math.max(0, s.rest_until - Date.now()/1000) : 0;
+      let who = _pn, what = '', tone = 'off', pct = -1, detail = '', sub = '', subOn = false;
+
+      /* 优先级：被拦 > 断连 > 要登录 > 讨论在发帖 > 已暂停 > 未开始 > 休息 > 正常播放
+         要登录排在暂停前面：登录失效时驱动会自己按暂停，按暂停先判就看不到真原因 */
+      if (s.alert){
+        what = '被拦截'; tone = 'warn';
+        detail = (s.alert.code ? s.alert.code + ' · ' : '') + '要你输验证码';
+      } else if (liveDead()){
+        what = liveStopped() ? '已停止' : '连接中断'; tone = 'off';
+        detail = liveStopped() ? '驱动没在跑' : '状态 15 秒没更新';
+      } else if (s.needs_login){
+        what = '要登录'; tone = 'warn';
+        detail = '刷课已停手，登录后自动续上';
+      } else if (_disc.busy){
+        who = '讨论'; what = '发表中'; tone = 'ok';
+        detail = _disc.msg || '正在发帖';
+      } else if (s.paused){
+        /* 自己按的暂停 = 灰（没事）；驱动自己停的（登录失效等） = 橙（要你处理）。
+           驱动每轮把原话写进 pause_reason，手动那档固定是「手动暂停」 */
+        what = '已暂停';
+        tone = (s.pause_reason && s.pause_reason !== '手动暂停') ? 'warn' : 'off';
+        detail = s.pause_reason || '手动暂停';
+      } else if (!s.running){
+        what = '未开始'; tone = 'off';
+        detail = '点「开始刷课」';
+      } else if (_rest > 0){
+        what = '休息中'; tone = 'off';
+        detail = '节间歇一口气 · 还剩 ' + (_rest >= 60
+          ? Math.ceil(_rest/60) + ' 分' : Math.round(_rest) + ' 秒');
+      } else {
+        what = playWord(S); tone = (PS === 'playing') ? 'ok' : 'off';
+        if (v.exists && d > 0) pct = Math.min(100, Math.round(t/d*100));
+        detail = '本次 ' + fmt(se.elapsed_sec||0);
+      }
+
+      _bp.textContent = who;
+      _bs.textContent = what;
+      _bs.className = tone;
+      _bd.className = 'dot' + (tone === 'warn' ? ' warn' : (tone === 'ok' ? '' : ' idle'));
+      /* 进度条只对「刷课正在播」有意义；别的状态留着位置但不显示，卡片高度不跳 */
+      const _showBar = (pct >= 0);
+      _prog.classList.toggle('off', !_showBar);
+      _bn.hidden = !_showBar;
+      _sep.hidden = !_showBar;
+      if (_showBar){ _bf.style.width = pct + '%'; _bn.textContent = pct + '%'; }
+      _bt.textContent = detail;
+      /* 副行永远报「另一件事」：主位是刷课就报讨论，主位是讨论就报刷课 */
+      if (who === '讨论'){
+        sub = _pn + ' · ' + (s.paused ? '已暂停' : (s.running ? playWord(S) : '未开始'));
+        subOn = !!s.running && !s.paused;
+      } else {
+        sub = '讨论 · ' + (_disc.busy ? '发表中' : '空闲');
+        subOn = !!_disc.busy;
+      }
+      if (_subT) _subT.textContent = sub;
+      if (_subD) _subD.className = 'sdot' + (subOn ? ' live' : '');
     }
     /* 侧栏板块行的小状态点：刷课在跑就亮绿，出事转橙 */
     const _bw = $('#bNWork');
@@ -4843,13 +4896,14 @@ async function openQuizItem(name, btn){
         renderCourses();
       }
       setRun(s.busy);
-      /* 侧栏状态卡第二行：讨论发表在不在跑。状态卡第一行是刷课，
-         这里补第二个焦点任务 —— 项目是单线程，卡里就是「全部在跑的事」 */
-      const _btD = document.getElementById('bTDiscuss'), _btDot = document.getElementById('bTDot');
-      if (_btD){
-        _btD.textContent = '讨论 · ' + (s.busy ? '发表中' : '空闲');
-        if (_btDot) _btDot.className = 'sdot' + (s.busy ? ' live' : '');
-      }
+      /* 侧栏状态卡：这里只把讨论状态存进全局，主位/副行由 renderHero 统一画。
+         以前这里直接改 DOM，和每秒一次的 renderHero 抢同一块，谁后跑谁赢 —— 会闪。 */
+      window.DISC_STATE = {
+        busy: !!s.busy,
+        phase: s.phase || '',
+        msg: s.msg || '',
+        next: Number(s.next_post_at || 0)
+      };
       if (prevSrv && !s.busy) loadRuns();      // 一轮跑完自动刷流水
       prevSrv = !!s.busy;
       if (hist){
@@ -5309,7 +5363,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.21.0';
+const VER = '1.22.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5495,13 +5549,17 @@ function pipTick(){
      最后一行给出"要你干什么"。这条以前漏了 —— 小窗只显示播放状态，拦截时还是绿的"播放中"。 */
   const al = S.s.alert;
   const alText = al ? ((al.code ? (al.code + ' ') : '') + '要你输验证码') : '';
+  /* 和侧栏卡同一套优先级：谁在干就报谁。以前小窗只认刷课，
+     讨论在发帖时还写着「播放中」，主次是反的（2026-11-14 同步） */
+  const disc = window.DISC_STATE || {};
   const st = byId('p-state');
   if (st){
     const live = S.s.play_state === 'playing';
-    st.textContent = al ? ('⛔ ' + alText) : playWord(S);
+    st.textContent = al ? ('⛔ ' + alText) : (disc.busy ? '讨论 · 发表中' : playWord(S));
     const col = al ? C.err
+      : (disc.busy ? C.ok
       : (S.s.needs_login ? C.warn
-      : (S.s.paused ? C.warn : (live ? C.ok : C.faint)));
+      : (S.s.paused ? C.warn : (live ? C.ok : C.faint))));
     st.style.color = col;
     if (dot) dot.style.background = col;
   }
@@ -5523,7 +5581,9 @@ function pipTick(){
   const ch = byId('p-chap');
   if (ch) ch.textContent = c.chapters_total ? ((c.overall_pct||0)+'% · 第 '+c.current_chapter+'/'+c.chapters_total+' 章') : '';
   const l = byId('p-last');
-  if (l) l.textContent = al ? '已停手 · 切到浏览器输验证码' : (S.s.last_action || '—');
+  if (l) l.textContent = al ? '已停手 · 切到浏览器输验证码'
+    : (disc.busy ? (disc.msg || '正在发帖')
+    : (S.s.paused ? (S.s.pause_reason || '已暂停') : (S.s.last_action || '—')));
   /* 拦截时整窗加一圈红内边，缩到很小也能注意到 */
   if (d.body) d.body.style.boxShadow = al ? ('inset 0 0 0 2px ' + C.err) : 'none';
 }
