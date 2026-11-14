@@ -602,11 +602,15 @@ svg{display:block;flex:none}
 .qnote{flex:none;display:flex;align-items:center;justify-content:center;text-align:center;
   font-size:12px;color:var(--fg3);line-height:var(--lh-2);padding:6px 6px 0}
 /* ---------- 答题助手（qbox，三步流） ---------- */
-.qbox{display:flex;flex-direction:column;gap:9px}
-/* 三步内容少的时候整组垂直居中（空白平均分在上下，读起来是"留白"而不是"没加载完"）。
-   用 auto margin 而不是 justify-content:center —— 后者在内容超长时会顶掉顶部且滚不到 */
-.qbox > .qs:first-of-type{margin-top:auto}
-.qbox > .qnote:last-child{margin-bottom:auto}
+/* 三步卡按内容量分掉整块高度：空白落进有边框的卡片内部，
+   不再是「一大片黑底中间飘三条」（1180×900 实测原态上 227px / 下 204px 空白）。
+   当前步拿 2.4 份、折叠的两步各 1 份，纵向铺满，卡片高度不随内容多少来回跳。 */
+.qbox{display:flex;flex-direction:column;gap:9px;flex:1;min-height:0}
+.qbox > .qs{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
+.qbox > .qs[data-state="active"]{flex:2.4 1 0}
+.qbox > .qs[data-state="idle"] .qs-h{flex:1}
+.qbox .qs-b{flex:1 1 auto;min-height:0;justify-content:safe center;overflow-y:auto}
+.qbox > .qnote{flex:none}
 .qintro{display:flex;align-items:baseline;gap:9px;font-size:12px;color:var(--fg3)}
 .qintro b{font-size:13px;color:var(--fg);font-weight:500}
 .qs{border:1px solid var(--line);border-radius:10px;background:var(--card2);overflow:hidden}
@@ -615,6 +619,10 @@ svg{display:block;flex:none}
   font-style:normal;font-size:12px;font-weight:600;display:inline-flex;
   align-items:center;justify-content:center;flex:none}
 .qs-h .qs-t{font-size:13px;font-weight:500;color:var(--fg2);flex:none}
+/* 折叠态的两步也给一句说明，卡片铺高后不至于只剩一个孤零零的标题 */
+.qs-tip{font-size:12px;color:var(--fg3);min-width:0;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.qs:not([data-state="idle"]) .qs-tip{display:none}
 .qs-h .qstat{margin-left:auto;font-size:12px;color:var(--fg3);min-width:0;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .qs-h .qstat.ok{color:var(--ok)}
@@ -976,6 +984,32 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   animation:bootIn .4s var(--spring) both}
 @keyframes bootIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
+/* ---------- 刷课任务树滚动时，顶部收成小标题 ----------
+   #dList 是内部滚动容器，滚起来时上方焦点卡仍占 ~120px，列表可视高度被压矮。
+   滚过 40px 收成一条紧凑标题栏（标题缩小、保留状态词和主操作按钮），
+   滚回 12px 以内再展开。P0 告警条不收 —— 要人立刻处理的东西不能藏。 */
+#p-work .main-hd,#p-work .main-hd h1,#p-work .focus.hero{
+  transition:height var(--t-2) var(--e-out),margin var(--t-2) var(--e-out),
+             padding var(--t-2) var(--e-out),font-size var(--t-2) var(--e-out)}
+#p-work.compact .main-hd{height:40px}
+#p-work.compact .main-hd h1{font-size:14px;line-height:var(--lh-1)}
+#p-work.compact .main-hd .sub{display:none}
+#p-work.compact .focus.hero{padding:7px 14px;margin:7px 0 8px;column-gap:12px;row-gap:6px;
+  grid-template-columns:minmax(0,1fr) auto}
+#p-work.compact .focus.hero .focus-k{font-size:12px}
+#p-work.compact .focus.hero .focus-t{font-size:14px;line-height:var(--lh-1)}
+#p-work.compact .focus.hero .focus-t .big{font-size:16px;line-height:var(--lh-1)}
+#p-work.compact .focus.hero .focus-s,
+#p-work.compact .focus.hero .hero-row,
+#p-work.compact .focus.hero .focus-meta,
+#p-work.compact .focus.hero .prow,
+#p-work.compact .focus.hero .alert-help{display:none}
+#p-work.compact .focus.hero.has-help{grid-template-columns:minmax(0,1fr) auto}
+#p-work.compact .focus.hero > .focus-acts{grid-column:2}
+#p-work.compact .focus.hero .cta{height:30px;padding:0 14px;font-size:12px}
+#p-work.compact .focus.hero .chips{display:none}
+#p-work.compact .dlead{display:none}
+
 /* ---------- 无障碍偏好 ---------- */
 @media (prefers-reduced-motion: reduce){
   *{animation:none !important;transition:none !important}
@@ -1091,7 +1125,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.28.5</span>
+      <span class="ver" id="verTag" title="版本">v1.28.6</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1355,6 +1389,7 @@ body.setting-page #fdbgFab{display:none}
             </div>
             <div class="qs" id="qs2" data-state="idle">
               <div class="qs-h"><i class="n">2</i><span class="qs-t">把答案贴回来</span>
+                <span class="qs-tip">抓完题会自动展开</span>
                 <span class="qstat" id="quizFillStat" aria-live="polite"></span></div>
               <div class="qs-b">
                 <p class="qhint">题目已复制到剪贴板。粘给 DeepSeek，它只回「题号+答案」</p>
@@ -1386,7 +1421,8 @@ body.setting-page #fdbgFab{display:none}
               </div>
             </div>
             <div class="qs" id="qs3" data-state="idle">
-              <div class="qs-h"><i class="n">3</i><span class="qs-t">自己检查后提交</span></div>
+              <div class="qs-h"><i class="n">3</i><span class="qs-t">自己检查后提交</span>
+                <span class="qs-tip">程序不碰提交按钮，自己核对</span></div>
               <div class="qs-b">
                 <p class="qhint warn">程序只点选项 / 写填空，不碰提交按钮；填空答案格式不一致时要手动改。</p>
               </div>
@@ -5678,7 +5714,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.28.5';
+const VER = '1.28.6';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -6392,6 +6428,7 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
 
   let ITEMS = [];        // [{id,name,course,platform,color,due(ms|0),dueRaw,status,src}]
   let SEL = '';
+  let didFocusSel = false;   // 首次装载把默认选中项滚进可视区，之后不抢用户的滚动位置
   let loaded = false, loading = false, saving = false;
   let DUE_SRC = 'local'; // 'server' | 'local'
   let AUTO_AT = '';      // 上次抓优课作业页的时间
@@ -6566,17 +6603,29 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     el.dataset.lv = lv;
   }
 
-  function paintList(){
-    const body = $('#hwList');
-    if (!body) return;
-    const keepY = body.scrollTop;
-    const now = Date.now();
-    const rows = ITEMS.slice().sort((a, b)=>{
+  /* 左列表的排序口径：紧急度分组 → 截止时间 → 名称。
+     默认选中项和「列表第一行」必须是同一条，右栏、左栏高亮、焦点卡大字才对得上 */
+  function sortedRows(now){
+    return ITEMS.slice().sort((a, b)=>{
       const ca = CAT_RANK[catOf(a, now)], cb = CAT_RANK[catOf(b, now)];
       if (ca !== cb) return ca - cb;
       if (a.due && b.due && a.due !== b.due) return a.due - b.due;
       return String(a.name).localeCompare(String(b.name), 'zh');
     });
+  }
+  /* 右栏不再默认空着：打开作业板块就选中第一个截止（最该先处理）的那一项。
+     已完成/没设截止的排在后面，只有列表里一条可选时才轮到它们 */
+  function defaultSel(){
+    const rows = sortedRows(Date.now());
+    return rows.length ? rows[0].id : '';
+  }
+
+  function paintList(){
+    const body = $('#hwList');
+    if (!body) return;
+    const keepY = body.scrollTop;
+    const now = Date.now();
+    const rows = sortedRows(now);
     body.innerHTML = '';
     const meta = $('#hwListMeta');
     if (meta) meta.textContent = ITEMS.length ? (rows.length + ' 项') : '';
@@ -6602,6 +6651,11 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
       arr.forEach(it=>body.appendChild(rowEl(it)));
     });
     body.scrollTop = keepY;
+    /* 首次装载把默认选中项滚进可视区；只做一次，之后刷新不抢用户滚到的位置 */
+    if (SEL && !didFocusSel){
+      const cur = body.querySelector('.hw-row.sel');
+      if (cur){ cur.scrollIntoView({block:'nearest'}); didFocusSel = true; }
+    }
   }
 
   /* ---- 渲染：焦点卡 ---- */
@@ -6831,7 +6885,8 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
       }
       AUTO_AT = autoAt;
       loaded = true;
-      if (!ITEMS.some(x=>x.id === SEL)) SEL = '';
+      /* 选中项被刷新掉时才回到默认值；用户手动点过别的就一直保留 */
+      if (!ITEMS.some(x=>x.id === SEL)) SEL = defaultSel();
       paintAll();
     } finally {
       loading = false;
@@ -6986,6 +7041,26 @@ new MutationObserver(() => {
 document.addEventListener('click', () => { setTimeout(syncEllipsisTitles, 150); }, true);
 setInterval(syncEllipsisTitles, 2000);
 syncEllipsisTitles();
+
+/* 刷课任务树：向下滚时顶部收成小标题，列表因此变高；向上滚回顶部再展开。
+   状态轮询会重建任务树、把 scrollTop 归零，所以以滚轮方向为准，
+   只在「用户正在滚」时才用 scrollTop 判断回顶，免得被重建抖掉。 */
+(()=>{
+  const list = document.querySelector('#dList'), sec = document.querySelector('#p-work');
+  if (!list || !sec) return;
+  let userScrolling = false, idleTimer = 0;
+  const setCompact = on => sec.classList.toggle('compact', on);
+  list.addEventListener('wheel', e=>{
+    if (!e.deltaY) return;
+    userScrolling = true;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(()=>{ userScrolling = false; }, 500);
+    setCompact(e.deltaY > 0);
+  }, {passive:true});
+  list.addEventListener('scroll', ()=>{
+    if (userScrolling && list.scrollTop <= 12) setCompact(false);
+  }, {passive:true});
+})();
 </script>
 </body>
 </html>
