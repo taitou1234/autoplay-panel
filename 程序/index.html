@@ -595,46 +595,146 @@ svg{display:block;flex:none}
   white-space:nowrap}
 .rb-tl .rb-desc{color:var(--fg2);min-width:0}
 
+/* ---------- 答题助手：左侧流程轨 + 右侧工作区（2026-11-14 重做） ----------
+   旧版把三张步骤卡纵向拉满整块高度，每格里只有一行 12px 小字，
+   1360×900 实测上 200px / 下 200px 都是空卡片。现在：
+   左边三步是紧凑的流程轨，右边只显示当前步；多出来的高度交给
+   rail 底部说明卡和 work 底部小抄卡吸收，不再留无主空白。 */
 #quizPane{flex:1;min-height:0;display:flex}
-/* 卡片仍占满高度（否则底下空一大片），但里面不留无主空白：
-   三步折叠时的空余交给 .qnote 居中说明「下一步会自动展开什么」 */
-#quizPane .rbox{flex:1;min-height:0;overflow-y:auto}
-.qnote{flex:none;display:flex;align-items:center;justify-content:center;text-align:center;
-  font-size:12px;color:var(--fg3);line-height:var(--lh-2);padding:6px 6px 0}
-/* ---------- 答题助手（qbox，三步流） ---------- */
-/* 三步卡按内容量分掉整块高度：空白落进有边框的卡片内部，
-   不再是「一大片黑底中间飘三条」（1180×900 实测原态上 227px / 下 204px 空白）。
-   当前步拿 2.4 份、折叠的两步各 1 份，纵向铺满，卡片高度不随内容多少来回跳。 */
-.qbox{display:flex;flex-direction:column;gap:9px;flex:1;min-height:0}
-.qbox > .qs{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
-.qbox > .qs[data-state="active"]{flex:2.4 1 0}
-.qbox > .qs[data-state="idle"] .qs-h{flex:1}
-.qbox .qs-b{flex:1 1 auto;min-height:0;justify-content:safe center;overflow-y:auto}
-.qbox > .qnote{flex:none}
+#quizPane .rbox{flex:1;min-height:0;display:grid;
+  grid-template-columns:clamp(252px,25%,290px) minmax(0,1fr);
+  gap:14px;padding:0;background:transparent;border:0;border-radius:0;overflow:hidden}
+.qz-rail,.qz-work{background:var(--card);border:1px solid var(--line);border-radius:16px;
+  min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+/* ---------- 左：流程轨 ---------- */
+.qz-rail{padding:14px 12px 12px;gap:12px}
+.qz-rail-hd{flex:none;display:flex;align-items:baseline;justify-content:space-between;padding:0 6px}
+.qz-rail-hd b{font-size:13px;font-weight:600;color:var(--fg)}
+.qz-rail-hd span{font-size:12px;color:var(--fg3)}
+.qz-steps{flex:none;display:flex;flex-direction:column;gap:8px}
+.qz-step{width:100%;text-align:left;display:grid;
+  grid-template-columns:32px minmax(0,1fr) 10px;column-gap:10px;row-gap:0;
+  align-items:center;padding:10px 11px;border:1px solid var(--line);
+  border-radius:12px;background:var(--card2);position:relative;
+  transition:border-color var(--t-1) var(--e-out),background var(--t-1) var(--e-out)}
+.qz-step:hover{background:var(--row);border-color:var(--line-hover)}
+.qz-step .n{grid-column:1;grid-row:1/3;width:32px;height:32px;border-radius:10px;
+  background:var(--row2);color:var(--fg3);font-style:normal;font-size:13px;font-weight:600;
+  display:flex;align-items:center;justify-content:center}
+.qz-step-tx{grid-column:2;grid-row:1/3;min-width:0;display:flex;flex-direction:column;gap:2px}
+.qz-step .qs-t{font-size:13px;font-weight:600;color:var(--fg2);min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qz-step small{font-size:12px;color:var(--fg3);min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qz-chev{grid-column:3;grid-row:1/3;color:var(--fg3);font-size:18px;line-height:1}
+.qz-step .qstat{grid-column:1/4;grid-row:3;margin-top:7px;font-size:12px;color:var(--fg3);
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qz-step .qstat.ok{color:var(--ok)}
+.qz-step .qstat.warn{color:var(--warn)}
+.qz-step .qstat.err{color:var(--err)}
+.qz-step[data-state="active"]{border-color:rgba(47,129,247,.55);background:rgba(47,129,247,.08)}
+.qz-step[data-state="active"] .n{background:var(--info);color:#fff}
+.qz-step[data-state="active"] .qs-t{color:var(--fg)}
+.qz-step[data-state="active"] .qz-chev{color:var(--info)}
+.qz-step[data-state="done"] .n,.qz-step[data-state="kept"] .n{
+  background:rgba(63,185,80,.16);color:var(--ok)}
+.qz-step[data-state="done"] .qs-t,.qz-step[data-state="kept"] .qs-t{color:var(--fg)}
+/* 正在看的这一步（不一定是当前进行到哪一步）给一条左侧蓝条 */
+.qbox[data-view="qs1"] #qs1,.qbox[data-view="qs2"] #qs2,.qbox[data-view="qs3"] #qs3{
+  box-shadow:inset 2px 0 0 var(--info)}
+.qz-rail-ft{flex:1;min-height:0;margin-top:auto;display:flex;flex-direction:column;
+  justify-content:flex-start;gap:8px;padding:12px;background:var(--row);
+  border:1px solid var(--line);border-radius:12px}
+.qz-safe{display:flex;align-items:center;gap:8px}
+.qz-safe i{width:20px;height:20px;border-radius:6px;flex:none;font-style:normal;
+  font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center;
+  background:rgba(210,153,34,.14);color:var(--warn)}
+.qz-safe b{font-size:12px;font-weight:600;color:var(--warn)}
+.qz-rail-ft p{font-size:12px;line-height:var(--lh-1);color:var(--fg3)}
+.qnote{font-size:12px;color:var(--fg3);line-height:var(--lh-2);padding:6px 0 0;
+  border-top:1px solid var(--line)}
+/* ---------- 右：工作区 ---------- */
+.qz-work-hd{flex:none;display:flex;align-items:center;gap:12px;
+  padding:16px 20px 14px;border-bottom:1px solid var(--line)}
+.qz-work-tx{min-width:0;display:flex;flex-direction:column;gap:2px}
+.qz-kicker{font-size:12px;color:var(--info)}
+.qz-work-hd h2{font-size:20px;font-weight:600;line-height:var(--lh-3);color:var(--fg)}
+.qz-acts{margin-left:auto;display:flex;gap:6px;flex:none}
+.qz-work-bd{flex:1;min-height:0;overflow:hidden;padding:16px 20px;
+  display:grid;grid-template-columns:minmax(0,1fr) clamp(200px,26%,256px);gap:16px}
+.qz-main-col{min-width:0;min-height:0;display:flex;flex-direction:column;
+  justify-content:space-between;overflow-y:auto}
+.qz-panel{display:none;flex:0 0 auto;flex-direction:column;gap:12px;min-height:0}
+.qbox[data-view="qs1"] .qz-panel[data-panel="qs1"],
+.qbox[data-view="qs2"] .qz-panel[data-panel="qs2"],
+.qbox[data-view="qs3"] .qz-panel[data-panel="qs3"]{display:flex}
+#p-quiz .qz-panel .qhint{font-size:13px;line-height:var(--lh-2)}
+#p-quiz .qz-panel .qbtn{height:36px;border-radius:9px}
+#p-quiz .qz-panel .qbtn-main{padding:0 20px}
+#p-quiz .qz-panel .qans{min-height:64px}
+/* 右栏：题目全文。空态用 [hidden] 的相邻兄弟切换，不用改 JS */
+.qz-side{min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px;
+  padding:12px;background:var(--row);border:1px solid var(--line);border-radius:12px}
+.qz-side-hd{flex:none;display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.qz-side-hd b{font-size:12px;font-weight:600;color:var(--fg2)}
+.qz-side-hd span{font-size:12px;color:var(--fg3)}
+#p-quiz .qz-side .qpreview{flex:1;min-height:0;max-height:none;margin:0;
+  background:var(--card2);border-radius:8px}
+.qz-src-empty{flex:1;min-height:0;display:none;flex-direction:column;
+  justify-content:center;align-items:flex-start;gap:8px}
+.qz-side .qpreview[hidden] + .qz-src-empty{display:flex}
+.qz-src-empty i{width:38px;height:38px;border-radius:12px;flex:none;
+  display:flex;align-items:center;justify-content:center;
+  background:var(--row2);color:var(--fg2)}
+.qz-src-empty b{font-size:13px;font-weight:600;color:var(--fg2)}
+.qz-src-empty span{font-size:12px;line-height:var(--lh-1);color:var(--fg3)}
+.qz-side-ft{flex:none;padding-top:9px;border-top:1px solid var(--line);
+  font-size:12px;line-height:var(--lh-1);color:var(--fg3)}
+.qz-tipgrid{padding-top:2px;display:grid;gap:8px;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}
+/* 下一步预告：吃掉主列剩余高度，内容居中，不留「一大片什么都没有」 */
+.qz-next{flex:0 1 auto;min-height:112px;max-height:150px;display:flex;flex-direction:column;
+  justify-content:space-between;gap:10px;padding:13px 14px;margin-top:12px;
+  background:var(--row);border:1px solid var(--line);
+  border-left:2px solid var(--info);border-radius:12px}
+/* 第 2 步有答案框，内容本来就满：预告卡收成一行矮条，不再塞进度轨 */
+.qbox[data-view="qs2"] .qz-next{display:flex;min-height:0;max-height:58px;
+  padding:8px 12px;justify-content:center}
+.qbox[data-view="qs2"] .qz-track,
+.qbox[data-view="qs2"] .qz-next-tx span{display:none}
+.qz-next-top{display:flex;align-items:center;gap:12px;min-width:0}
+.qz-next-ico{width:28px;height:28px;border-radius:9px;flex:none;
+  display:flex;align-items:center;justify-content:center;
+  background:rgba(47,129,247,.14);color:var(--info);font-size:16px}
+.qz-next-tx{min-width:0;display:flex;flex-direction:column;gap:3px}
+.qz-next-tx b{font-size:13px;font-weight:600;color:var(--fg)}
+.qz-next-tx span{font-size:12px;line-height:var(--lh-1);color:var(--fg3)}
+.qz-next .qmini{margin-left:auto;flex:none}
+.qz-track{flex:none;display:flex;align-items:center;padding-top:10px;
+  border-top:1px solid var(--line)}
+.qz-track .tz{display:inline-flex;align-items:center;gap:6px;flex:none;
+  font-size:12px;color:var(--fg3);white-space:nowrap}
+.qz-track .tz i{width:16px;height:16px;border-radius:99px;font-style:normal;
+  font-size:10px;font-weight:600;border:1px solid var(--line2);
+  display:flex;align-items:center;justify-content:center}
+.qz-track .tz.on{color:var(--fg)}
+.qz-track .tz.on i{background:var(--info);border-color:var(--info);color:#fff}
+.qz-track .tz.past{color:var(--ok)}
+.qz-track .tz.past i{background:rgba(63,185,80,.16);border-color:var(--ok);color:var(--ok)}
+.qz-track .tl{flex:1;min-width:8px;height:1px;margin:0 10px;background:var(--line2)}
+.qz-tags{flex:none;display:flex;gap:6px;flex-wrap:wrap}
+.qz-tags span{font-size:12px;color:var(--fg2);border:1px solid var(--line2);
+  border-radius:99px;padding:2px 9px}
+.qz-tip{display:flex;flex-direction:column;gap:4px;padding:10px 12px;
+  background:var(--row);border:1px solid var(--line);border-radius:10px}
+.qz-tip b{font-size:12px;font-weight:600;color:var(--fg2)}
+.qz-tip span{font-size:12px;line-height:var(--lh-1);color:var(--fg3)}
+.qz-work-ft{flex:none;display:flex;flex-direction:column;gap:6px;min-height:38px;
+  padding:9px 20px;border-top:1px solid var(--line)}
+#p-quiz .qz-work-ft .qresult{max-height:72px;overflow-y:auto}
+.qz-ft-hint{font-size:12px;color:var(--fg3)}
 .qintro{display:flex;align-items:baseline;gap:9px;font-size:12px;color:var(--fg3)}
 .qintro b{font-size:13px;color:var(--fg);font-weight:500}
-.qs{border:1px solid var(--line);border-radius:10px;background:var(--card2);overflow:hidden}
-.qs-h{display:flex;align-items:center;gap:9px;padding:10px 13px;min-height:42px}
-.qs-h .n{width:20px;height:20px;border-radius:99px;background:var(--row2);color:var(--fg3);
-  font-style:normal;font-size:12px;font-weight:600;display:inline-flex;
-  align-items:center;justify-content:center;flex:none}
-.qs-h .qs-t{font-size:13px;font-weight:500;color:var(--fg2);flex:none}
-/* 折叠态的两步也给一句说明，卡片铺高后不至于只剩一个孤零零的标题 */
-.qs-tip{font-size:12px;color:var(--fg3);min-width:0;overflow:hidden;
-  text-overflow:ellipsis;white-space:nowrap}
-.qs:not([data-state="idle"]) .qs-tip{display:none}
-.qs-h .qstat{margin-left:auto;font-size:12px;color:var(--fg3);min-width:0;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.qs-h .qstat.ok{color:var(--ok)}
-.qs-h .qstat.warn{color:var(--warn)}
-.qs-h .qstat.err{color:var(--err)}
-.qs-h .qs-acts{display:flex;gap:6px;margin-left:8px;flex:none}
-.qs[data-state="active"]{border-color:var(--line2)}
-.qs[data-state="active"] .n{background:rgba(47,129,247,.16);color:var(--info)}
-.qs[data-state="done"] .n,.qs[data-state="kept"] .n{background:rgba(63,185,80,.15);color:var(--ok)}
-.qs[data-state="done"] .qs-t,.qs[data-state="kept"] .qs-t{color:var(--fg)}
-.qs[data-state="idle"] .qs-b{display:none}
-.qs-b{padding:0 13px 12px;display:flex;flex-direction:column;gap:8px}
 .qhint{font-size:12px;color:var(--fg3);line-height:var(--lh-2)}
 .qhint.warn{color:var(--warn)}
 .qhint b{color:var(--fg2);font-weight:500}
@@ -1125,7 +1225,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.28.6</span>
+      <span class="ver" id="verTag" title="版本">v1.28.7</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1368,66 +1468,143 @@ body.setting-page #fdbgFab{display:none}
         </div>
       </div>
 
-      <div class="content">
+      <div class="content qz-content">
         <div class="riskpane" id="quizPane" hidden>
-          <div class="rbox qbox">
-            <div class="qs" id="qs1" data-state="active">
-              <div class="qs-h"><i class="n">1</i><span class="qs-t">抓题并复制</span>
-                <span class="qstat" id="quizGrabStat" aria-live="polite"></span>
-                <span class="qs-acts">
+          <div class="rbox qbox" data-view="qs1">
+            <!-- 左：三步流程轨。状态色直接读：蓝=当前 / 绿=已完成 / 灰=没开始 -->
+            <div class="qz-rail">
+              <div class="qz-rail-hd"><b>答题流程</b><span>3 步 · 不碰提交</span></div>
+              <div class="qz-steps">
+                <button class="qs qz-step" id="qs1" data-state="active" type="button">
+                  <i class="n">1</i>
+                  <span class="qz-step-tx"><span class="qs-t">抓题并复制</span><small>停在题目页，一键抓全部题</small></span>
+                  <span class="qz-chev" aria-hidden="true">›</span>
+                  <span class="qstat" id="quizGrabStat" aria-live="polite"></span>
+                </button>
+                <button class="qs qz-step" id="qs2" data-state="idle" type="button">
+                  <i class="n">2</i>
+                  <span class="qz-step-tx"><span class="qs-t">把答案贴回来</span><small>问 AI，把答案贴回这里</small></span>
+                  <span class="qz-chev" aria-hidden="true">›</span>
+                  <span class="qstat" id="quizFillStat" aria-live="polite"></span>
+                </button>
+                <button class="qs qz-step" id="qs3" data-state="idle" type="button">
+                  <i class="n">3</i>
+                  <span class="qz-step-tx"><span class="qs-t">自己检查后提交</span><small>核对一遍，提交由你点</small></span>
+                  <span class="qz-chev" aria-hidden="true">›</span>
+                </button>
+              </div>
+              <div class="qz-rail-ft">
+                <div class="qz-safe"><i>!</i><b>提交按钮永远由你自己点</b></div>
+                <p>程序只负责抓题、点选项、写填空。填完别急着交，先核对题号和选项。</p>
+                <p>答案格式：<b>1.B 2.ACD 3.对</b>，一行一题，程序按题号填。</p>
+                <div class="qz-tags"><span>不上传</span><span>不提交</span><span>不代答</span></div>
+                <p class="qnote" id="quizNote">点左边任意一步都能切回来看，不会改进度。</p>
+              </div>
+            </div>
+
+            <!-- 右：只显示当前步，内容顶到上面，不再把空白拉进卡片里 -->
+            <div class="qz-work">
+              <header class="qz-work-hd">
+                <div class="qz-work-tx">
+                  <span class="qz-kicker" id="qzKicker">第 1 步 / 共 3 步</span>
+                  <h2 id="qzTitle">抓题并复制</h2>
+                </div>
+                <div class="qs-acts qz-acts">
                   <button class="qmini" id="quizCopyTop" type="button">再复制</button>
                   <button class="qmini" id="quizGrabTop" type="button">重新抓题</button>
                   <button class="qmini" id="quizManualTop" type="button">手动粘</button>
-                </span></div>
-              <div class="qs-b">
-                <p class="qhint">浏览器停在<b>题目页</b>点「抓题并复制」；抓不到就自己选中题目复制，再点「手动粘题目」</p>
-                <div class="qrow">
-                  <button class="qbtn qbtn-main" id="quizGrab">抓题并复制</button>
-                  <button class="qbtn" id="quizManual" type="button">手动粘题目</button>
                 </div>
-              </div>
-            </div>
-            <div class="qs" id="qs2" data-state="idle">
-              <div class="qs-h"><i class="n">2</i><span class="qs-t">把答案贴回来</span>
-                <span class="qs-tip">抓完题会自动展开</span>
-                <span class="qstat" id="quizFillStat" aria-live="polite"></span></div>
-              <div class="qs-b">
-                <p class="qhint">题目已复制到剪贴板。粘给 DeepSeek，它只回「题号+答案」</p>
-                <div class="qrow qrow-wrap">
-                  <button class="qbtn" id="quizDs" type="button">打开 DeepSeek</button>
-                  <button class="qmini" id="quizCopy" type="button">再复制题目</button>
-                </div>
-                <pre class="qpreview" id="quizPreview" hidden></pre>
-                <div class="qlabel-row">
-                  <span class="qlabel">DeepSeek 回的答案<b class="qans-meta" id="quizAnsMeta"></b></span>
-                  <span class="qmini-group">
-                    <button class="qmini" id="quizPaste" type="button">粘贴剪贴板</button>
-                    <button class="qmini" id="quizClear" type="button">清空</button>
-                  </span>
-                </div>
-                <div class="qans-wrap" id="quizAnsWrap">
-                  <textarea class="qans" id="quizAnswers" rows="4"
-                    placeholder="1.B 2.ACD 3.对"></textarea>
+              </header>
+
+              <div class="qz-work-bd">
+                <div class="qz-main-col">
+                <section class="qs-b qz-panel" data-panel="qs1">
+                  <p class="qhint">浏览器停在<b>题目页</b>点「抓题并复制」；抓不到就自己选中题目复制，再点「手动粘题目」。</p>
                   <div class="qrow">
-                    <button class="qbtn qbtn-main" id="quizFill">填入答案</button>
-                    <span class="qkbd"><kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>↵</kbd></span>
+                    <button class="qbtn qbtn-main" id="quizGrab">抓题并复制</button>
+                    <button class="qbtn" id="quizManual" type="button">手动粘题目</button>
+                  </div>
+                  <div class="qz-tipgrid">
+                    <div class="qz-tip"><b>只抓这一页</b><span>一次读完全部题目，不用一题一题复制。</span></div>
+                    <div class="qz-tip"><b>已在剪贴板</b><span>抓完直接粘给 AI，不用再点复制。</span></div>
+                    <div class="qz-tip"><b>答案不落地</b><span>题目只在本机看板里，不上传。</span></div>
+                  </div>
+                </section>
+
+                <section class="qs-b qz-panel" data-panel="qs2">
+                  <p class="qhint">题目已复制到剪贴板。粘给 DeepSeek，它只回「题号+答案」。</p>
+                  <div class="qrow qrow-wrap">
+                    <button class="qbtn" id="quizDs" type="button">打开 DeepSeek</button>
+                    <button class="qmini" id="quizCopy" type="button">再复制题目</button>
+                  </div>
+                  <div class="qlabel-row">
+                    <span class="qlabel">DeepSeek 回的答案<b class="qans-meta" id="quizAnsMeta"></b></span>
+                    <span class="qmini-group">
+                      <button class="qmini" id="quizPaste" type="button">粘贴剪贴板</button>
+                      <button class="qmini" id="quizClear" type="button">清空</button>
+                    </span>
+                  </div>
+                  <div class="qans-wrap" id="quizAnsWrap">
+                    <textarea class="qans" id="quizAnswers" rows="4"
+                      placeholder="1.B 2.ACD 3.对"></textarea>
+                    <div class="qrow">
+                      <button class="qbtn qbtn-main" id="quizFill">填入答案</button>
+                      <span class="qkbd"><kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>↵</kbd></span>
+                    </div>
+                  </div>
+                  <div class="qans-fold" id="quizAnsFold" hidden>
+                    <span id="quizAnsFoldText"></span>
+                    <button class="qmini" id="quizAnsEdit" type="button">展开改</button>
+                  </div>
+                </section>
+
+                <section class="qs-b qz-panel" data-panel="qs3">
+                  <p class="qhint warn">程序只点选项 / 写填空，不碰提交按钮；填空答案格式不一致时要手动改。</p>
+                  <div class="qz-tipgrid">
+                    <div class="qz-tip"><b>核对题号</b><span>看填入结果有没有漏题、错位。</span></div>
+                    <div class="qz-tip"><b>检查填空</b><span>文字答案格式不一致时手动改。</span></div>
+                    <div class="qz-tip"><b>再点提交</b><span>确认无误后，在题目页自己交卷。</span></div>
+                  </div>
+                </section>
+
+                <!-- 下一步预告：把主列剩下的高度变成「待办指引 + 进度轨」，不是无主空白 -->
+                <div class="qz-next">
+                  <div class="qz-next-top">
+                    <span class="qz-next-ico" aria-hidden="true">→</span>
+                    <div class="qz-next-tx">
+                      <b id="qzNextTitle">接着：把答案贴回来</b>
+                      <span id="qzNextDesc">题目已进剪贴板，粘给 DeepSeek，答案贴回第 2 步的输入框。</span>
+                    </div>
+                    <button class="qmini" id="qzNextBtn" type="button">看第 2 步</button>
+                  </div>
+                  <div class="qz-track" aria-hidden="true">
+                    <span class="tz" data-n="1"><i>1</i>抓题</span><span class="tl"></span>
+                    <span class="tz" data-n="2"><i>2</i>问 AI</span><span class="tl"></span>
+                    <span class="tz" data-n="3"><i>3</i>自己交卷</span>
                   </div>
                 </div>
-                <div class="qans-fold" id="quizAnsFold" hidden>
-                  <span id="quizAnsFoldText"></span>
-                  <button class="qmini" id="quizAnsEdit" type="button">展开改</button>
                 </div>
+
+                <!-- 题目全文常驻：抓完题在这一栏就能核对，不用跳回第 2 步 -->
+                <aside class="qz-side">
+                  <div class="qz-side-hd"><b>抓到的题目</b><span>只在本机</span></div>
+                  <pre class="qpreview" id="quizPreview" hidden></pre>
+                  <div class="qz-src-empty">
+                    <i aria-hidden="true">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+                    </i>
+                    <b>还没有题目</b>
+                    <span>点「抓题并复制」，这一页的题目全文会出现在这里。</span>
+                  </div>
+                  <div class="qz-side-ft">抓完题会自动复制到剪贴板，直接粘给 AI 就行。</div>
+                </aside>
+              </div>
+
+              <footer class="qz-work-ft">
                 <ul class="qresult" id="quizResult" hidden aria-live="polite"></ul>
-              </div>
+                <span class="qz-ft-hint" id="qzFootHint">有一步卡住了？点左边的步骤可以随时切回来看。</span>
+              </footer>
             </div>
-            <div class="qs" id="qs3" data-state="idle">
-              <div class="qs-h"><i class="n">3</i><span class="qs-t">自己检查后提交</span>
-                <span class="qs-tip">程序不碰提交按钮，自己核对</span></div>
-              <div class="qs-b">
-                <p class="qhint warn">程序只点选项 / 写填空，不碰提交按钮；填空答案格式不一致时要手动改。</p>
-              </div>
-            </div>
-            <p class="qnote" id="quizNote">抓完题这里会自动展开第 2 步 · 答案贴回来点「填入答案」就行</p>
           </div>
         </div>
         <!-- 空态：浏览器不在题目页时 riskpane 是隐藏的，content 里不能什么都没有 -->
@@ -4379,6 +4556,58 @@ async function openQuizItem(name, btn){
   const setStat = (el, txt, cls)=>{
     el.textContent = txt; el.className = 'qstat' + (cls ? ' ' + cls : '');
   };
+  /* 右侧工作区只显示一步：流程状态一变就自动跟过去；点左侧步骤可临时回看。
+     老版是三张卡一起铺满，填完答案后结果列表还藏在折叠的第 2 步里。 */
+  const paneBox = document.querySelector('#quizPane .qbox');
+  const VIEW_META = {
+    qs1:{k:'第 1 步 / 共 3 步', t:'抓题并复制',   f:'有一步卡住了？点左边的步骤可以随时切回来看。'},
+    qs2:{k:'第 2 步 / 共 3 步', t:'把答案贴回来', f:'答案写「题号+答案」，一行一题；⌘/Ctrl+↵ 也能填入。'},
+    qs3:{k:'第 3 步 / 共 3 步', t:'自己检查后提交', f:'提交按钮永远由你自己点，程序不会碰。'}
+  };
+  const NEXT_META = {
+    qs1:{t:'接着：把答案贴回来', d:'题目已进剪贴板，粘给 DeepSeek，答案贴回第 2 步的输入框。', b:'看第 2 步', to:'qs2'},
+    qs2:{t:'接着：自己核对后提交', d:'点「填入答案」后，回题目页核对题号和选项，提交由你点。', b:'看第 3 步', to:'qs3'},
+    qs3:{t:'这一套就到这儿', d:'确认无误后自己交卷。要刷下一套，回第 1 步重新抓题。', b:'回到第 1 步', to:'qs1'}
+  };
+  const renderQuizView = (id)=>{
+    if (!paneBox) return;
+    const m = VIEW_META[id] || VIEW_META.qs1;
+    const n = NEXT_META[id] || NEXT_META.qs1;
+    paneBox.dataset.view = id;
+    const k = document.getElementById('qzKicker'),
+          t = document.getElementById('qzTitle'),
+          f = document.getElementById('qzFootHint'),
+          nt = document.getElementById('qzNextTitle'),
+          nd = document.getElementById('qzNextDesc'),
+          nb = document.getElementById('qzNextBtn');
+    if (k) k.textContent = m.k;
+    if (t) t.textContent = m.t;
+    if (f) f.textContent = m.f;
+    if (nt) nt.textContent = n.t;
+    if (nd) nd.textContent = n.d;
+    if (nb) nb.textContent = n.b;
+    /* 底部三步进度轨跟着当前视图走：走过的绿、当前蓝、没走的灰 */
+    const cur = Number(String(id).replace(/\D/g, '')) || 1;
+    document.querySelectorAll('.qz-track .tz').forEach((el, i)=>{
+      const num = i + 1;
+      el.className = 'tz' + (num < cur ? ' past' : num === cur ? ' on' : '');
+    });
+  };
+  /* 「下一步」按钮只切视图、不动流程状态，点错了左边步骤一点就回来 */
+  const nextBtn = document.getElementById('qzNextBtn');
+  if (nextBtn) nextBtn.onclick = ()=>{
+    const v = paneBox ? paneBox.dataset.view : 'qs1';
+    renderQuizView((NEXT_META[v] || NEXT_META.qs1).to);
+  };
+  const syncQuizView = ()=>{
+    const st = ['qs1','qs2','qs3'].map(id=>{
+      const e = document.getElementById(id);
+      return {id, s: e ? e.dataset.state : 'idle'};
+    });
+    const act = st.filter(x=>x.s === 'active').pop();
+    const done = st.filter(x=>x.s === 'done' || x.s === 'kept').pop();
+    renderQuizView((act || done || st[0]).id);
+  };
   const setStep = (id, state, title)=>{
     const e = document.getElementById(id);
     if (!e) return;
@@ -4393,7 +4622,9 @@ async function openQuizItem(name, btn){
       const s2 = document.getElementById('qs2');
       note.hidden = !!(s2 && s2.dataset.state !== 'idle');
     }
+    syncQuizView();
   };
+  syncQuizView();   // 首屏就按当前状态定好右侧显示哪一步
   /* ---------- 答案对账 ----------
      只认「题号+分隔符」这种写法（"1.B"、"1、B"、一行挤多题也认），跟
      quiz_core.js 的 parseAnswers 同一套规则。认不出就说认不出，不瞎报缺题。 */
@@ -4624,15 +4855,19 @@ async function openQuizItem(name, btn){
     }
   };
   [manualBtn, $('#quizManualTop')].forEach(b=>{ if (b) b.onclick = doManual; });
-  /* 没抓题也想手动粘答案：点一下第 2 步的标题就展开 */
-  const qs2Head = document.querySelector('#qs2 .qs-h');
-  if (qs2Head){
-    qs2Head.style.cursor = 'pointer';
-    qs2Head.onclick = ()=>{
-      const e = document.getElementById('qs2');
-      if (e && e.dataset.state === 'idle') setStep('qs2', 'active', '把答案贴回来');
+  /* 点左侧步骤：临时切回那一步看。第 2 步还没抓题时点它仍走老入口，
+     直接展开成当前步（不用先抓题也能手工粘答案）。 */
+  ['qs1','qs2','qs3'].forEach(id=>{
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.onclick = ()=>{
+      if (id === 'qs2' && el.dataset.state === 'idle'){
+        setStep('qs2', 'active', '把答案贴回来');
+      }else{
+        renderQuizView(id);
+      }
     };
-  }
+  });
   /* 手动粘贴：把系统剪贴板里的内容直接灌进答案框（省得先点框再按 Cmd+V） */
   if (pasteBtn) pasteBtn.onclick = async ()=>{
     pasteBtn.disabled = true;
@@ -5714,7 +5949,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.28.6';
+const VER = '1.28.7';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
