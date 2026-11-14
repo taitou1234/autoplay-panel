@@ -393,16 +393,18 @@ svg{display:block;flex:none}
 .cnav-fold:hover{color:var(--fg)}
 .cnav-fold .fchev{display:flex;transition:transform .15s}
 .cnav-fold .fnum{margin-left:auto;color:var(--fg3);font-variant-numeric:tabular-nums}
-/* 折叠态：不用刷的课整段压成一行 */
-.cnav.folded .cnav-unneeded{display:none}
-.cnav.folded .cnav-fold:not(.cnav-ufold) .fchev{transform:rotate(90deg)}
-.cnav.ufolded .cnav-unknown-row{display:none}
-.cnav.ufolded .cnav-ufold .fchev{transform:rotate(90deg)}
+/* 折叠箭头：收起时朝右（>），展开时朝下（∨）——以前是反的 */
+.cnav li[hidden]{display:none}
+.cnav-fold .fchev{transition:transform .15s}
+.cnav-fold:not(.closed) .fchev{transform:rotate(90deg)}
 .quiet-toggle{flex:none;display:flex;align-items:center;gap:6px;margin:0 13px 10px;
   padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card2);
   font-size:11.5px;color:var(--fg2)}
 .quiet-toggle:hover{color:var(--fg);border-color:var(--line2)}
 .quiet-toggle b{font-variant-numeric:tabular-nums}
+/* 成绩页左列现在只有「课程·完成度」，静默跳过是任务树的概念：
+   这个按钮跟新加的「已刷完/不用刷」折叠组挤在一起会被当成折叠开关，隐藏掉 */
+#p-grades .quiet-toggle{display:none}
 
 /* ---------- 最近动作 ---------- */
 .he-list{gap:0;padding:4px 13px 10px}
@@ -911,7 +913,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.23.0</span>
+      <span class="ver" id="verTag" title="版本">v1.24.0</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1239,7 +1241,7 @@ body.setting-page #fdbgFab{display:none}
           <ul class="col-body cnav" id="courseNav" tabindex="0" role="list"
               aria-label="课程列表（↑↓ 滚动，PgUp/PgDn 翻页，Home/End 到两端）"></ul>
           <button class="quiet-toggle" id="quietToggle" type="button" aria-expanded="false" hidden>
-            <span>已收起</span><b id="quietCount">0</b>
+            <span>已跳过</span><b id="quietCount">0</b>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
           </button>
         </div>
@@ -2325,6 +2327,63 @@ function playWord(S){
   return v.exists ? '播放中' : '等待中';   /* 老驱动没 play_state 时的兜底 */
 }
 
+/* 「现在正在干什么」的唯一出口：左侧状态卡、主区、置顶小窗都读这里。
+   驱动是单线程，一次只干一件事（刷课 / 讨论 / 做题），所以永远只有一件在跑，
+   谁在干就把主位给谁 —— 不再把刷课钉死在主位、把别的事塞成小字。
+   返回 {who, what, tone, detail, pct, extra}：
+     tone = ok(在跑) / warn(要人处理) / off(没在跑)
+     pct  = -1 表示这档没有进度可看（卡片上进度条收起，高度不变） */
+window.TASK_EXTRA = null;   // 前端短任务（答题抓题/填入）临时占位，几秒后自动失效
+function markTask(who, what, detail){
+  window.TASK_EXTRA = {who: who, what: what, detail: detail || '', until: Date.now() + 30000};
+}
+function clearTask(){ window.TASK_EXTRA = null; }
+function currentTask(S){
+  const s = (S && S.s) || {}, v = s.video || {}, c = s.course || {}, se = s.session || {};
+  const pn = ({chaoxing:'学习通', uooc:'优课', zhihuishu:'智慧树'})[S && S.plat] || (S && S.plat) || '—';
+  const rest = s.rest_until ? Math.max(0, s.rest_until - Date.now()/1000) : 0;
+  const disc = window.DISC_STATE || {};
+  const ex = window.TASK_EXTRA;
+  const exOk = ex && ex.until > Date.now();
+  let who = pn, what = '', tone = 'off', detail = '', pct = -1;
+
+  /* 顺序按「谁更该被看见」：要人动手的 > 正在跑的任务 > 没在跑的空档 */
+  if (s.alert){
+    what = '被拦截'; tone = 'warn';
+    detail = (s.alert.code ? s.alert.code + ' · ' : '') + '要你输验证码';
+  } else if (liveDead()){
+    what = liveStopped() ? '已停止' : '连接中断'; tone = 'off';
+    detail = liveStopped() ? '驱动没在跑' : '状态 15 秒没更新';
+  } else if (s.needs_login){
+    what = '要登录'; tone = 'warn';
+    detail = '刷课已停手，登录后自动续上';
+  } else if (exOk){
+    who = ex.who; what = ex.what; tone = 'ok'; detail = ex.detail || '正在处理';
+  } else if (disc.busy){
+    who = '讨论'; what = '发表中'; tone = 'ok';
+    detail = disc.msg || '正在发帖';
+  } else if (s.paused){
+    /* 自己按的暂停 = 灰（没事）；驱动自己停的（登录失效等）= 橙（要你处理）。
+       驱动每轮把原话写进 pause_reason，手动那档固定是「手动暂停」 */
+    what = '已暂停';
+    tone = (s.pause_reason && s.pause_reason !== '手动暂停') ? 'warn' : 'off';
+    detail = s.pause_reason || '手动暂停';
+  } else if (!s.running){
+    what = '未开始'; tone = 'off';
+    detail = '点「开始刷课」';
+  } else if (rest > 0){
+    what = '休息中'; tone = 'off';
+    detail = '节间歇一口气 · 还剩 ' + (rest >= 60
+      ? Math.ceil(rest/60) + ' 分' : Math.round(rest) + ' 秒');
+  } else {
+    what = playWord(S); tone = (s.play_state === 'playing') ? 'ok' : 'off';
+    if (v.exists && v.d > 0) pct = Math.min(100, Math.round(v.t / v.d * 100));
+    detail = '本次 ' + fmt(se.elapsed_sec || 0);
+  }
+  return {who: who, what: what, tone: tone, detail: detail, pct: pct,
+          plat: pn, section: useful(c.current_section) || '', extra: exOk ? ex : null};
+}
+
 function renderHero(S){
   const s = S.s, c = s.course || {}, v = s.video || {}, se = s.session || {};
   const P = PLATS[S.plat];
@@ -2416,58 +2475,26 @@ function renderHero(S){
     vtEl.title = '';
   }
 
-  /* 侧栏全局状态卡：只反映驱动在干什么（2026-11-14）
-     讨论自动回复是服务端另一条线程，跟驱动无关，不往这张卡里掺。 */
+  /* 侧栏全局状态卡：显示「现在正在干的那一件事」（刷课 / 讨论 / 做题）
+     驱动单线程，一次只跑一件，所以主位永远只有一件 —— 判定统一走 currentTask()，
+     置顶小窗读同一个函数，两处不会再各写一套、互相打架（2026-11-14） */
   try{
     const _bp = $('#bPlat'), _bs = $('#bSt'), _bd = $('#bDot'),
           _bf = $('#bFill'), _bn = $('#bPct'), _bt = $('#bTime'),
           _sep = $('#bSep'), _prog = $('#bProg');
     if (_bp){
-      const _pn = {chaoxing:'学习通', uooc:'优课', zhihuishu:'智慧树'}[S.plat] || S.plat || '—';
-      const _rest = s.rest_until ? Math.max(0, s.rest_until - Date.now()/1000) : 0;
-      let what = '', tone = 'off', pct = -1, detail = '';
-
-      /* 优先级：被拦 > 断连 > 要登录 > 已暂停 > 未开始 > 休息 > 正常播放
-         要登录排在暂停前面：登录失效时驱动会自己按暂停，按暂停先判就看不到真原因 */
-      if (s.alert){
-        what = '被拦截'; tone = 'warn';
-        detail = (s.alert.code ? s.alert.code + ' · ' : '') + '要你输验证码';
-      } else if (liveDead()){
-        what = liveStopped() ? '已停止' : '连接中断'; tone = 'off';
-        detail = liveStopped() ? '驱动没在跑' : '状态 15 秒没更新';
-      } else if (s.needs_login){
-        what = '要登录'; tone = 'warn';
-        detail = '刷课已停手，登录后自动续上';
-      } else if (s.paused){
-        /* 自己按的暂停 = 灰（没事）；驱动自己停的（登录失效等） = 橙（要你处理）。
-           驱动每轮把原话写进 pause_reason，手动那档固定是「手动暂停」 */
-        what = '已暂停';
-        tone = (s.pause_reason && s.pause_reason !== '手动暂停') ? 'warn' : 'off';
-        detail = s.pause_reason || '手动暂停';
-      } else if (!s.running){
-        what = '未开始'; tone = 'off';
-        detail = '点「开始刷课」';
-      } else if (_rest > 0){
-        what = '休息中'; tone = 'off';
-        detail = '节间歇一口气 · 还剩 ' + (_rest >= 60
-          ? Math.ceil(_rest/60) + ' 分' : Math.round(_rest) + ' 秒');
-      } else {
-        what = playWord(S); tone = (PS === 'playing') ? 'ok' : 'off';
-        if (v.exists && d > 0) pct = Math.min(100, Math.round(t/d*100));
-        detail = '本次 ' + fmt(se.elapsed_sec||0);
-      }
-
-      _bp.textContent = _pn;
-      _bs.textContent = what;
-      _bs.className = tone;
-      _bd.className = 'dot' + (tone === 'warn' ? ' warn' : (tone === 'ok' ? '' : ' idle'));
-      /* 进度条只对「刷课正在播」有意义；别的状态留着位置但不显示，卡片高度不跳 */
-      const _showBar = (pct >= 0);
+      const T = currentTask(S);
+      _bp.textContent = T.who;
+      _bs.textContent = T.what;
+      _bs.className = T.tone;
+      _bd.className = 'dot' + (T.tone === 'warn' ? ' warn' : (T.tone === 'ok' ? '' : ' idle'));
+      /* 进度条只在「刷课真在播」时有意义；别的档收起，但占位保留，卡片高度不跳 */
+      const _showBar = (T.pct >= 0);
       _prog.classList.toggle('off', !_showBar);
       _bn.hidden = !_showBar;
       _sep.hidden = !_showBar;
-      if (_showBar){ _bf.style.width = pct + '%'; _bn.textContent = pct + '%'; }
-      _bt.textContent = detail;
+      if (_showBar){ _bf.style.width = T.pct + '%'; _bn.textContent = T.pct + '%'; }
+      _bt.textContent = T.detail;
     }
     /* 侧栏板块行的小状态点：真在播才绿；被拦/等登录/自动停转橙；手动暂停与停止转灰。
        以前只看 running，暂停了还亮绿点，和状态卡打架（2026-11-14 修） */
@@ -2913,9 +2940,9 @@ function navRowEl(x){
   };
   return li;
 }
-/* null = 默认折叠（要刷的课之外都收进「不用刷的课」）；一门要刷的都没有时自动展开 */
-let navFoldOpen = null;
-/* 未扫描的课单独折叠：主列表优先显示有进度/有数据的课，别让“还没扫描”占满屏幕 */
+/* 三个折叠开关默认 null=按内容自动判断；一门要刷的都没有时自动展开 */
+let navDoneOpen = null;    // 已刷完的课
+let navNoNeedOpen = null;  // 不计进度的课
 let navUnknownOpen = null;
 function renderCourseNav(){
   /* 左侧列表标准：默认只显示“现在要处理的”——当前课 + 已扫描有进度的课；
@@ -2935,11 +2962,24 @@ function renderCourseNav(){
   const hasNeed = groups.some(g=>g.rows.some(x=>navScanned(x) && navNeedsBrush(x)));
   const hasRest = groups.some(g=>g.rows.some(x=>navScanned(x) && !navNeedsBrush(x)));
   const hasUnknown = groups.some(g=>g.rows.some(x=>!navScanned(x)));
-  const open = navFoldOpen === null ? !hasNeed : !!navFoldOpen;
-  /* 没有一门“要刷”的课时自动展开未扫描；只要有要刷的，未扫描默认收起 */
-  const uopen = navUnknownOpen === null ? (!hasNeed && !hasRest) : !!navUnknownOpen;
-  ul.classList.toggle('folded', !open);
-  ul.classList.toggle('ufolded', hasUnknown && !uopen);
+  /* 一门要刷的都没有时，其它分组默认展开，别让整屏只剩一行折叠标题 */
+  const autoOpen = !hasNeed;
+  const openDone   = navDoneOpen   === null ? autoOpen : !!navDoneOpen;
+  const openSkip   = navNoNeedOpen === null ? autoOpen : !!navNoNeedOpen;
+  const openUnk    = navUnknownOpen === null ? (!hasNeed && !hasRest) : !!navUnknownOpen;
+  ul.classList.remove('folded','ufolded');
+  /* 折叠行：标题 + 门数 + 展开状态。点击只改自己的开关，不影响另外两组 */
+  const foldHead = (label, n, open, title, toggle)=>{
+    const fh = document.createElement('li');
+    fh.className = 'cnav-fold' + (open ? '' : ' closed');
+    fh.innerHTML = '<span class="fchev">' + svgOf('next', 12) + '</span>'
+      + '<span class="fname"></span><span class="fnum"></span>';
+    fh.querySelector('.fname').textContent = label;
+    fh.querySelector('.fnum').textContent = n + ' 门';
+    fh.title = title + '；点一下' + (open ? '收起' : '展开');
+    fh.onclick = ()=>{ toggle(!open); ul.dataset.sig = ''; renderCourseNav(); };
+    return fh;
+  };
   groups.forEach(g=>{
     const hd = document.createElement('li');
     hd.className = 'cnav-grp';
@@ -2960,6 +3000,16 @@ function renderCourseNav(){
     const unknown = g.rows.filter(x=>!navScanned(x));
     const need = scanned.filter(navNeedsBrush);
     const rest = scanned.filter(x=>!navNeedsBrush(x));
+    /* 「不用刷」原来把两类课混在一个折叠里，含义完全不同：
+       已刷完 = 这门刷到 100% 了（成绩上有分）；不用刷 = 压根没有任务点（不计进度）。
+       放一起会让人以为「100% 那门也不用管」，所以拆成两组 */
+    const isDone = x=>{
+      if (x.ptCounted === true) return (x.ptPct || 0) >= 100;
+      if (x.total) return (x.done || 0) >= x.total;
+      return false;   // 没任务点又没节数 → 属于「不用刷」
+    };
+    const doneRows = rest.filter(isDone);
+    const skipRows = rest.filter(x=>!isDone(x));
     /* 主列表：当前课最前，然后是有进度的课，最后才是 0% 的已扫描课。
        未扫描的课不混进来，单独折叠到“未扫描的课”。 */
     need.sort((a, b)=>{
@@ -2972,41 +3022,33 @@ function renderCourseNav(){
       return 0;
     });
     need.forEach(x=>ul.appendChild(navRowEl(x)));
-    if (rest.length){
-      const fh = document.createElement('li');
-      fh.className = 'cnav-fold';
-      fh.innerHTML = '<span class="fchev">' + svgOf('next', 12) + '</span>'
-        + '<span class="fname">不用刷的课</span><span class="fnum"></span>';
-      fh.querySelector('.fnum').textContent = rest.length + ' 门';
-      fh.title = '不计进度 / 已刷满的课；点一下' + (open ? '收起' : '展开');
-      fh.onclick = ()=>{
-        navFoldOpen = !open;
-        ul.dataset.sig = '';
-        renderCourseNav();
-      };
-      ul.appendChild(fh);
-      rest.forEach(x=>{
+    if (doneRows.length){
+      ul.appendChild(foldHead('已刷完的课', doneRows.length, openDone,
+        '进度已到 100%，不会再安排刷', v=>{ navDoneOpen = v; }));
+      doneRows.forEach(x=>{
+        const li = navRowEl(x);
+        li.classList.add('cnav-done-row');
+        li.hidden = !openDone;
+        ul.appendChild(li);
+      });
+    }
+    if (skipRows.length){
+      ul.appendChild(foldHead('不用刷的课', skipRows.length, openSkip,
+        '没有任务点 / 不计进度，刷不到分数', v=>{ navNoNeedOpen = v; }));
+      skipRows.forEach(x=>{
         const li = navRowEl(x);
         li.classList.add('cnav-unneeded');
+        li.hidden = !openSkip;
         ul.appendChild(li);
       });
     }
     if (unknown.length){
-      const uh = document.createElement('li');
-      uh.className = 'cnav-fold cnav-ufold';
-      uh.innerHTML = '<span class="fchev">' + svgOf('next', 12) + '</span>'
-        + '<span class="fname">未扫描的课</span><span class="fnum"></span>';
-      uh.querySelector('.fnum').textContent = unknown.length + ' 门';
-      uh.title = '还没有任务点/节数数据；点一下' + (uopen ? '收起' : '展开');
-      uh.onclick = ()=>{
-        navUnknownOpen = !uopen;
-        ul.dataset.sig = '';
-        renderCourseNav();
-      };
-      ul.appendChild(uh);
+      ul.appendChild(foldHead('未扫描的课', unknown.length, openUnk,
+        '还没有任务点/节数数据', v=>{ navUnknownOpen = v; }));
       unknown.forEach(x=>{
         const li = navRowEl(x);
         li.classList.add('cnav-unknown-row');
+        li.hidden = !openUnk;
         ul.appendChild(li);
       });
     }
@@ -4174,6 +4216,9 @@ async function openQuizItem(name, btn){
     grabBtn.disabled = true;
     if (grabTop) grabTop.disabled = true;
     setStat(grabStat, '正在抓题…');
+    /* 让左侧状态卡和小窗也报「做题」：驱动这时没在刷课，
+       不标的话卡片会一直写「等待中」，看不出人在答题（2026-11-14） */
+    markTask('做题', '抓题中', '正在从题目页读题');
     preview.textContent = '';      // 先清空：否则内容没变时会以为抓的还是上一套
     preview.hidden = true;
     // 页面卡住时前端会安静等好几秒，看着像死机 —— 3 秒后给一句「还在抓」。
@@ -4234,6 +4279,7 @@ async function openQuizItem(name, btn){
       setStat(grabStat, errText(e), 'err');
     }finally{
       clearTimeout(slow);
+      clearTask();
       grabBtn.disabled = false;
       if (grabTop) grabTop.disabled = false;
     }
@@ -4390,6 +4436,7 @@ async function openQuizItem(name, btn){
     if (!answers){ setStat(fillStat, '先粘答案再点', 'err'); return; }
     fillBtn.disabled = true;
     setStat(fillStat, '正在填入…');
+    markTask('做题', '填入中', '正在把答案填进题目页');
     result.hidden = true;
     try{
       const r = await fetchT('/quiz/fill', {method:'POST',
@@ -4435,6 +4482,7 @@ async function openQuizItem(name, btn){
     }catch(e){
       setStat(fillStat, errText(e), 'err');
     }finally{
+      clearTask();
       fillBtn.disabled = false;
     }
   };
@@ -4899,6 +4947,9 @@ async function openQuizItem(name, btn){
         renderCourses();
       }
       setRun(s.busy);
+      /* 只把「在不在发帖」交给状态卡；卡片和小窗都由 renderHero / pipTick 统一画，
+         这里不直接改 DOM —— 以前两处抢同一块，谁后跑谁赢，会闪（2026-11-14） */
+      window.DISC_STATE = {busy: !!s.busy, phase: s.phase || '', msg: s.msg || ''};
       if (prevSrv && !s.busy) loadRuns();      // 一轮跑完自动刷流水
       prevSrv = !!s.busy;
       if (hist){
@@ -5358,7 +5409,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.23.0';
+const VER = '1.24.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5538,21 +5589,16 @@ function pipTick(){
   const P = PLATS[cur], S = V;
   const v = S.s.video || {t: 0, d: 0, exists: false, rate: 1};
   const c = S.s.course || {};
-  /* 小窗配色只认状态，不认平台：正常播放=绿，暂停/要登录=黄，停止/等待=灰，被平台拦截=红 */
-  const dot = byId('p-dot'); if (dot) dot.style.background = C.ok;
-  /* 被平台拦下来（超星 9010 / 学习状态异常）必须在小窗里一眼看见：标题换掉、点变红、
-     最后一行给出"要你干什么"。这条以前漏了 —— 小窗只显示播放状态，拦截时还是绿的"播放中"。 */
-  const al = S.s.alert;
-  const alText = al ? ((al.code ? (al.code + ' ') : '') + '要你输验证码') : '';
+  /* 和左侧状态卡读同一个函数：谁在干就显示谁。以前小窗只认刷课，
+     讨论发帖时还写着「播放中」，和卡片对不上（2026-11-14） */
+  const T = currentTask(S);
+  const doingBrush = (T.who === T.plat);      // 主位是不是刷课
+  const col = T.tone === 'warn' ? C.err : (T.tone === 'ok' ? C.ok : C.faint);
+  const dot = byId('p-dot'); if (dot) dot.style.background = col;
   const st = byId('p-state');
   if (st){
-    const live = S.s.play_state === 'playing';
-    st.textContent = al ? ('⛔ ' + alText) : playWord(S);
-    const col = al ? C.err
-      : (S.s.needs_login ? C.warn
-      : (S.s.paused ? C.warn : (live ? C.ok : C.faint)));
+    st.textContent = T.who + ' · ' + T.what;
     st.style.color = col;
-    if (dot) dot.style.background = col;
   }
   const pb2 = byId('p-pause');
   if (pb2){
@@ -5563,18 +5609,28 @@ function pipTick(){
   if (sb2) sb2.disabled = !S.s.running && !S.s.paused;
   const f = byId('p-fill');
   if (f){
-    f.style.width = (v.d > 0 ? Math.min(100, v.t / v.d * 100) : 0) + '%';
-    f.style.background = (v.exists && !v.ended && !S.s.paused) ? C.ok : C.faint;
+    f.style.width = (T.pct >= 0 ? T.pct : 0) + '%';
+    f.style.background = T.tone === 'ok' ? C.ok : C.faint;
   }
-  const n = byId('p-name'); if (n) n.textContent = useful(c.current_section) || '—';
-  const t = byId('p-time'); if (t) t.textContent = fmt(v.t) + ' / ' + fmt(v.d);
-  const r = byId('p-rate'); if (r) r.textContent = (v.exists ? ((v.rate||1)+'x') : '') + ' · ' + P.name;
+  /* 第二行：刷课给当前节，其它任务给这一步在干什么 */
+  const n = byId('p-name');
+  if (n) n.textContent = doingBrush ? (useful(c.current_section) || '—') : (T.detail || '—');
+  /* 时间和倍速只在「真在播」时有意义：暂停/拦截时留着 5:00/15:00 会像还在跑 */
+  const showVideo = doingBrush && T.pct >= 0;
+  const t = byId('p-time');
+  if (t) t.textContent = showVideo ? (fmt(v.t) + ' / ' + fmt(v.d)) : '';
+  const r = byId('p-rate');
+  if (r) r.textContent = showVideo ? ((v.exists ? ((v.rate||1)+'x') : '') + ' · ' + P.name) : '';
   const ch = byId('p-chap');
-  if (ch) ch.textContent = c.chapters_total ? ((c.overall_pct||0)+'% · 第 '+c.current_chapter+'/'+c.chapters_total+' 章') : '';
+  if (ch) ch.textContent = doingBrush
+    ? (c.chapters_total ? ((c.overall_pct||0)+'% · 第 '+c.current_chapter+'/'+c.chapters_total+' 章') : '')
+    : T.what;
   const l = byId('p-last');
-  if (l) l.textContent = al ? '已停手 · 切到浏览器输验证码'
-    : (S.s.paused ? (S.s.pause_reason || '已暂停') : (S.s.last_action || '—'));
+  if (l) l.textContent = S.s.alert ? '已停手 · 切到浏览器输验证码'
+    : (doingBrush ? (S.s.paused ? (S.s.pause_reason || '已暂停') : (S.s.last_action || '—'))
+                  : ('刷课：' + playWord(S)));
   /* 拦截时整窗加一圈红内边，缩到很小也能注意到 */
+  const al = S.s.alert;
   if (d.body) d.body.style.boxShadow = al ? ('inset 0 0 0 2px ' + C.err) : 'none';
 }
 async function toggleMini(){
