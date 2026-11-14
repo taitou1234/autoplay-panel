@@ -432,9 +432,21 @@ def read_rows(port, course_id):
 
 
 def read_course(port, course_id):
-    rows = read_rows(port, course_id)
-    d = parse(rows)
+    # 成绩页是 Angular 异步渲染，没加载完时 tr 是空的 —— 空行 parse 出来
+    # 会变成 total=0/items=[] 的假「0 分课」（2026-11-14 审计实测）。
+    # 读到空就重试，最多 3 次；仍为空就打 read_empty 标记，
+    # 上游 all_courses 不缓存它、grades_stat 不统计它。
+    import time as _t
+    d = {"items": [], "total": 0, "by_name": {}}
+    for _try in range(3):
+        rows = read_rows(port, course_id)
+        d = parse(rows)
+        if d["items"]:
+            break
+        if _try < 2:
+            _t.sleep(5)
     d["course_id"] = str(course_id)
+    d["read_empty"] = not d["items"]
     return d
 
 
@@ -514,11 +526,13 @@ def all_courses(port=None, ids=None, max_age=None):
         hist_write(hist)
         # 空结果不进缓存：课程列表没加载出来时 ids 会是空的，
         # 那种「0 门课」要是被缓存住，后面十五分钟都会显示没课可发。
-        if out:
+        # 单课读空（read_empty）同理：假 0 分课不进缓存，下次照旧真读。
+        cacheable = [r for r in out if not r.get("read_empty")]
+        if cacheable:
             with _CACHE_LOCK:
                 now = time.time()
                 _CACHE[key] = {"ts": now, "read_at": now,
-                               "rows": copy.deepcopy(out), "advanced": False}
+                               "rows": copy.deepcopy(cacheable), "advanced": False}
         return out
     finally:
         if back.startswith("http"):

@@ -117,6 +117,7 @@ def build(courses, tasks=None, overrides=None, generated_at=None,
     buckets = {}
     seen_course = set()
     dropped_courses = 0
+    read_empty_courses = 0
     source_items = 0
     unique_items = 0
     dropped_items = 0
@@ -127,6 +128,11 @@ def build(courses, tasks=None, overrides=None, generated_at=None,
         row = row or {}
         cid = str(row.get("course_id") or "").strip()
         if not cid:
+            continue
+        # 成绩页没读出来（read_empty，grades.read_course 重试 3 次仍为空）：
+        # total=0/items=[] 是假 0 分课，不进统计，只留痕。
+        if row.get("read_empty"):
+            read_empty_courses += 1
             continue
         plat, psrc = platform_of(cid, gmap, ov)
         ckey = (plat, cid)
@@ -220,6 +226,7 @@ def build(courses, tasks=None, overrides=None, generated_at=None,
             "source_courses": len(rows),
             "unique_courses": course_count,
             "dropped_courses": dropped_courses,
+            "read_empty_courses": read_empty_courses,
             "source_items": source_items,
             "unique_items": unique_items,
             "dropped_items": dropped_items,

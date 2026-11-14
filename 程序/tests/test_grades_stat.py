@@ -179,6 +179,17 @@ def main():
     ck(st7["totals"]["course_count"] == 3, "挪平台不丢课")
     ck(st7["totals"] == st["totals"], "挪平台不改分数口径")
 
+    # --- 读空的课不进统计、不污染小计（2026-11-14 审计补）---
+    bad = course("9999", "页面没加载完的课", 0.0, [])
+    bad["read_empty"] = True
+    st8 = G.build(rows + [bad], tasks)
+    ck(st8["totals"]["course_count"] == 3, "read_empty 的课不计入课程数")
+    ck(st8["totals"]["total_sum"] == st["totals"]["total_sum"],
+       "read_empty 的假 0 分不进合计")
+    ck(st8["audit"]["read_empty_courses"] == 1, "audit 里留痕读空课数")
+    ck(not any(c["course_id"] == "9999" for p in st8["platforms"]
+               for c in p["courses"]), "read_empty 的课不出现在课程明细")
+
     print("test_grades_stat: %d passed, %d failed" % (PASS, FAIL))
     return 1 if FAIL else 0
 

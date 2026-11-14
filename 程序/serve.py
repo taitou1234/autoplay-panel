@@ -1922,6 +1922,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
             try:
                 import grades
+                import discuss
                 q = urllib.parse.parse_qs(parsed.query)
                 ids = [x.strip() for x in (q.get("ids") or [""])[0].split(",") if x.strip()]
                 try:
@@ -1930,7 +1931,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     max_age = None
                 age0 = grades.cache_age(ids or None)
                 reused = bool(max_age and age0 is not None and age0 <= max_age)
-                res = grades.all_courses(_cdp_port(), ids=ids or None, max_age=max_age)
+                # 真读会逐课导航标签页到 #/result，驱动不认识这页会重连循环、
+                # 还可能把当前小节标进 failures 永久跳过（2026-11-14 审计）。
+                # 缓存命中不导航，就不必暂停。prev=="paused" 说明讨论循环
+                # 自己停的，这里别抢着 resume。
+                prev = "" if reused else discuss.pause_driver()
+                try:
+                    res = grades.all_courses(_cdp_port(), ids=ids or None, max_age=max_age)
+                finally:
+                    if prev == "running":
+                        discuss.resume_control()
+                # 重读出的全量成绩同步落快照，成绩统计板块跟第4步看同一份数
+                # （以前只有 /grades/refresh 落，第4步重读完统计还是旧数字）。
+                if not reused and not ids and res:
+                    import grades_stat
+                    grades_stat.snapshot_save(res, cached_at=time.strftime(
+                        "%Y-%m-%d %H:%M:%S"))
                 age = grades.cache_age(ids or None)
                 return self._json({"ok": True, "courses": res,
                                    "cached_age": (int(age) if age is not None else None),
@@ -1970,7 +1986,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 import grades
                 import grades_stat
-                res = grades.all_courses(_cdp_port(), ids=None, max_age=0)
+                import discuss
+                # 真读约 15 秒/门，标签页会被导航走 —— 不暂停驱动会被它
+                # 重连循环打扰，最坏把正在刷的小节标成失败跳过（2026-11-14 审计）。
+                prev = discuss.pause_driver()
+                try:
+                    res = grades.all_courses(_cdp_port(), ids=None, max_age=0)
+                finally:
+                    if prev == "running":
+                        discuss.resume_control()
                 now = time.strftime("%Y-%m-%d %H:%M:%S")
                 grades_stat.snapshot_save(res, cached_at=now)
                 tasks = {}
