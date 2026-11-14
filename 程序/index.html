@@ -759,6 +759,87 @@ svg{display:block;flex:none}
   font-size:11px;color:var(--fg3);line-height:1.65}
 .gaudit b{color:var(--fg2);font-weight:500}
 .gaudit .bad{color:var(--warn)}
+/* ---------- 作业截止倒计时（2026-11-14 新增板块） ----------
+   颜色只承担状态：灰=没设截止 / 橙=24 小时内 / 红=2 小时内或已截止。
+   倒计时字用等宽数字（tabular-nums），秒级跳动时不会左右抖。 */
+/* 焦点卡统计里的数字：0 保持灰，非 0 才染色（24 小时内橙 / 已截止红） */
+.focus-meta b.warn{color:var(--warn)}
+.focus-meta b.err{color:var(--err)}
+.hw-list{display:flex;flex-direction:column;gap:7px}
+.hw-grp{flex:none;display:flex;align-items:center;gap:6px;padding:9px 2px 2px;
+  font-size:11.5px;color:var(--fg3)}
+.hw-grp:first-child{padding-top:0}
+.hw-grp i{width:5px;height:5px;border-radius:99px;background:#4a4f5c;flex:none}
+.hw-grp .n{margin-left:auto;font-variant-numeric:tabular-nums}
+.hw-grp.warn i{background:var(--warn)}
+.hw-grp.warn{color:var(--warn)}
+.hw-grp.err i{background:var(--err)}
+.hw-grp.err{color:var(--err)}
+.hw-row{flex:none;display:flex;align-items:center;gap:10px;padding:8px 10px;
+  border:1px solid var(--line);border-radius:10px;background:var(--card2);
+  cursor:pointer;text-align:left;width:100%;
+  transition:border-color var(--t-1) var(--e-out),background var(--t-1) var(--e-out)}
+.hw-row:hover{border-color:var(--line2)}
+.hw-row.sel{border-color:var(--blue);background:rgba(47,107,255,.07)}
+.hw-row.soon{border-color:rgba(210,153,34,.36);background:rgba(210,153,34,.055)}
+.hw-row.soon:hover{border-color:rgba(210,153,34,.55)}
+.hw-row.urgent{border-color:rgba(248,81,73,.42);background:rgba(248,81,73,.065)}
+.hw-row.urgent:hover{border-color:rgba(248,81,73,.6)}
+.hw-row.over{opacity:.62}
+.hw-ico{width:34px;height:34px;flex:none;border-radius:10px;display:flex;align-items:center;
+  justify-content:center;background:var(--row);border:1px solid var(--line2);
+  color:var(--pc,var(--fg2))}
+.hw-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.hw-n{font-size:12.5px;font-weight:500;color:var(--fg);line-height:1.35;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hw-row.over .hw-n{color:var(--fg2)}
+.hw-meta{font-size:11px;color:var(--fg3);line-height:1.35;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hw-right{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:2px;
+  min-width:78px;text-align:right}
+.hw-cd{font-size:13px;font-weight:600;line-height:1.2;letter-spacing:-.2px;
+  font-variant-numeric:tabular-nums;color:var(--fg2)}
+.hw-cd.none{font-weight:400;font-size:11.5px;color:var(--fg3)}
+.hw-row.soon .hw-cd{color:var(--warn)}
+.hw-row.urgent .hw-cd{color:var(--err)}
+.hw-row.over .hw-cd{color:var(--err);text-decoration:line-through;
+  text-decoration-thickness:1px;text-decoration-color:rgba(248,81,73,.6)}
+.hw-due{font-size:10.5px;color:var(--fg3);font-variant-numeric:tabular-nums}
+/* 右列：单项详情 + 设置 */
+.hw-dt{display:flex;flex-direction:column;gap:10px;padding:2px 2px 4px}
+.hw-dt-hd{display:flex;flex-direction:column;gap:3px;padding-bottom:9px;
+  border-bottom:1px solid var(--line)}
+.hw-dt-hd b{font-size:13.5px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+.hw-dt-hd span{font-size:11.5px;color:var(--fg3);overflow-wrap:anywhere}
+.hw-kv{display:flex;align-items:baseline;gap:8px;font-size:11.5px}
+.hw-kv .k{flex:none;width:36px;color:var(--fg3)}
+.hw-kv .v{flex:1;min-width:0;color:var(--fg2);overflow-wrap:anywhere}
+.hw-kv .v.hot{color:var(--warn);font-variant-numeric:tabular-nums}
+.hw-kv .v.cold{color:var(--err);font-variant-numeric:tabular-nums}
+.hw-lb{font-size:11px;color:var(--fg3);margin-top:2px}
+.hw-in{width:100%;height:32px;padding:0 9px;border-radius:8px;border:1px solid var(--line2);
+  background:var(--row);color:var(--fg);font-size:12.5px;outline:none;
+  font-variant-numeric:tabular-nums;transition:border-color var(--t-1) var(--e-out)}
+.hw-in:hover{border-color:var(--line-hover)}
+.hw-in:focus{border-color:var(--info)}
+html[data-theme="light"] .hw-in{background:#fff}
+.hw-quick{display:flex;gap:6px;flex-wrap:wrap}
+.hw-quick button{height:25px;padding:0 9px;border-radius:7px;border:1px solid var(--line2);
+  font-size:11.5px;color:var(--fg2);
+  transition:color var(--t-1) var(--e-out),border-color var(--t-1) var(--e-out)}
+.hw-quick button:hover{color:var(--fg);border-color:var(--line-hover)}
+.hw-acts{display:flex;align-items:center;gap:10px;margin-top:2px}
+.hw-acts .cta{flex:1}
+.hw-clear{font-size:11.5px;color:var(--fg3);flex:none}
+.hw-clear:hover{color:var(--err)}
+.hw-tip{font-size:11px;color:var(--fg3);line-height:1.6;padding-top:2px}
+.hw-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:8px;flex:1;min-height:140px;text-align:center;padding:16px}
+.hw-empty b{font-size:12.5px;font-weight:500;color:var(--fg2)}
+.hw-empty span{font-size:11.5px;color:var(--fg3);line-height:1.65;max-width:250px}
+/* 作业名可能很长（「2026-2027-1 中华民族共同体概论」），焦点卡里只留一行给倒计时 */
+#hwHeroT .u{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
 /* 正在发这一条 / 手动单题 */
 .cur{flex:none;border-top:1px solid var(--line);background:rgba(47,107,255,.045);
   padding:10px 13px 11px;display:flex;flex-direction:column;gap:7px}
@@ -985,7 +1066,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.26.3</span>
+      <span class="ver" id="verTag" title="版本">v1.27.0</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1014,6 +1095,11 @@ body.setting-page #fdbgFab{display:none}
         <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2.6" y="2.6" width="10.8" height="10.8" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.6 8.2l1.9 1.9 3.1-3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span class="lbl">答题</span>
         <span class="badge bn warn" id="bNQuiz" hidden></span>
+      </button>
+      <button class="nav-i brow" data-board="hw" type="button">
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="5.7" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.9v3.3l2.2 1.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span class="lbl">作业</span>
+        <span class="badge bn warn" id="bNHw" hidden></span>
       </button>
       <button class="nav-i brow" data-board="grades" type="button">
         <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.4 13.3h11.2M4.3 10.7V6.9M7.5 10.7V3.4M10.7 10.7V8.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -1283,6 +1369,45 @@ body.setting-page #fdbgFab{display:none}
             </div>
             <p class="qnote" id="quizNote">抓完题这里会自动展开第 2 步 · 答案贴回来点「填入答案」就行</p>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---- 板块 4：作业倒计时 ---- -->
+    <section class="panel" id="p-hw" hidden>
+      <header class="main-hd">
+        <h1>作业</h1>
+        <span class="sub">测验 / 作业 · 截止时间自己设，临期会亮起来</span>
+        <div class="right">
+          <button class="btn ghost" id="btnHwReload" type="button">刷新列表</button>
+        </div>
+      </header>
+      <div class="focus">
+        <div class="focus-main">
+          <div class="focus-k">全部作业 · <span class="fk-c" id="hwMeta">—</span></div>
+          <div class="focus-t" id="hwHeroT"><b class="big" id="hwBig">—</b><span class="u" id="hwBigU">—</span></div>
+          <div class="focus-s" id="hwHeroS">—</div>
+          <div class="focus-meta">
+            <span>24 小时内 <b id="hwMS">0</b></span>
+            <span>已截止 <b id="hwMO">0</b></span>
+            <span>未设截止 <b id="hwMN">0</b></span>
+          </div>
+        </div>
+        <div class="focus-acts" style="align-items:flex-end">
+          <span class="focus-k">最邻近的截止</span>
+          <b id="hwNearAbs" style="font-size:15px;font-weight:600;font-variant-numeric:tabular-nums">—</b>
+          <span class="dim2 sm" id="hwNearWk">—</span>
+        </div>
+      </div>
+      <div class="content">
+        <div class="col" style="flex:1.4">
+          <div class="col-hd"><b>作业清单</b><span class="r num" id="hwListMeta"></span></div>
+          <div class="col-body" id="hwList"></div>
+          <div class="col-foot" id="hwFoot">—</div>
+        </div>
+        <div class="col" style="flex:0 0 clamp(272px,26%,330px)">
+          <div class="col-hd"><b>截止时间</b><span class="r" id="hwSelMeta"></span></div>
+          <div class="col-body" id="hwPane"></div>
         </div>
       </div>
     </section>
@@ -3990,6 +4115,7 @@ function setDT(t){
   /* 切进讨论页就刷一次执行流水（渲染函数在讨论那段的闭包里，用事件解耦） */
   if (t === 'discuss') document.dispatchEvent(new CustomEvent('discuss:open'));
   if (t === 'grades') document.dispatchEvent(new CustomEvent('grades:open'));
+  if (t === 'hw') document.dispatchEvent(new CustomEvent('hw:open'));
   if (t === 'notify') openNotify();
   if (t === 'pref') loadSett();
   const pid = syncBoard(t);
@@ -4006,7 +4132,7 @@ var lastWorkTab = 'courses';
 const WORK_TABS = ['courses'];
 function boardOf(t){
   return t === 'discuss' ? 'discuss' : t === 'quiz' ? 'quiz'
-    : t === 'grades' ? 'grades' : 'work';
+    : t === 'grades' ? 'grades' : t === 'hw' ? 'hw' : 'work';
 }
 /* 切板块的入场动画：移除 class → 强制重排 → 重新加，CSS 动画才会每次重播。
    GitHub 上重启 CSS animation 的通用做法（void el.offsetWidth），
@@ -4031,7 +4157,8 @@ function syncBoard(t){
   document.body.classList.toggle('setting-page', isPage);
   /* 设置页是整屏层，此时主区所有 panel 都收起 */
   const _pid = isLogs ? 'p-logs' : isNotify ? 'nDlg' : isPref ? 'sDlg'
-    : ({work:'p-work', discuss:'p-discuss', quiz:'p-quiz', grades:'p-grades'})[b];
+    : ({work:'p-work', discuss:'p-discuss', quiz:'p-quiz', grades:'p-grades',
+        hw:'p-hw'})[b];
   document.querySelectorAll('.main > .panel').forEach(p=>{
     p.hidden = isPage || (p.id !== _pid);
   });
@@ -5489,7 +5616,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.26.3';
+const VER = '1.27.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -6179,6 +6306,455 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
   document.addEventListener('grades:open', () => load());
 })();
 
+/* ---------- 作业截止倒计时板块（2026-11-14 新增） ----------
+   数据两半，必须分开存：
+   1) 作业清单 = tasks.json 里 state==='manual' 的项（驱动把测验/作业标成 manual，
+      整份文件每轮都会被重写）；
+   2) 截止时间 = /hw/deadlines（后端独立文件 hw_deadlines.json，驱动碰不到）。
+   离线双击（MODE!=='live'）或后端是旧版（404 / 连不上）时，截止时间落 localStorage，
+   清单用内置演示项 —— 断网也有东西看，不会给一片空白。
+   倒计时每 15 秒只改文本；只有「档位」变了（比如 24h 内 → 已截止）才重建列表，
+   否则用户正在右列填的 input 会被动到。 */
+(function(){
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const LS_KEY = 'hwDue.v1';
+  const SOON = 24 * 3600e3, URGENT = 2 * 3600e3;
+  const WK = ['周日','周一','周二','周三','周四','周五','周六'];
+
+  let ITEMS = [];        // [{id,name,course,platform,color,due(ms|0),dueRaw,orphan}]
+  let SEL = '';
+  let loaded = false, loading = false, saving = false;
+  let DUE_SRC = 'local'; // 'server' | 'local'
+
+  const pad = n => (n < 10 ? '0' : '') + n;
+
+  function parseDue(s){
+    /* datetime-local 的值（2026-11-20T23:59）必须按**本地时间**解析：
+       直接 new Date('2026-11-20T23:59') 在部分浏览器里当 UTC，差 8 小时。 */
+    const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+    if (!m) return 0;
+    const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], 0, 0).getTime();
+    return isFinite(t) ? t : 0;
+  }
+  function toLocal(ts){
+    const d = new Date(ts);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+         + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function fmtIn(s){                    // 2026-11-20T23:59 → 11-20 23:59
+    const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+    return m ? (m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5]) : '—';
+  }
+  /* 精确到天/小时/分钟：有天就不再报分钟后（2天3小时），有天有零头才补（2天3小时20分） */
+  function leftText(ms){
+    if (ms <= 0) return '已截止';
+    const min = Math.floor(ms / 60000);
+    if (min < 1) return '不到 1 分钟';
+    const d = Math.floor(min / 1440), h = Math.floor(min % 1440 / 60), mm = min % 60;
+    if (d > 0) return d + '天' + (h > 0 ? h + '小时' : '');
+    if (h > 0) return h + '小时' + (mm > 0 ? mm + '分' : '');
+    return mm + '分钟';
+  }
+  function level(ms){
+    if (!ms) return 'none';
+    if (ms <= 0) return 'over';
+    if (ms <= URGENT) return 'urgent';
+    if (ms <= SOON) return 'soon';
+    return 'ok';
+  }
+  function platOf(name){
+    const k = Object.keys(PLATS).find(x => PLATS[x].name === name);
+    return k ? {key:k, color:PLATS[k].color} : {key:'', color:'#8b919c'};
+  }
+  function hwHash(s){
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    return 'h' + h.toString(36);
+  }
+
+  /* ---- localStorage 兜底（demo / 旧版后端） ---- */
+  function lsMap(){
+    try{ const j = JSON.parse(localStorage.getItem(LS_KEY) || '{}'); return (j && typeof j === 'object') ? j : {}; }
+    catch(e){ return {}; }
+  }
+  function lsPut(rec, due){
+    const m = lsMap();
+    if (!due) delete m[rec.id];
+    else m[rec.id] = {name:rec.name, course:rec.course, platform:rec.platform, due:due,
+                      updated:new Date().toLocaleString('zh-CN')};
+    try{ localStorage.setItem(LS_KEY, JSON.stringify(m)); }catch(e){}
+    return m;
+  }
+
+  /* ---- 组装清单 ---- */
+  function buildFromTasks(td, dueMap){
+    const out = [], seen = {};
+    ((td && td.groups) || []).forEach(g=>{
+      (g.tasks || []).forEach(t=>{
+        if (t.state !== 'manual') return;
+        const plat = g.platform || '';
+        const id = hwHash(plat + '|' + (g.key || '') + '|' + t.name);
+        if (seen[id]) return;
+        seen[id] = 1;
+        const p = platOf(plat), rec = dueMap[id];
+        out.push({id:id, name:t.name, course:g.name || '', platform:plat,
+                  color:p.color, platKey:p.key, orphan:false,
+                  due: rec ? parseDue(rec.due) : 0, dueRaw: rec ? (rec.due || '') : ''});
+      });
+    });
+    /* 只在截止表里有、任务表里已经没有的（换学期 / 目录没扫完）：留着，标一下 */
+    Object.keys(dueMap).forEach(id=>{
+      if (seen[id]) return;
+      const r = dueMap[id] || {}, p = platOf(r.platform || '');
+      out.push({id:id, name:r.name || '（已不在任务表）', course:r.course || '',
+                platform:r.platform || '', color:p.color, platKey:p.key, orphan:true,
+                due:parseDue(r.due), dueRaw:r.due || ''});
+    });
+    return out;
+  }
+  function demoItems(dueMap){
+    const now = Date.now();
+    const raw = [
+      ['13.3 章节测验', '2026-2027-1 中华民族共同体概论', '学习通', 3 * 60 + 40],
+      ['土壤环境化学测试', '环境化学（2026年秋季学期）', '优课', 27 * 60],
+      ['10.6 第10章测验', 'Java语言程序设计（2026秋季学期）', '优课', -5 * 60],
+      ['4.3 章节测验', '2026-2027-1 中华民族共同体概论', '学习通', null]
+    ];
+    return raw.map(r=>{
+      const n = r[0], c = r[1], p = r[2], min = r[3];
+      const pt = platOf(p), id = hwHash(p + '|demo|' + n), rec = dueMap && dueMap[id];
+      const base = min == null ? 0 : Math.round((now + min * 60000) / 60000) * 60000;
+      return {id:id, name:n, course:c, platform:p, color:pt.color, platKey:pt.key,
+              orphan:false,
+              due: rec ? parseDue(rec.due) : base,
+              dueRaw: rec ? (rec.due || '') : (base ? toLocal(base) : '')};
+    });
+  }
+
+  /* ---- 渲染：列表 ---- */
+  function catOf(it, now){
+    if (!it.due) return 'none';
+    const ms = it.due - now;
+    return ms <= 0 ? 'over' : ms <= SOON ? 'hot' : 'later';
+  }
+  const CAT_RANK = {hot:0, later:1, over:2, none:3};
+
+  function rowEl(it){
+    const now = Date.now(), ms = it.due ? it.due - now : 0, lv = level(ms);
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'hw-row ' + lv + (it.id === SEL ? ' sel' : '');
+    el.dataset.id = it.id;
+    el.dataset.lv = lv;
+    el.style.setProperty('--pc', it.color);
+    el.title = it.orphan ? '这一项目前不在任务表里（课程已结束或目录还没扫到），截止时间仍然保留'
+                         : '点一下设置截止时间';
+    el.innerHTML = '<span class="hw-ico">' + svgOf('prog', 16) + '</span>'
+      + '<span class="hw-body"><span class="hw-n"></span><span class="hw-meta"></span></span>'
+      + '<span class="hw-right"><b class="hw-cd"></b><span class="hw-due"></span></span>';
+    el.querySelector('.hw-n').textContent = it.name;
+    el.querySelector('.hw-meta').textContent =
+      [it.platform || '未知平台', it.course].filter(Boolean).join(' · ');
+    fillCd(el, it, now);
+    el.onclick = ()=>{
+      SEL = it.id;
+      /* 只切选中样式，不重建列表 —— 一重建 scrollTop 就归零，
+         用户滚到中间点一行会突然弹回顶部 */
+      document.querySelectorAll('#hwList .hw-row.sel').forEach(x=>x.classList.remove('sel'));
+      el.classList.add('sel');
+      paintPane();
+    };
+    return el;
+  }
+  function fillCd(el, it, now){
+    const ms = it.due ? it.due - (now || Date.now()) : 0;
+    const lv = level(ms);
+    const cd = el.querySelector('.hw-cd'), du = el.querySelector('.hw-due');
+    cd.textContent = it.due ? leftText(ms) : '未设截止';
+    cd.classList.toggle('none', !it.due);
+    du.textContent = it.due ? fmtIn(it.dueRaw) + ' 截止' : '点一下设截止';
+    el.classList.remove('ok', 'soon', 'urgent', 'over', 'none');
+    el.classList.add(lv);
+    el.dataset.lv = lv;
+  }
+
+  function paintList(){
+    const body = $('#hwList');
+    if (!body) return;
+    const keepY = body.scrollTop;
+    const now = Date.now();
+    const rows = ITEMS.slice().sort((a, b)=>{
+      const ca = CAT_RANK[catOf(a, now)], cb = CAT_RANK[catOf(b, now)];
+      if (ca !== cb) return ca - cb;
+      if (a.due && b.due && a.due !== b.due) return a.due - b.due;
+      return String(a.name).localeCompare(String(b.name), 'zh');
+    });
+    body.innerHTML = '';
+    const meta = $('#hwListMeta');
+    if (meta) meta.textContent = ITEMS.length ? (rows.length + ' 项') : '';
+    if (!rows.length){
+      body.innerHTML = '<div class="hw-empty"><b>没有要交的作业</b>'
+        + '<span>驱动扫到章节测验 / 作业时会自动出现在这里。'
+        + '现在没有，说明这门课的目录里没有这类节点。</span></div>';
+      return;
+    }
+    const buckets = {hot:[], later:[], over:[], none:[]};
+    rows.forEach(it=>buckets[catOf(it, now)].push(it));
+    [['hot','24 小时内','warn'], ['later','还有时间',''],
+     ['over','已截止','err'], ['none','还没设截止','']].forEach(g=>{
+      const arr = buckets[g[0]];
+      if (!arr.length) return;
+      const gh = document.createElement('div');
+      gh.className = 'hw-grp' + (g[2] ? ' ' + g[2] : '');
+      gh.innerHTML = '<i></i><span></span><span class="n"></span>';
+      gh.querySelector('span').textContent = g[1];
+      gh.querySelector('.n').textContent = arr.length + ' 项';
+      body.appendChild(gh);
+      arr.forEach(it=>body.appendChild(rowEl(it)));
+    });
+    body.scrollTop = keepY;
+  }
+
+  /* ---- 渲染：焦点卡 ---- */
+  function paintHero(){
+    const now = Date.now();
+    const live = ITEMS.filter(x=>x.due && x.due > now).sort((a, b)=>a.due - b.due);
+    const over = ITEMS.filter(x=>x.due && x.due <= now).length;
+    const none = ITEMS.filter(x=>!x.due).length;
+    const soon = live.filter(x=>x.due - now <= SOON).length;
+
+    const setT = (id, v)=>{ const el = $(id); if (el) el.textContent = v; };
+    setT('#hwMS', soon); setT('#hwMO', over); setT('#hwMN', none);
+    /* 数字本身带状态色：为 0 就是灰的，不为 0 立刻能看出是哪一档 */
+    const msEl = $('#hwMS'), moEl = $('#hwMO');
+    if (msEl) msEl.className = soon ? 'warn' : '';
+    if (moEl) moEl.className = over ? 'err' : '';
+    setT('#hwMeta', loaded ? (ITEMS.length + ' 项 · ' + (ITEMS.length - none) + ' 项设了截止')
+                           : '读取中…');
+
+    const big = $('#hwBig'), bu = $('#hwBigU'), bs = $('#hwHeroS');
+    if (live.length){
+      const n = live[0];
+      big.textContent = leftText(n.due - now);
+      bu.textContent = '后截止 · ' + n.name;
+      bs.textContent = '最近一项在 ' + fmtIn(n.dueRaw) + ' 截止 · 共 ' + live.length + ' 项待处理'
+        + (soon ? ('，其中 ' + soon + ' 项在 24 小时内') : '');
+    } else if (ITEMS.length){
+      /* 全都没设截止时别把大字写成 "—"：28px 的破折号会和后面那行字连起来，
+         看起来像「—— 还没设截止时间」。用待交项数更像这一屏该给人的信息。 */
+      big.textContent = over ? '0' : String(ITEMS.length);
+      bu.textContent = over ? '项待交 · 全部已截止' : '项作业 · 都还没设截止时间';
+      bs.textContent = over
+        ? '已截止的项还在下面，点开可以改时间或清除'
+        : '点一项，右边给它填个时间，这里就会出现倒计时';
+    } else {
+      big.textContent = '—';
+      bu.textContent = '暂无作业';
+      bs.textContent = '驱动扫到章节测验 / 作业时，这里会列出来';
+    }
+
+    const near = live[0];
+    const ab = $('#hwNearAbs'), wk = $('#hwNearWk');
+    if (ab){
+      if (near){
+        const d = new Date(near.due);
+        ab.textContent = fmtIn(near.dueRaw);
+        ab.style.color = (near.due - now <= URGENT) ? 'var(--err)'
+                       : (near.due - now <= SOON) ? 'var(--warn)' : 'var(--fg)';
+        if (wk) wk.textContent = WK[d.getDay()] + ' · 还剩 ' + leftText(near.due - now);
+      } else {
+        ab.textContent = '—';
+        ab.style.color = 'var(--fg2)';
+        if (wk) wk.textContent = '还没设截止';
+      }
+    }
+
+    const bd = $('#bNHw');
+    if (bd){ bd.textContent = soon || ''; bd.hidden = !soon; }
+  }
+
+  /* ---- 渲染：右列设置 ---- */
+  function paintPane(){
+    const pane = $('#hwPane'), meta = $('#hwSelMeta');
+    if (!pane) return;
+    const it = ITEMS.find(x=>x.id === SEL);
+    if (meta) meta.textContent = it ? (it.orphan ? '不在任务表' : '') : '';
+    if (!it){
+      pane.innerHTML = '<div class="hw-empty"><b>选一项作业</b>'
+        + '<span>点左边任意一项，右边就能设截止时间。'
+        + '设好后列表按剩余时间排序，24 小时内变橙、2 小时内变红。</span></div>';
+      return;
+    }
+    const now = Date.now(), ms = it.due ? it.due - now : 0, lv = level(ms);
+    const cls = lv === 'over' ? 'cold' : (lv === 'soon' || lv === 'urgent') ? 'hot' : '';
+    pane.innerHTML =
+      '<div class="hw-dt">'
+      + '<div class="hw-dt-hd"><b>' + esc(it.name) + '</b><span>' + esc(it.course || '课程未知') + '</span></div>'
+      + '<div class="hw-kv"><span class="k">平台</span><span class="v">' + esc(it.platform || '未知') + '</span></div>'
+      + '<div class="hw-kv"><span class="k">剩余</span><span class="v ' + cls + '" data-cd>'
+      + (it.due ? leftText(ms) : '未设截止') + '</span></div>'
+      + '<div class="hw-kv"><span class="k">截止</span><span class="v">'
+      + (it.due ? esc(fmtIn(it.dueRaw)) : '—') + '</span></div>'
+      + '<div class="hw-lb">改截止时间</div>'
+      + '<input class="hw-in" id="hwIn" type="datetime-local" value="' + esc(it.dueRaw) + '">'
+      + '<div class="hw-quick">'
+      + '<button type="button" data-q="tonight">今晚 23:59</button>'
+      + '<button type="button" data-q="tomorrow">明天 23:59</button>'
+      + '<button type="button" data-q="sunday">本周日</button>'
+      + '</div>'
+      + '<div class="hw-acts"><button class="cta" id="hwSave" type="button">保存截止时间</button>'
+      + '<button class="hw-clear" id="hwClear" type="button">清除</button></div>'
+      + '<div class="hw-tip">时区按本机时间。保存后列表立即按新时间重排；'
+      + '剩余不到 24 小时会标橙，不到 2 小时会标红，过了就写「已截止」。</div>'
+      + '</div>';
+
+    const inp = pane.querySelector('#hwIn');
+    pane.querySelectorAll('.hw-quick button').forEach(b=>{
+      b.onclick = ()=>{
+        inp.value = toLocal(quickAt(b.dataset.q));
+        inp.focus();
+      };
+    });
+    const btn = pane.querySelector('#hwSave');
+    btn.onclick = async ()=>{
+      const v = (inp.value || '').trim();
+      if (!v){ toast('先选一个截止时间'); inp.focus(); return; }
+      if (saving) return;
+      saving = true; btn.disabled = true; btn.textContent = '保存中…';
+      const r = await putDue(it, v);
+      saving = false; btn.disabled = false; btn.textContent = '保存截止时间';
+      if (r.ok || r.local){
+        lsPut(it, v);                 /* 双写：后端在就以后端为准，不在也能立刻用 */
+        it.dueRaw = v; it.due = parseDue(v);
+        paintAll();
+        toast(r.ok ? '截止时间已保存' : '看板没接上，已存在本机');
+        if (!r.ok && r.msg) $('#hwFoot').textContent = r.msg + ' · 截止时间只存在这台电脑的浏览器里';
+      } else {
+        toast(r.msg || '保存失败');
+      }
+    };
+    pane.querySelector('#hwClear').onclick = ()=>{
+      if (!it.due) { toast('这项还没设截止时间'); return; }
+      const prev = it.dueRaw;
+      putDue(it, '').then(r=>{
+        if (r.ok || r.local){
+          lsPut(it, '');
+          it.dueRaw = ''; it.due = 0;
+          paintAll();
+          toast('已清除截止时间');
+        } else {
+          it.dueRaw = prev;
+          toast(r.msg || '清除失败');
+        }
+      });
+    };
+  }
+
+  function quickAt(q){
+    const d = new Date();
+    if (q === 'tonight'){
+      d.setHours(23, 59, 0, 0);
+      if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);   // 已经过 23:59 就给明天
+    } else if (q === 'tomorrow'){
+      d.setDate(d.getDate() + 1); d.setHours(23, 59, 0, 0);
+    } else {                                                        // 本周日 23:59
+      const dow = d.getDay() || 7;                                  // 周日算第 7 天
+      d.setDate(d.getDate() + (7 - dow));
+      d.setHours(23, 59, 0, 0);
+    }
+    return d.getTime();
+  }
+
+  function paintFoot(){
+    const src = DUE_SRC === 'server'
+      ? '截止时间存在本机看板（hw_deadlines.json），重启不丢'
+      : (MODE === 'live'
+          ? '看板是旧版，没有作业接口 —— 截止时间暂时只存在这个浏览器里'
+          : '演示模式：截止时间只存在这个浏览器里，真实版本会存到看板');
+    const el = $('#hwFoot');
+    if (el) el.textContent = src + ' · 倒计时每 15 秒刷新一次';
+  }
+  function paintAll(){ paintHero(); paintList(); paintPane(); paintFoot(); }
+
+  /* ---- 读写 ---- */
+  async function putDue(it, due){
+    const body = {id:it.id, name:it.name, course:it.course,
+                  platform:it.platform, due:due || ''};
+    if (MODE !== 'live') return {ok:false, local:true};
+    try{
+      const r = await fetch('/hw/deadlines', {method:'POST',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      if (r.status === 404) return {ok:false, local:true, msg:'看板是旧版（没有作业接口）'};
+      const j = await r.json().catch(()=>null);
+      if (r.ok && j && j.ok) return {ok:true};
+      return {ok:false, msg:(j && j.msg) || '保存失败'};
+    }catch(e){ return {ok:false, local:true, msg:'连不上看板'}; }
+  }
+
+  async function load(force){
+    if (loading) return;
+    loading = true;
+    try{
+      let td = liveData.tasks;
+      if (MODE === 'live' && (force || !td)){
+        try{
+          td = await (await fetch('/tasks.json?t=' + Date.now(), {cache:'no-store'})).json();
+          if (td) liveData.tasks = td;
+        }catch(e){}
+      }
+      let dueMap = null;
+      if (MODE === 'live'){
+        try{
+          const r = await fetch('/hw/deadlines?t=' + Date.now(), {cache:'no-store'});
+          if (r.ok){
+            const j = await r.json();
+            if (j && j.ok && j.items){ dueMap = j.items; DUE_SRC = 'server'; }
+          }
+        }catch(e){}
+      }
+      if (!dueMap){ dueMap = lsMap(); DUE_SRC = 'local'; }
+      const hasTasks = !!(td && td.groups && td.groups.length);
+      ITEMS = hasTasks ? buildFromTasks(td, dueMap) : demoItems(dueMap);
+      loaded = true;
+      if (!ITEMS.some(x=>x.id === SEL)) SEL = '';
+      paintAll();
+    } finally {
+      loading = false;
+    }
+  }
+
+  /* ---- 15 秒一跳：只改文本，档位变了才重排 ---- */
+  function tick(){
+    if (!loaded) return;
+    const now = Date.now();
+    let repaint = false;
+    document.querySelectorAll('#hwList .hw-row').forEach(el=>{
+      const it = ITEMS.find(x=>x.id === el.dataset.id);
+      if (!it) return;
+      const ms = it.due ? it.due - now : 0;
+      const lv = level(ms);
+      if (lv !== el.dataset.lv){ repaint = true; return; }
+      const cd = el.querySelector('.hw-cd');
+      if (cd) cd.textContent = it.due ? leftText(ms) : '未设截止';
+    });
+    const pv = document.querySelector('#hwPane .v[data-cd]');
+    const sel = ITEMS.find(x=>x.id === SEL);
+    if (pv && sel && sel.due) pv.textContent = leftText(sel.due - now);
+    paintHero();
+    if (repaint) paintList();
+  }
+
+  const rb = $('#btnHwReload');
+  if (rb) rb.onclick = ()=>{ rb.disabled = true; load(true).finally(()=>{ rb.disabled = false; }); };
+  document.addEventListener('hw:open', ()=>{
+    /* 第一次进来必须真读一次；之后靠 3 秒的 liveData 缓存 + 15 秒 tick 就够 */
+    load(false);
+  });
+  setInterval(tick, 15000);
+})();
+
 /* ---------- 启动：能连上驱动就是实盘，连不上就是演示 ---------- */
 (async () => {
   let ok = false;
@@ -6193,8 +6769,12 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
   } else {
     applyDemo('chaoxing');
   }
-  /* 书签直达成绩统计：live 态不走 applyDemo，这里补一次 */
-  if ((location.hash || '').slice(1) === 'grades') setDT('grades');
+  /* 书签直达成绩统计 / 作业：live 态不走 applyDemo，这里补一次 */
+  const want = (location.hash || '').slice(1);
+  if (want === 'grades') setDT('grades');
+  if (want === 'hw') setDT('hw');
+  /* 没进作业板块也要把侧栏那个「24 小时内」的红点算出来 —— 不然得点进去才知道 */
+  setTimeout(()=>document.dispatchEvent(new CustomEvent('hw:open')), 1500);
 })();
 
 /* ---------- 打开页面后把浏览器窗口撑到能完整放下界面 ----------

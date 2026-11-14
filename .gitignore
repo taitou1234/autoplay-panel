@@ -61,3 +61,6 @@ caffeinate.log
 # 运行时数据：进度快照 / 成绩采样，不进仓库（回滚时别动用户数据）
 程序/discuss_progress.json
 程序/grades_hist.json
+# 作业截止时间（本机手动设置，不入库）
+程序/hw_deadlines.json
+程序/hw_deadlines.json.*.tmp

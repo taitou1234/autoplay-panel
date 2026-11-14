@@ -263,6 +263,58 @@ def write_settings(d):
             return False
 
 
+# ---------- 作业截止时间（2026-11-14 新增） ----------
+# 单独落一个文件：tasks.json 是驱动每轮重写的产物（课程目录一扫就整份覆盖），
+# 截止时间存进去当天就没了。
+HW_DUE_PATH = os.path.join(APP_DIR, "hw_deadlines.json")
+_HW_LOCK = threading.Lock()
+HW_MAX_ITEMS = 800
+
+
+def read_hw_due():
+    """{"updated": str, "items": {id: {name,course,platform,due,updated}}}；坏了当空。"""
+    try:
+        with open(HW_DUE_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        return {"updated": "", "items": {}}
+    if not isinstance(d, dict):
+        return {"updated": "", "items": {}}
+    items = d.get("items")
+    return {"updated": str(d.get("updated") or ""),
+            "items": items if isinstance(items, dict) else {}}
+
+
+def write_hw_due(d):
+    with _HW_LOCK:
+        tmp = HW_DUE_PATH + ".%d.tmp" % os.getpid()
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, indent=2)
+            sysplat.replace_retry(tmp, HW_DUE_PATH)
+            return True
+        except Exception:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+            return False
+
+
+def _hw_due_norm(s):
+    """把 2026-11-20T23:59 / 2026-11-20 23:59 / 2026-11-20T23:59:00 统一成
+    'YYYY-MM-DDTHH:MM'（datetime-local 的值），认不出来返回 None。"""
+    s = (s or "").strip().replace(" ", "T")
+    if len(s) < 16:
+        return None
+    s = s[:16]
+    try:
+        time.strptime(s.replace("T", " "), "%Y-%m-%d %H:%M")
+    except Exception:
+        return None
+    return s
+
+
 def _save_notify(conf, mod):
     """原子写回 notify.json。/notify 保存和 /notify/test 记时间戳都要走这里。"""
     with _NOTIFY_LOCK:
@@ -1731,6 +1783,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(read("status.json") or "{}", "application/json; charset=utf-8")
         if p == "/tasks.json":
             return self._send(read("tasks.json") or "{}", "application/json; charset=utf-8")
+        if p == "/hw/deadlines":
+            # 作业截止时间（前端「作业」板块读写这一份）
+            d = read_hw_due()
+            return self._json({"ok": True, "items": d["items"], "updated": d["updated"]})
         if p == "/courses.json":
             return self._send(read("courses.json") or "{}", "application/json; charset=utf-8")
         if p == "/course_names.json":
@@ -2042,6 +2098,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._origin_ok():
             self._drain()
             return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+        if parsed.path == "/hw/deadlines":
+            # 设置 / 修改 / 清除某一项作业的截止时间（due 传空 = 清除）
+            try:
+                body = self._read_body()
+            except ValueError as e:
+                return self._json({"ok": False, "msg": str(e)}, 400)
+            hid = str(body.get("id") or "").strip()
+            if not hid or len(hid) > 80:
+                return self._json({"ok": False, "msg": "缺作业 id"}, 400)
+            raw = str(body.get("due") or "").strip()
+            due = _hw_due_norm(raw) if raw else ""
+            if raw and not due:
+                return self._json({"ok": False, "msg": "截止时间格式不对"}, 400)
+            d = read_hw_due()
+            items = d["items"]
+            if not due:
+                items.pop(hid, None)
+            else:
+                if hid not in items and len(items) >= HW_MAX_ITEMS:
+                    return self._json({"ok": False, "msg": "作业条数太多"}, 400)
+                items[hid] = {
+                    "name": str(body.get("name") or "")[:200],
+                    "course": str(body.get("course") or "")[:200],
+                    "platform": str(body.get("platform") or "")[:40],
+                    "due": due,
+                    "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+                }
+            d["items"] = items
+            d["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            ok = write_hw_due(d)
+            return self._json({"ok": ok, "items": items, "updated": d["updated"],
+                               "msg": "" if ok else "写文件失败"})
         if parsed.path == "/quiz/fill":
             # 答题助手：把用户粘回来的答案填进页面（绝不碰提交按钮）
             try:
