@@ -32,7 +32,7 @@
   --err:#f85149;
   --info:#2f81f7;
   --blue:#2f6bff;
-  --plat:#a371f7;
+  --plat:#39c5cf;
   --track:#1c2027;
   --bar-fill:#5a6272;
   --line-hover:#3d434f;
@@ -63,7 +63,7 @@ html[data-theme="light"]{
   --fg:#1c1c1e; --fg2:#48484a; --fg3:#6c6c70;
   --fg-2:#48484a; --fg-3:#6c6c70;
   --ok:#137a33; --warn:#8a5c00; --err:#c81e24; --info:#0b63c5;
-  --blue:#0b63c5; --plat:#8957e5;
+  --blue:#0b63c5; --plat:#39c5cf;
   --track:#e3e3e9;
   --bar-fill:#8b919c;
   --line-hover:#9a9aa2;
@@ -136,7 +136,7 @@ svg{display:block;flex:none}
 .statbox .top{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--fg2)}
 .statbox .top b{color:var(--fg);font-weight:500}
 .prog{height:3px;background:var(--track);border-radius:99px;overflow:hidden}
-.prog i{display:block;height:100%;width:0;background:var(--blue);border-radius:99px;transition:width var(--t-3) var(--e-out)}
+.prog i{display:block;height:100%;width:0;background:var(--ok);border-radius:99px;transition:width var(--t-3) var(--e-out)}
 .statbox .nums{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--fg3);
   font-variant-numeric:tabular-nums}
 .statbox .nums b{color:var(--fg2);font-weight:500}
@@ -280,6 +280,8 @@ svg{display:block;flex:none}
 .h-state.off{color:var(--fg3);border:1px solid var(--line2)}
 .h-state.paused{color:var(--warn);border:1px solid rgba(210,153,34,.34)}
 .h-state.err{color:var(--err);border:1px solid rgba(248,81,73,.36)}
+/* 被平台拦截 = 要人处理，不是系统故障：橙，跟「已暂停」同一档 */
+.h-state.warn{color:var(--warn);border:1px solid rgba(210,153,34,.34)}
 .h-state.done{color:var(--ok);border:1px solid rgba(63,185,80,.32)}
 /* 平台灯 / 标签 / 情节行 */
 .prow{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12px}
@@ -458,9 +460,6 @@ svg{display:block;flex:none}
   font-size:11.5px;color:var(--fg2)}
 .quiet-toggle:hover{color:var(--fg);border-color:var(--line2)}
 .quiet-toggle b{font-variant-numeric:tabular-nums}
-/* 成绩页左列现在只有「课程·完成度」，静默跳过是任务树的概念：
-   这个按钮跟新加的「已刷完/不用刷」折叠组挤在一起会被当成折叠开关，隐藏掉 */
-#p-grades .quiet-toggle{display:none}
 
 /* ---------- 最近动作 ---------- */
 .he-list{gap:0;padding:4px 13px 10px}
@@ -682,7 +681,7 @@ svg{display:block;flex:none}
 .dpTag.warn{color:var(--warn);border-color:rgba(210,153,34,.35)}
 .dpL2{font-size:12px;color:var(--fg3)}
 .dpBar{height:3px;background:var(--track);border-radius:99px;overflow:hidden;max-width:280px}
-.dpBar i{display:block;height:100%;width:0;background:var(--blue);border-radius:99px;transition:width var(--t-3) var(--e-out)}
+.dpBar i{display:block;height:100%;width:0;background:var(--ok);border-radius:99px;transition:width var(--t-3) var(--e-out)}
 .dpProg{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--fg3);min-width:0}
 .dpProg .dpBar{flex:1;max-width:200px}
 .dpProgCap{flex:none}
@@ -1080,7 +1079,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.28.1</span>
+      <span class="ver" id="verTag" title="版本">v1.28.2</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1218,7 +1217,6 @@ body.setting-page #fdbgFab{display:none}
         <p class="dlead" id="dLead">—</p>
         <nav class="tfbar" id="tFilters" hidden></nav>
         <ul class="drows" id="dList"><li class="row ghost">等待数据…</li></ul>
-        <div class="dfoot" id="dFoot" hidden></div>
       </div>
     </section>
 
@@ -1316,7 +1314,7 @@ body.setting-page #fdbgFab{display:none}
         <div class="focus-main">
           <div class="focus-k">要你处理</div>
           <div class="focus-t"><b class="big" id="qzN">0</b><span class="u">项测验 / 作业</span></div>
-          <div class="focus-s">清单在「刷课 → 任务」里，点「打开」直接跳到那一节</div>
+          <div class="focus-s">清单在「刷课」板块里，点「打开」直接跳到那一节</div>
         </div>
         <div class="focus-acts">
           <!-- 这按钮只是跳转，「抓题并复制」才是本板块唯一的主操作：一屏不能两个实底蓝按钮 -->
@@ -2150,8 +2148,8 @@ const scnsRow = $('#scns');
    ------------------------------------------------------------ */
 const PLATS = {
   uooc:      {name:'优课',   color:'#2f81f7', rate:2.0, icon:'video'},
-  chaoxing:  {name:'学习通', color:'#a371f7', rate:1.5, icon:'star'},
-  zhihuishu: {name:'智慧树', color:'#3fb950', rate:1.0, icon:'tree',  planned:true},
+  chaoxing:  {name:'学习通', color:'#39c5cf', rate:1.5, icon:'star'},
+  zhihuishu: {name:'智慧树', color:'#d29922', rate:1.0, icon:'tree',  planned:true},
   yuketang:  {name:'雨课堂', color:'#db61a2', rate:1.0, icon:'drop',  planned:true}
 };
 /* 图标：官方 lucide（github.com/lucide-icons/lucide，ISC 许可）的 24×24 线描，
@@ -2606,7 +2604,7 @@ function renderHero(S){
   const xs = +s.x_speed || 0;
   const st = $('#hState');
   let word='已停止', cls='off', restNote='';
-  if (s.alert){ word='被平台拦住了'; cls='err'; }
+  if (s.alert){ word='被平台拦住了'; cls='warn'; }
   else if (liveStopped()){ word='已停止'; cls='off'; }
   else if (liveDead()){ word='连接中断'; cls='off'; }
   else if (s.needs_login){ word='已停手'; cls='paused'; }
@@ -2746,15 +2744,8 @@ function renderHero(S){
     $('#stSessDone').textContent = String(se.videos_done||0);
   }
 
-  /* 待人工：有才出现，能点，点一下落到课程页的「要人工」筛选 */
-  const _man = (s.tasks||[]).filter(t=>t.state==='manual').length;
-  const _manBtn = $('#stManual');
-  if (_manBtn){
-    /* 同一件事已由橙色告警条 + 课程页签角标说清；灰字统计项不再重复一遍（信息去重） */
-    _manBtn.hidden = true;
-    $('#stManualN').textContent = String(_man);
-    _manBtn.onclick = ()=>{ tFilter='manual'; setDT('courses'); };
-  }
+  /* 待人工：统计数字不再单独占位（橙色告警条 + 课程页签角标已经说清），
+     这里的按钮和它的点击都删了，避免留一个点不动的死元素 */
 
   const etaWrap = $('#stEtaWrap');
   if (_memSecs.length){
@@ -3626,8 +3617,6 @@ function renderDetail(){
   const ul = dTab === 'logs' ? $('#logList') : $('#dList');
   ul.hidden = !(dTab === 'courses' || dTab === 'logs');
   $('#dLead').hidden = dTab !== 'courses';
-  /* 「查看运行日志」只属于日志页 */
-  $('#dFoot').hidden = inQuiz || inDiscuss || dTab !== 'logs';
   /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
   let sig = 'd|' + dTab;
   if (dTab === 'courses'){
@@ -3891,12 +3880,11 @@ function renderDetail(){
         requestAnimationFrame(()=>wrapEl.classList.add('open'));
       }
     });
-    $('#dFoot').hidden = true;
     syncQuietDrawer();
   }
 
   else if (dTab === 'logs'){
-    $('#dLead').textContent = '驱动动作 · 被平台拦的记录也在这里 · 完整长日志点下面按钮';
+    $('#dLead').textContent = '驱动动作 · 被平台拦的记录也在这里 · 完整长日志点右上角「查看运行日志」';
     /* 拦截记录和驱动动作同级同卡片：统一换成时间戳排序，新在上 */
     const evs = (S.s.events||[]).map(e=>{
       const st = S.s.ts ? new Date(S.s.ts*1000) : new Date();
@@ -3923,7 +3911,10 @@ function renderDetail(){
       li.querySelector('.tt').textContent = e.a;
       ul.appendChild(li);
     });
-    $('#dFoot').hidden = false;
+    /* 一条都没有时给个空态，别让用户对着白板猜是坏了还是没开工 */
+    if (!evs.length){
+      ul.innerHTML = '<li class="row ghost">还没有动作记录 · 开始刷课后这里会出现每一步动作</li>';
+    }
   }
   /* 统一按“当前真正画出来的那一行”定位：
      不再依赖分组里有没有 current 字段，数据晚到、切页签都能补上。 */
@@ -5090,15 +5081,14 @@ async function openQuizItem(name, btn){
     const msg = (m === 'to_full')
       ? '按成绩页的差额真发帖：单条分值高的课刷满，1 分/条那类只发到参与档。开始？'
       : '按课程进度逐课发：综合讨论+随堂讨论自动补素材，每名学生一条；跑完一轮歇 1 分钟自动开下一轮，直到发完或你点停止。开始？';
-    if (!confirm(msg)) return;
-    go(false, false, m);
+    askConfirm({title:'开始刷讨论？', desc: msg, ok:'开始'}).then(ok => { if (!ok) return; go(false, false, m); });
   };
   runBtn.onclick = ()=>go(false, false, 'once');
   dryBtn.onclick = ()=>go(true, false, 'once');
   /* 重答这题：跳过两小时查重，会真的再发一条，所以问一句 */
   forceBtn.onclick = ()=>{
-    if (!confirm('这会跳过查重，同一话题再答一遍并可能重复发帖。确定？')) return;
-    go(false, true, 'once');
+    askConfirm({title:'强制重答？', desc:'这会跳过查重，同一话题再答一遍并可能重复发帖。确定？', ok:'重答', danger:true})
+      .then(ok => { if (!ok) return; go(false, true, 'once'); });
   };
   stopBtn.onclick = async ()=>{
     stopBtn.disabled = true;
@@ -5273,11 +5263,6 @@ setInterval(()=>{
       tt.textContent = fmt(t)+' / '+fmt(d);
     }
     if (e) e.textContent = fmt(S.s.session.elapsed_sec + 1);
-    const pr = $('#btnPrimary');
-    if (pr && pr.disabled){
-      const tmEl = pr.querySelector('.tm');
-      if (tmEl) tmEl.textContent = fmt(S.s.session.elapsed_sec + 1);
-    }
   }
   pipTick();
 }, 1000);
@@ -5630,7 +5615,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.28.1';
+const VER = '1.28.2';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5762,7 +5747,7 @@ function palette(){
     bg:tok('--card','#111317'), fg:tok('--fg','#e6e7ea'), dim:tok('--fg-2','#8b919c'),
     faint:tok('--fg-3','#5f6570'), track:tok('--line-strong','#313540'),
     ok:tok('--ok','#3fb950'), info:tok('--info','#2f81f7'), warn:tok('--warn','#d29922'),
-    err:tok('--err','#f85149'), plat:tok('--plat','#a371f7')
+    err:tok('--err','#f85149'), plat:tok('--plat','#39c5cf')
   };
 }
 function miniCss(){
@@ -5814,7 +5799,7 @@ function pipTick(){
      讨论发帖时还写着「播放中」，和卡片对不上（2026-11-14） */
   const T = currentTask(S);
   const doingBrush = (T.who === T.plat);      // 主位是不是刷课
-  const col = T.tone === 'warn' ? C.err : (T.tone === 'ok' ? C.ok : C.faint);
+  const col = T.tone === 'warn' ? C.warn : (T.tone === 'ok' ? C.ok : C.faint);
   const dot = byId('p-dot'); if (dot) dot.style.background = col;
   const st = byId('p-state');
   if (st){
@@ -6222,7 +6207,10 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     if (G.empties.length)
       h += '<div class="dbox-hint">其它平台：' + esc(G.empties.join('、')) + '</div>';
     if (!flat.length) h = '<div class="dbox-hint">' + esc(STATS.hint || '还没有成绩数据') + '</div>';
+    /* 重画前记住滚动位置：选课/点课程都会重画，位置一丢就得从头滚 */
+    const keepY = box.scrollTop;
     box.innerHTML = h;
+    box.scrollTop = keepY;
     box.querySelectorAll('.gc').forEach(el => { el.onclick = () => { SEL = el.dataset.k; render(); }; });
 
     /* 右列：选中课程的考核项明细（用分组 key 定位，不用课程自带的 platform） */
@@ -6281,7 +6269,7 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
         return r.json();
       })
       .then(d => { if (d && d.ok) render(d); })
-      .catch(() => { /* 面板没起来就静默，别在界面上刷红字 */ });
+      .catch(() => { const s=$('#gStat'); if (s){ s.textContent='成绩读取失败 · 面板可能没起来，稍后点「刷新成绩」重试'; s.className='dpStat err'; } });
   }
   function refresh(){
     if (busy) return;
