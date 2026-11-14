@@ -425,7 +425,7 @@ svg{display:block;flex:none}
 .tfbar .tf-acts{margin-left:auto;display:flex;gap:7px}
 .tfbar .tf-allbtn{height:26px;padding:0 10px;font-size:11.5px;color:var(--fg3)}
 .tfbar .tf-allbtn:hover{color:var(--fg)}
-.drows{flex:1;min-height:0;overflow-y:auto;padding:2px 2px 10px;overscroll-behavior:contain;
+.drows{flex:1;min-height:0;overflow-y:auto;padding:2px 2px 28px;overscroll-behavior:contain;
   display:flex;flex-direction:column}
 .drows .row{flex:none;display:flex;align-items:center;gap:11px;padding:9px 10px;
   border-bottom:1px solid rgba(35,39,47,.65);min-width:0}
@@ -691,7 +691,7 @@ svg{display:block;flex:none}
 .gi .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
 .gi .num{text-align:right;color:var(--fg2)}
 .gi .w{color:var(--ok)}
-.gaudit{flex:none;padding:9px 13px;border-top:1px solid var(--line);
+.gaudit{flex:none;padding:9px 13px 64px;border-top:1px solid var(--line);
   font-size:11px;color:var(--fg3);line-height:1.65}
 .gaudit b{color:var(--fg2);font-weight:500}
 .gaudit .bad{color:var(--warn)}
@@ -911,7 +911,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.22.2</span>
+      <span class="ver" id="verTag" title="版本">v1.23.0</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -922,7 +922,6 @@ body.setting-page #fdbgFab{display:none}
       <div class="top"><span class="dot" id="bDot"></span><b id="bPlat">—</b><span id="bSt">—</span></div>
       <div class="prog" id="bProg"><i id="bFill"></i></div>
       <div class="nums" id="bNum"><b id="bPct">0%</b><span id="bSep">·</span><span id="bTime">—</span></div>
-      <div class="nums stask"><span class="sdot" id="bTDot"></span><span id="bTDiscuss">讨论 · —</span></div>
     </div>
 
     <div class="nav-sec">板块</div>
@@ -979,13 +978,6 @@ body.setting-page #fdbgFab{display:none}
       <header class="main-hd">
         <h1>刷课</h1>
         <span class="sub" id="bhSubW"></span>
-        <div class="right">
-          <nav class="vtabs" id="dtabs" aria-label="刷课视图">
-            <button class="vtab on" data-dt="overview" type="button">课程</button>
-            <button class="vtab" data-dt="courses" type="button">任务<span class="bdg" id="tBdg" hidden>0</span></button>
-            <i class="dt-ind" id="dtInd" aria-hidden="true"></i>
-          </nav>
-        </div>
       </header>
 
       <!-- 焦点卡：一眼先看"刷到哪了"，主操作在右侧 -->
@@ -1045,26 +1037,10 @@ body.setting-page #fdbgFab{display:none}
         </div>
       </div>
 
-      <!-- 二级视图 1：课程总览（课程完成度 + 最近动作） -->
-      <div class="content" id="workOverview">
-        <div class="col" style="flex:0 0 340px">
-          <div class="col-hd"><b>课程 · 完成度</b><span class="r">按平台分组</span></div>
-          <ul class="col-body cnav" id="courseNav" tabindex="0" role="list"
-              aria-label="课程列表（↑↓ 滚动，PgUp/PgDn 翻页，Home/End 到两端）"></ul>
-          <button class="quiet-toggle" id="quietToggle" type="button" aria-expanded="false" hidden>
-            <span>已收起</span><b id="quietCount">0</b>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-          </button>
-        </div>
-        <div class="col" id="hEvents">
-          <div class="col-hd"><b>最近动作</b><span class="r num" id="heCount"></span></div>
-          <ul class="col-body he-list" id="heList"></ul>
-          <div class="col-foot">只显示最近几条 · 完整记录看「日志」板块</div>
-        </div>
-      </div>
-
-      <!-- 二级视图 2：任务树 -->
-      <div class="panelview" id="taskView" hidden>
+      <!-- 任务树：刷课板块唯一的工作区。
+           原来的「课程 / 任务」两个页签已合并 —— 课程完成度属于成绩，
+           「最近动作」和日志板块是同一份数据，都不该占这里。 -->
+      <div class="panelview" id="taskView">
         <p class="dlead" id="dLead">—</p>
         <nav class="tfbar" id="tFilters" hidden></nav>
         <ul class="drows" id="dList"><li class="row ghost">等待数据…</li></ul>
@@ -1257,6 +1233,16 @@ body.setting-page #fdbgFab{display:none}
         </div>
       </div>
       <div class="content">
+        <!-- 课程完成度从「刷课」搬过来：它本来就是成绩视角（刷到哪了 / 还差多少） -->
+        <div class="col" style="flex:0 0 300px">
+          <div class="col-hd"><b>课程 · 完成度</b><span class="r">按平台分组</span></div>
+          <ul class="col-body cnav" id="courseNav" tabindex="0" role="list"
+              aria-label="课程列表（↑↓ 滚动，PgUp/PgDn 翻页，Home/End 到两端）"></ul>
+          <button class="quiet-toggle" id="quietToggle" type="button" aria-expanded="false" hidden>
+            <span>已收起</span><b id="quietCount">0</b>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+        </div>
         <div class="col" style="flex:1.05">
           <div class="col-hd"><b>按平台分组</b><span class="r num" id="gPlatMeta"></span></div>
           <div class="col-body dbox" id="gCourseBox"></div>
@@ -2430,22 +2416,18 @@ function renderHero(S){
     vtEl.title = '';
   }
 
-  /* 侧栏全局状态卡（2026-11-14 重做）
-     驱动是单线程，一次只干一件事，所以主位必须给「正在干的那件」。
-     以前把刷课钉死在主位、讨论缩成最后一行小字 —— 发帖时主次是反的，
-     而且只判断 running，暂停了照样亮绿灯。现在按优先级取第一个命中的。 */
+  /* 侧栏全局状态卡：只反映驱动在干什么（2026-11-14）
+     讨论自动回复是服务端另一条线程，跟驱动无关，不往这张卡里掺。 */
   try{
     const _bp = $('#bPlat'), _bs = $('#bSt'), _bd = $('#bDot'),
           _bf = $('#bFill'), _bn = $('#bPct'), _bt = $('#bTime'),
-          _sep = $('#bSep'), _prog = $('#bProg'),
-          _subT = $('#bTDiscuss'), _subD = $('#bTDot');
+          _sep = $('#bSep'), _prog = $('#bProg');
     if (_bp){
       const _pn = {chaoxing:'学习通', uooc:'优课', zhihuishu:'智慧树'}[S.plat] || S.plat || '—';
-      const _disc = window.DISC_STATE || {};
       const _rest = s.rest_until ? Math.max(0, s.rest_until - Date.now()/1000) : 0;
-      let who = _pn, what = '', tone = 'off', pct = -1, detail = '', sub = '', subOn = false;
+      let what = '', tone = 'off', pct = -1, detail = '';
 
-      /* 优先级：被拦 > 断连 > 要登录 > 讨论在发帖 > 已暂停 > 未开始 > 休息 > 正常播放
+      /* 优先级：被拦 > 断连 > 要登录 > 已暂停 > 未开始 > 休息 > 正常播放
          要登录排在暂停前面：登录失效时驱动会自己按暂停，按暂停先判就看不到真原因 */
       if (s.alert){
         what = '被拦截'; tone = 'warn';
@@ -2456,9 +2438,6 @@ function renderHero(S){
       } else if (s.needs_login){
         what = '要登录'; tone = 'warn';
         detail = '刷课已停手，登录后自动续上';
-      } else if (_disc.busy){
-        who = '讨论'; what = '发表中'; tone = 'ok';
-        detail = _disc.msg || '正在发帖';
       } else if (s.paused){
         /* 自己按的暂停 = 灰（没事）；驱动自己停的（登录失效等） = 橙（要你处理）。
            驱动每轮把原话写进 pause_reason，手动那档固定是「手动暂停」 */
@@ -2478,7 +2457,7 @@ function renderHero(S){
         detail = '本次 ' + fmt(se.elapsed_sec||0);
       }
 
-      _bp.textContent = who;
+      _bp.textContent = _pn;
       _bs.textContent = what;
       _bs.className = tone;
       _bd.className = 'dot' + (tone === 'warn' ? ' warn' : (tone === 'ok' ? '' : ' idle'));
@@ -2489,24 +2468,6 @@ function renderHero(S){
       _sep.hidden = !_showBar;
       if (_showBar){ _bf.style.width = pct + '%'; _bn.textContent = pct + '%'; }
       _bt.textContent = detail;
-      /* 副行永远报「另一件事」：主位是刷课就报讨论，主位是讨论就报刷课。
-         讨论没在跑时不能写「空闲」——那是「随时待命」的意思，实际是根本没开。
-         按接口给的 ts 分三档：没收到过=没开始过，收到过但没跑=已停止。 */
-      if (who === '讨论'){
-        sub = _pn + ' · ' + (s.paused ? '已暂停' : (s.running ? playWord(S) : '未开始'));
-        subOn = !!s.running && !s.paused;
-      } else {
-        sub = '讨论 · ' + (_disc.busy ? '发表中'
-          : (_disc.ts ? '已停止' : '没开始过'));
-        subOn = !!_disc.busy;
-      }
-      if (_subT){
-        _subT.textContent = sub;
-        _subT.title = _disc.busy ? (_disc.msg || '正在发帖')
-          : (_disc.ts ? ('上次状态：' + new Date(_disc.ts * 1000).toLocaleString('zh-CN', {hour12:false}))
-                      : '还没跑过自动回复');
-      }
-      if (_subD) _subD.className = 'sdot' + (subOn ? ' live' : '');
     }
     /* 侧栏板块行的小状态点：真在播才绿；被拦/等登录/自动停转橙；手动暂停与停止转灰。
        以前只看 running，暂停了还亮绿点，和状态卡打架（2026-11-14 修） */
@@ -2920,11 +2881,23 @@ function navRowEl(x){
     .concat([meta.failed ? ('失败 ' + meta.failed) : '',
       meta.manual ? ('需人工 ' + meta.manual) : '', meta.fresh,
       (x.teacher && x.teacher !== '—' ? x.teacher : ''),
-      '点一下在右侧看章节']).filter(Boolean);
+      (document.body.dataset.board === 'work' ? '点一下在右侧看章节' : '')
+    ]).filter(Boolean);
   li.title = titleBits.join(' · ');
   li.onclick = ()=>{
-    /* 右侧已展开这门课：收起它（再点一下就是折叠，跟课程页里的标题同一个手势） */
     const cid = String(x.id || x.name);
+    const nav = $('#courseNav');
+    /* 这个列表现在住在「成绩」板块：点了只做选中，别把人甩到刷课页去
+       （详情在右边成绩列里，跳走反而丢上下文） */
+    if (document.body.dataset.board !== 'work'){
+      focusCid = cid;
+      if (nav){
+        nav.querySelectorAll('.cnav-i.sel').forEach(el=>{ if (el !== li) el.classList.remove('sel'); });
+        li.classList.add('sel');
+      }
+      return;
+    }
+    /* 右侧已展开这门课：收起它（再点一下就是折叠，跟课程页里的标题同一个手势） */
     const alreadyOpen = (dTab === 'courses') &&
       (cTouched.has(cid) ? !!cTouched.get(cid) : false);
     if (alreadyOpen){
@@ -2932,7 +2905,6 @@ function navRowEl(x){
       renderDetail();
       return;
     }
-    const nav = $('#courseNav');
     if (nav){
       nav.querySelectorAll('.cnav-i.sel').forEach(el=>{ if (el !== li) el.classList.remove('sel'); });
       li.classList.add('sel');
@@ -3108,7 +3080,7 @@ function cnavEdges(ul){
    dTab 只剩 courses / quiz / discuss / logs
    tFilter  = 全部|要人工|失败|已忽略
    cTouched = 每门课的展开状态（用户点过才记，没点过的走默认：正在刷的那门展开） */
-let dTab = 'overview', tFilter = 'all';
+let dTab = 'courses', tFilter = 'all';
 const cTouched = new Map();
 let focusCid = '';          // 左栏高亮的课 = 最近点过的那门
 let animOpenCid = '';       // 这一轮渲染要给哪门课播展开动画
@@ -3385,12 +3357,10 @@ function renderDetail(){
      quiz/discuss 各自面板、logs=日志面板（概览 + 时间轴） */
   const inQuiz = dTab === 'quiz';
   const inDiscuss = dTab === 'discuss';
-  const inOv = dTab === 'overview';
   const riskTotal = (S.s.risk && S.s.risk.total) || 0;
   $('#riskPane').hidden = dTab !== 'logs' || !(riskTotal > 0);
   $('#quizPane').hidden = !inQuiz;
   $('#discussPane').hidden = !inDiscuss;
-  $('#workOverview').hidden = !inOv;
   $('#taskView').hidden = dTab !== 'courses';
   const ul = dTab === 'logs' ? $('#logList') : $('#dList');
   ul.hidden = !(dTab === 'courses' || dTab === 'logs');
@@ -3820,7 +3790,9 @@ function renderTF(S){
   bar.appendChild(acts);
 }
 function syncTabOn(){
-  [...$('#dtabs').children].forEach(x=>{
+  const bar = $('#dtabs');
+  if (!bar) return;             /* 页签已并掉，这里只兜旧 DOM */
+  [...bar.children].forEach(x=>{
     if (!x.dataset || !x.dataset.dt) return;
     x.classList.toggle('on', x.dataset.dt===dTab);
   });
@@ -3875,10 +3847,10 @@ function tabPosOf(t){
   return btns.findIndex(b=>b.dataset.dt===t);
 }
 function setDT(t){
-  /* 「风险」已并入「日志」、「任务」已并入「课程」：
-     任何残留调用（旧代码 / 书签）都安全落到合并后的那个页签 */
+  /* 「风险」已并入「日志」、「课程」已并入「任务」：
+     任何残留调用（旧代码 / 书签 / #overview）都安全落到合并后的那个视图 */
   if (t === 'risk') t = 'logs';
-  if (t === 'tasks' || t === 'course') t = 'courses';
+  if (t === 'tasks' || t === 'course' || t === 'overview') t = 'courses';
   const prevTab = dTab;
   const oldPos = tabPosOf(dTab);
   dTab = t;
@@ -3908,8 +3880,8 @@ function setDT(t){
    一板块一屏。lastWorkTab 只记「课程 / 任务」这两个刷课页签：
    以前 boardOf('logs') 也返回 work，点过日志后 lastWorkTab 被写成 'logs'，
    再点「刷课」就被送回日志（2026-11-13 修）。设置页同理，不许污染它。 */
-var lastWorkTab = 'overview';
-const WORK_TABS = ['overview','courses'];
+var lastWorkTab = 'courses';
+const WORK_TABS = ['courses'];
 function boardOf(t){
   return t === 'discuss' ? 'discuss' : t === 'quiz' ? 'quiz'
     : t === 'grades' ? 'grades' : 'work';
@@ -3994,10 +3966,11 @@ function focusCourse(x){
     if (li) li.scrollIntoView({block:'start', behavior:'smooth'});
   });
 }
-$('#dtabs').addEventListener('click',e=>{
+/* 页签已并掉（课程/任务合并），这里保留兜底：旧 DOM 或书签还能点 */
+const _dtabsEl = $('#dtabs');
+if (_dtabsEl) _dtabsEl.addEventListener('click',e=>{
   const b = e.target.closest('button[data-dt]');
   if(!b) return;
-  /* 一个页签一套内容：课程页永远＝课程列表，展开就在原地展开 */
   setDT(b.dataset.dt);
 });
 /* 侧栏点板块：刷课回到上次那个页（课程 / 日志），讨论和答题各自独占 */
@@ -4005,7 +3978,7 @@ $('#boards').addEventListener('click',e=>{
   const b = e.target.closest('.brow');
   if(!b) return;
   const target = b.dataset.board;
-  setDT(target === 'work' ? (lastWorkTab || 'overview') : target);
+  setDT(target === 'work' ? (lastWorkTab || 'courses') : target);
 });
 $('#bLogs').addEventListener('click', ()=>setDT('logs'));
 
@@ -4926,16 +4899,6 @@ async function openQuizItem(name, btn){
         renderCourses();
       }
       setRun(s.busy);
-      /* 侧栏状态卡：这里只把讨论状态存进全局，主位/副行由 renderHero 统一画。
-         以前这里直接改 DOM，和每秒一次的 renderHero 抢同一块，谁后跑谁赢 —— 会闪。 */
-      window.DISC_STATE = {
-        busy: !!s.busy,
-        phase: s.phase || '',
-        stage: s.stage || '',
-        msg: s.msg || '',
-        next: Number(s.next_post_at || 0),
-        ts: Number(s.ts || 0)
-      };
       if (prevSrv && !s.busy) loadRuns();      // 一轮跑完自动刷流水
       prevSrv = !!s.busy;
       if (hist){
@@ -5007,7 +4970,7 @@ function applyDemo(k, sc){
   if (k) cur = k;
   if (sc !== undefined) scene = sc; else if (k) scene = 'normal';
   V = buildView(cur, scene);
-  dTab = 'overview'; tFilter = 'all';
+  dTab = 'courses'; tFilter = 'all';
   keepSave();
   renderPills(cur);
   renderScns();
@@ -5154,11 +5117,11 @@ async function testNotify(){
 }
 
 $('#btnNotify').onclick = ()=>setDT('notify');
-$('#nClose').onclick = ()=>setDT(lastWorkTab || 'overview');
+$('#nClose').onclick = ()=>setDT(lastWorkTab || 'courses');
 /* 整屏页面点空白处不关闭；只有返回按钮 / ESC 能退出，避免误触 */
 document.addEventListener('keydown', e=>{
   if (e.key === 'Escape' && (dTab === 'notify' || dTab === 'pref'))
-    setDT(lastWorkTab || 'overview');
+    setDT(lastWorkTab || 'courses');
 });
 document.querySelectorAll('#nPick button').forEach(b=>{
   b.onclick = ()=>pickChannel(b.dataset.pick);
@@ -5304,7 +5267,7 @@ function renderRiskPane(){
   box.innerHTML = buildRiskHtml(r);
 }
 $('#btnSet').onclick = ()=>setDT('pref');
-$('#sClose').onclick = ()=>setDT(lastWorkTab || 'overview');
+$('#sClose').onclick = ()=>setDT(lastWorkTab || 'courses');
 document.querySelectorAll('#sDlg [data-rate]').forEach(b=>b.onclick = ()=>{ SETT.rate = +b.dataset.rate; renderSett(); });
 document.querySelectorAll('#sDlg [data-sound]').forEach(b=>b.onclick = ()=>{ SETT.allow_sound = b.dataset.sound === '1'; renderSett(); });
 document.querySelectorAll('#sDlg [data-pace]').forEach(b=>b.onclick = ()=>{ SETT.pace = b.dataset.pace; renderSett(); });
@@ -5395,7 +5358,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.22.2';
+const VER = '1.23.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5581,17 +5544,13 @@ function pipTick(){
      最后一行给出"要你干什么"。这条以前漏了 —— 小窗只显示播放状态，拦截时还是绿的"播放中"。 */
   const al = S.s.alert;
   const alText = al ? ((al.code ? (al.code + ' ') : '') + '要你输验证码') : '';
-  /* 和侧栏卡同一套优先级：谁在干就报谁。以前小窗只认刷课，
-     讨论在发帖时还写着「播放中」，主次是反的（2026-11-14 同步） */
-  const disc = window.DISC_STATE || {};
   const st = byId('p-state');
   if (st){
     const live = S.s.play_state === 'playing';
-    st.textContent = al ? ('⛔ ' + alText) : (disc.busy ? '讨论 · 发表中' : playWord(S));
+    st.textContent = al ? ('⛔ ' + alText) : playWord(S);
     const col = al ? C.err
-      : (disc.busy ? C.ok
       : (S.s.needs_login ? C.warn
-      : (S.s.paused ? C.warn : (live ? C.ok : C.faint))));
+      : (S.s.paused ? C.warn : (live ? C.ok : C.faint)));
     st.style.color = col;
     if (dot) dot.style.background = col;
   }
@@ -5614,8 +5573,7 @@ function pipTick(){
   if (ch) ch.textContent = c.chapters_total ? ((c.overall_pct||0)+'% · 第 '+c.current_chapter+'/'+c.chapters_total+' 章') : '';
   const l = byId('p-last');
   if (l) l.textContent = al ? '已停手 · 切到浏览器输验证码'
-    : (disc.busy ? (disc.msg || '正在发帖')
-    : (S.s.paused ? (S.s.pause_reason || '已暂停') : (S.s.last_action || '—')));
+    : (S.s.paused ? (S.s.pause_reason || '已暂停') : (S.s.last_action || '—'));
   /* 拦截时整窗加一圈红内边，缩到很小也能注意到 */
   if (d.body) d.body.style.boxShadow = al ? ('inset 0 0 0 2px ' + C.err) : 'none';
 }
