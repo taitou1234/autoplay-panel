@@ -38,6 +38,21 @@
   --line-hover:#3d434f;
   --r-full:999px;
   --spring:cubic-bezier(.34,1.56,.64,1);
+
+  /* ---------- 动效规范（2026-11-14 统一） ----------
+     数值参照 Ant Design 的 motionDurationFast/Mid/Slow 三档
+     （0.1s / 0.2s / 0.3s）与 motionEaseOut，shadcn/Radix 的折叠也是 200ms ease-out。
+     全站只允许用下面这几个变量，别再写裸数字（之前散着 .12/.14/.15/.18/.19/.2/.3/.4 八种）。
+       --t-1 微交互：hover / 按下 / 焦点 / 徽标数字变化
+       --t-2 结构变化：展开收起 / 弹层进出 / 页签滑块 / 进度条
+       --t-3 场景切换：切板块 / 整屏设置页 / 大列表换内容
+     缓动只两档：进场用 --e-out（快出慢停），双向过渡用 --e-inout（起止都稳）。
+     --spring 只给"该有回弹感"的地方（首屏入场），别到处用，会显廉价。 */
+  --t-1:120ms;
+  --t-2:200ms;
+  --t-3:280ms;
+  --e-out:cubic-bezier(.215,.61,.355,1);
+  --e-inout:cubic-bezier(.645,.045,.355,1);
 }
 html[data-theme="light"]{
   color-scheme:light;
@@ -74,7 +89,7 @@ select{font:inherit;color:var(--fg);background-color:var(--row);
   appearance:none;-webkit-appearance:none;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%238b919c' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat:no-repeat;background-position:right 7px center;
-  transition:border-color .14s,color .14s}
+  transition:border-color var(--t-1) var(--e-out),color var(--t-1) var(--e-out)}
 select:hover{border-color:var(--line-hover);color:var(--fg)}
 html[data-theme="light"] select{background-color:#fff}
 select:focus-visible{border-color:var(--info)}
@@ -103,9 +118,13 @@ svg{display:block;flex:none}
   border:1px solid var(--line);border-radius:6px;padding:1px 6px}
 .ver.old{color:var(--warn);border-color:rgba(210,153,34,.4)}
 .icon-btn{width:26px;height:26px;border-radius:7px;display:inline-flex;align-items:center;
-  justify-content:center;color:var(--fg2);flex:none}
+  justify-content:center;color:var(--fg2);flex:none;
+  transition:background var(--t-1) var(--e-out),color var(--t-1) var(--e-out)}
 .icon-btn:hover{background:var(--row2);color:var(--fg)}
 
+/* 状态点变色统一走 200ms：绿↔橙↔灰硬切会像闪屏 */
+.dot,.pill i,.nav-i .bn.dot,.nav-foot .mdot,.badge .mini-dot{
+  transition:background var(--t-2) var(--e-out),box-shadow var(--t-2) var(--e-out)}
 .dot{width:6px;height:6px;border-radius:99px;background:var(--ok);flex:none;
   box-shadow:0 0 0 3px rgba(63,185,80,.12)}
 .dot.warn{background:var(--warn);box-shadow:0 0 0 3px rgba(210,153,34,.12)}
@@ -117,7 +136,7 @@ svg{display:block;flex:none}
 .statbox .top{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--fg2)}
 .statbox .top b{color:var(--fg);font-weight:500}
 .prog{height:3px;background:var(--track);border-radius:99px;overflow:hidden}
-.prog i{display:block;height:100%;width:0;background:var(--blue);border-radius:99px;transition:width .4s}
+.prog i{display:block;height:100%;width:0;background:var(--blue);border-radius:99px;transition:width var(--t-3) var(--e-out)}
 .statbox .nums{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--fg3);
   font-variant-numeric:tabular-nums}
 .statbox .nums b{color:var(--fg2);font-weight:500}
@@ -136,7 +155,7 @@ svg{display:block;flex:none}
 .nav-list{flex:none;display:flex;flex-direction:column;gap:1px}
 .nav-i{display:flex;align-items:center;gap:9px;width:100%;min-height:34px;padding:5px 9px;
   border-radius:7px;font-size:13px;color:var(--fg2);text-align:left;
-  transition:background .12s,color .12s}
+  transition:background var(--t-1) var(--e-out),color var(--t-1) var(--e-out)}
 .nav-i:hover{background:var(--row);color:var(--fg)}
 .nav-i.on{background:var(--row2);color:var(--fg);font-weight:500}
 .nav-i.ok{color:var(--ok)}
@@ -181,9 +200,11 @@ svg{display:block;flex:none}
 .vtabs{display:flex;gap:2px;position:relative}
 .dt-ind{position:absolute;left:0;bottom:0;height:2px;width:0;background:var(--fg);
   border-radius:2px;pointer-events:none;opacity:0;
-  transition:transform .2s var(--spring),width .2s var(--spring),opacity .2s}
-.vtab{height:27px;padding:0 11px;border-radius:6px;font-size:12.5px;color:var(--fg3)}
+  transition:transform var(--t-2) var(--spring),width var(--t-2) var(--spring),opacity var(--t-2) var(--e-inout)}
+.vtab{height:27px;padding:0 11px;border-radius:6px;font-size:12.5px;color:var(--fg3);
+  transition:color var(--t-1) var(--e-out),background var(--t-1) var(--e-out),transform var(--t-1) var(--e-out)}
 .vtab:hover{color:var(--fg2);background:var(--row)}
+.vtab:active{transform:scale(.97)}
 .vtab.on{color:var(--fg);background:var(--row2)}
 .vtab .bdg{display:inline-block;margin-left:5px;font-size:11px;color:var(--warn);
   font-variant-numeric:tabular-nums}
@@ -191,7 +212,7 @@ svg{display:block;flex:none}
 /* ---------- 按钮 ---------- */
 .btn{height:32px;padding:0 14px;border-radius:7px;font-size:12.5px;font-weight:500;
   display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;
-  transition:background .14s,border-color .14s,color .14s}
+  transition:background var(--t-1) var(--e-out),border-color var(--t-1) var(--e-out),color var(--t-1) var(--e-out)}
 .btn.main{background:var(--blue);color:#fff}
 .btn.main:hover{background:#3d78ff}
 .btn.ghost{background:transparent;border:1px solid var(--line2);color:var(--fg2)}
@@ -200,7 +221,7 @@ svg{display:block;flex:none}
 /* 主操作按钮（JS 会整只改 className = 'cta ' + mk，四个态都要有样子） */
 .cta{height:38px;padding:0 20px;border-radius:999px;font-size:13.5px;font-weight:500;
   display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:none;
-  background:var(--blue);color:#fff;transition:background .15s,transform .1s}
+  background:var(--blue);color:#fff;transition:background var(--t-1) var(--e-out),transform var(--t-1) var(--e-out)}
 .cta:hover{background:#3d78ff}
 .cta:active{transform:scale(.97)}
 .cta.pause{background:var(--row2);color:var(--fg);border:1px solid var(--line2)}
@@ -220,7 +241,7 @@ svg{display:block;flex:none}
 .chips{display:flex;gap:8px;flex-wrap:wrap}
 .chip{height:32px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);
   color:var(--fg2);font-size:12.5px;font-weight:500;
-  display:inline-flex;align-items:center;transition:color .14s,border-color .14s}
+  display:inline-flex;align-items:center;transition:color var(--t-1) var(--e-out),border-color var(--t-1) var(--e-out)}
 .chip:hover{color:var(--fg);border-color:var(--line-hover)}
 .chip.danger:hover{color:var(--err);border-color:rgba(248,81,73,.5)}
 .chip.retry{color:var(--warn);border-color:rgba(210,153,34,.4)}
@@ -245,7 +266,7 @@ svg{display:block;flex:none}
 /* 本节进度细条（renderHero 仍写 .bigtrack 类名，这里按 demo 的细条出） */
 .bigtrack{flex:1;min-width:60px;max-width:280px;height:3px;background:var(--track);
   border-radius:99px;overflow:hidden}
-.bigtrack i{display:block;height:100%;width:0;background:var(--bar-fill);border-radius:99px;transition:width .3s}
+.bigtrack i{display:block;height:100%;width:0;background:var(--bar-fill);border-radius:99px;transition:width var(--t-3) var(--e-out)}
 .bigtrack.live i{background:var(--ok)}
 .bigtrack.done i{background:var(--ok)}
 /* 没有视频时的空态：轨道和那个 28px 的「—」全收掉，只留一行说明
@@ -265,7 +286,9 @@ svg{display:block;flex:none}
 .prow .cap{font-size:11px;color:var(--fg3);flex:none;margin-right:2px}
 .pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 11px;
   border-radius:999px;border:1px solid var(--line);color:var(--fg3);font-size:12px;
-  font-variant-numeric:tabular-nums}
+  font-variant-numeric:tabular-nums;
+  transition:border-color var(--t-1) var(--e-out),color var(--t-1) var(--e-out),
+             background var(--t-1) var(--e-out)}
 .pill i{width:6px;height:6px;border-radius:99px;background:#4a4f5c;flex:none}
 .pill small{font-size:11px;color:var(--fg3)}
 .pill.on{color:var(--fg);border-color:var(--line2)}
@@ -355,7 +378,8 @@ svg{display:block;flex:none}
 /* ---------- 课程完成度（原侧栏课程树搬进刷课板块） ---------- */
 .cnav{padding:6px 8px 10px}
 .cnav-i{padding:7px 7px 8px;display:flex;flex-direction:column;gap:5px;border-radius:8px;
-  cursor:pointer;position:relative}
+  cursor:pointer;position:relative;
+  transition:background var(--t-1) var(--e-out)}
 .cnav-i:hover{background:var(--row)}
 .cnav-i.sel{background:var(--row2)}
 .cnav-i .cdot{display:none}
@@ -384,18 +408,27 @@ svg{display:block;flex:none}
 .cnav-grp .gnm{color:var(--fg2)}
 .cnav-grp .gn{margin-left:auto;font-variant-numeric:tabular-nums}
 .cnav-grp .gref{width:20px;height:20px;border-radius:6px;display:inline-flex;
-  align-items:center;justify-content:center;color:var(--fg3)}
+  align-items:center;justify-content:center;color:var(--fg3);
+  transition:background var(--t-1) var(--e-out),color var(--t-1) var(--e-out)}
 .cnav-grp .gref:hover{background:var(--row2);color:var(--fg)}
 .cnav-grp .gref.loading svg{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .cnav-fold{display:flex;align-items:center;gap:6px;padding:8px 6px;font-size:12px;
   color:var(--fg2);cursor:pointer;border-top:1px solid var(--line);margin-top:6px}
 .cnav-fold:hover{color:var(--fg)}
-.cnav-fold .fchev{display:flex;transition:transform .15s}
+.cnav-fold .fchev{display:flex;transition:transform var(--t-2) var(--e-out)}
 .cnav-fold .fnum{margin-left:auto;color:var(--fg3);font-variant-numeric:tabular-nums}
-/* 折叠箭头：收起时朝右（>），展开时朝下（∨）——以前是反的 */
-.cnav li[hidden]{display:none}
-.cnav-fold .fchev{transition:transform .15s}
+/* 折叠箭头：收起朝右（>）、展开朝下（∨） */
+.cnav-fold:not(.closed) .fchev{transform:rotate(90deg)}
+/* 折叠体：grid 0fr ↔ 1fr 做高度过渡，浏览器能对 fr 插值，不用 JS 量高度
+   （项目里 .crow-wrap 用的是同一套）。内容同步淡入淡出，避免收起时文字硬切 */
+.cnav-sub{display:grid;grid-template-rows:1fr;flex:none;
+  transition:grid-template-rows var(--t-2) var(--e-inout)}
+.cnav-sub.closed{grid-template-rows:0fr}
+.cnav-sub > ul{display:flex;flex-direction:column;gap:2px;min-height:0;overflow:hidden;
+  list-style:none;margin:0;padding:0;
+  transition:opacity var(--t-2) var(--e-out)}
+.cnav-sub.closed > ul{opacity:0}
 .cnav-fold:not(.closed) .fchev{transform:rotate(90deg)}
 .quiet-toggle{flex:none;display:flex;align-items:center;gap:6px;margin:0 13px 10px;
   padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card2);
@@ -430,7 +463,8 @@ svg{display:block;flex:none}
 .drows{flex:1;min-height:0;overflow-y:auto;padding:2px 2px 28px;overscroll-behavior:contain;
   display:flex;flex-direction:column}
 .drows .row{flex:none;display:flex;align-items:center;gap:11px;padding:9px 10px;
-  border-bottom:1px solid rgba(35,39,47,.65);min-width:0}
+  border-bottom:1px solid rgba(35,39,47,.65);min-width:0;
+  transition:background var(--t-1) var(--e-out)}
 .drows .row:last-child{border-bottom:0}
 .drows .row.ghost{color:var(--fg3);font-size:12px}
 .drows .row .ico{color:var(--fg3);display:flex;flex:none}
@@ -463,7 +497,7 @@ svg{display:block;flex:none}
 .drows .row .st.off{color:var(--fg3)}
 .drows .row .st.pending{color:var(--fg3)}
 .drows .row .st.paused{color:var(--warn)}
-.drows .row .chev{color:var(--fg3);transition:transform .15s}
+.drows .row .chev{color:var(--fg3);transition:transform var(--t-2) var(--e-out)}
 .drows .row.crow{cursor:pointer}
 .drows .row.crow:hover{background:var(--row)}
 .drows .row.crow.open{background:var(--row)}
@@ -478,7 +512,7 @@ svg{display:block;flex:none}
 /* 章节头 */
 .drows .row.chap-hd{cursor:pointer;gap:8px;padding:8px 10px}
 .drows .row.chap-hd:hover{background:var(--row)}
-.drows .row.chap-hd .chchev{color:var(--fg3);display:flex;transition:transform .15s}
+.drows .row.chap-hd .chchev{color:var(--fg3);display:flex;transition:transform var(--t-2) var(--e-out)}
 .drows .row.chap-hd.closed .chchev{transform:rotate(0)}
 .drows .row.chap-hd:not(.closed) .chchev{transform:rotate(90deg)}
 .drows .row.chap-hd .cht{font-size:12px;font-weight:500;color:var(--fg2);flex:none}
@@ -489,7 +523,7 @@ svg{display:block;flex:none}
 .drows .row.chap-hd .chb.manual{color:var(--warn)}
 .drows .row.chap-hd .chb.fail{color:var(--err)}
 /* 展开层：0fr→1fr 高度过渡 */
-.crow-wrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows .19s ease;flex:none}
+.crow-wrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--t-2) var(--e-inout);flex:none}
 .crow-wrap.open{grid-template-rows:1fr}
 .crow-body{overflow:hidden;min-height:0;display:flex;flex-direction:column;
   padding-left:18px}
@@ -573,7 +607,7 @@ svg{display:block;flex:none}
 .qbtn{height:32px;padding:0 15px;border-radius:8px;border:1px solid var(--line2);
   color:var(--fg2);font-size:12.5px;font-weight:500;
   display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;
-  transition:color .14s,border-color .14s,background .14s}
+  transition:color var(--t-1) var(--e-out),border-color var(--t-1) var(--e-out),background var(--t-1) var(--e-out)}
 .qbtn:hover:enabled{color:var(--fg);border-color:var(--line-hover)}
 .qbtn:disabled{opacity:.5;cursor:default}
 .qbtn-main{background:var(--blue);border-color:var(--blue);color:#fff}
@@ -581,7 +615,9 @@ svg{display:block;flex:none}
 .qbtn-stop{background:rgba(248,81,73,.1);border-color:rgba(248,81,73,.4);color:var(--err)}
 .qbtn-stop:hover:enabled{background:rgba(248,81,73,.18);color:var(--err)}
 .qmini{height:24px;padding:0 10px;border-radius:6px;border:1px solid var(--line);
-  color:var(--fg3);font-size:11.5px;display:inline-flex;align-items:center;flex:none}
+  color:var(--fg3);font-size:11.5px;display:inline-flex;align-items:center;flex:none;
+  transition:color var(--t-1) var(--e-out),border-color var(--t-1) var(--e-out),
+             background var(--t-1) var(--e-out)}
 .qmini:hover:enabled{color:var(--fg);border-color:var(--line2)}
 .qmini:disabled{opacity:.5}
 .qmini.on{color:var(--ok);border-color:rgba(63,185,80,.4)}
@@ -623,7 +659,7 @@ svg{display:block;flex:none}
 .dpTag.warn{color:var(--warn);border-color:rgba(210,153,34,.35)}
 .dpL2{font-size:12px;color:var(--fg3)}
 .dpBar{height:3px;background:var(--track);border-radius:99px;overflow:hidden;max-width:280px}
-.dpBar i{display:block;height:100%;width:0;background:var(--blue);border-radius:99px;transition:width .4s}
+.dpBar i{display:block;height:100%;width:0;background:var(--blue);border-radius:99px;transition:width var(--t-3) var(--e-out)}
 .dpProg{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--fg3);min-width:0}
 .dpProg .dpBar{flex:1;max-width:200px}
 .dpProgCap{flex:none}
@@ -676,7 +712,10 @@ svg{display:block;flex:none}
 .gplat .r{margin-left:auto;font-variant-numeric:tabular-nums}
 .gplat .none{font-size:11px;color:var(--fg3)}
 .gc{border:1px solid var(--line);border-radius:9px;padding:8px 11px;background:var(--card2);
-  display:flex;flex-direction:column;gap:5px;flex:none;cursor:pointer}
+  display:flex;flex-direction:column;gap:5px;flex:none;cursor:pointer;
+  transition:border-color var(--t-1) var(--e-out),background var(--t-1) var(--e-out),
+             transform var(--t-1) var(--e-out)}
+.gc:active{transform:scale(.99)}
 .gc:hover{border-color:var(--line2)}
 .gc.on{border-color:var(--blue);background:rgba(47,107,255,.07)}
 .gc-l1{display:flex;align-items:center;gap:8px;min-width:0}
@@ -707,6 +746,13 @@ svg{display:block;flex:none}
 /* ---------- 弹层（通知 / 偏好 / 确认 / 旧包清理） ---------- */
 .dlg,.ndlg{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center}
 .dlg[hidden],.ndlg[hidden]{display:none}
+/* 弹层进场：mask 淡入 + 内容上浮，200ms（Ant Design motionDurationMid 档）。
+   用 :not([hidden]) 命中——JS 只要切 hidden 就会重播，不需要 remove/re-add class */
+@keyframes dlgIn{from{opacity:0}to{opacity:1}}
+@keyframes dlgBoxIn{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+.dlg:not([hidden]),.ndlg:not([hidden]):not(.as-page){animation:dlgIn var(--t-2) var(--e-out) both}
+.dlg:not([hidden]) .dlg-box,.dlg:not([hidden]) .nbox,
+.ndlg:not([hidden]):not(.as-page) .nbox{animation:dlgBoxIn var(--t-2) var(--e-out) both}
 .dlg-scrim{position:absolute;inset:0;background:rgba(0,0,0,.55)}
 .dlg-box{position:relative;width:min(460px,92vw);max-height:82dvh;overflow-y:auto;
   background:var(--card2);border:1px solid var(--line2);border-radius:14px;padding:18px;
@@ -772,10 +818,10 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 /* ---------- 侧边隐藏区抽屉 ---------- */
 .qdrawer{position:fixed;inset:0;z-index:50;pointer-events:none}
 .qdrawer .qd-scrim{position:absolute;inset:0;background:rgba(0,0,0,.4);opacity:0;
-  transition:opacity .18s}
+  transition:opacity var(--t-2) var(--e-out)}
 .qdrawer .qd-panel{position:absolute;top:0;right:0;bottom:0;width:min(360px,88vw);
   background:var(--card2);border-left:1px solid var(--line2);transform:translateX(102%);
-  transition:transform .2s ease;display:flex;flex-direction:column;padding:16px;gap:10px}
+  transition:transform var(--t-2) var(--e-out);display:flex;flex-direction:column;padding:16px;gap:10px}
 .qdrawer.open{pointer-events:auto}
 .qdrawer.open .qd-scrim{opacity:1}
 .qdrawer.open .qd-panel{transform:none}
@@ -793,7 +839,7 @@ html[data-theme="light"] .nbox{box-shadow:0 24px 48px -24px rgba(16,19,23,.35)}
 #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(8px);
   background:var(--row2);border:1px solid var(--line2);color:var(--fg);
   font-size:12.5px;padding:9px 16px;border-radius:999px;opacity:0;pointer-events:none;
-  transition:opacity .2s,transform .2s;z-index:80;max-width:70vw;
+  transition:opacity var(--t-2) var(--e-out),transform var(--t-2) var(--e-out);z-index:80;max-width:70vw;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---------- 入场动画 ---------- */
@@ -823,7 +869,10 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{
   /* 从侧栏右边缘开始铺，别把左侧导航盖成一条纯黑 */
   inset:0 0 0 var(--page-left,236px);
   padding:14px 20px 18px 20px;
-  align-items:stretch;justify-content:stretch}
+  align-items:stretch;justify-content:stretch;
+  /* 整屏页切换：280ms 档（跨板块，比弹层慢一档），class 一加就重播 */
+  animation:pageIn var(--t-3) var(--e-out) both}
+@keyframes pageIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .ndlg.as-page .nfoot{margin-top:auto;padding-top:16px}
 /* 整屏页右下角就是「保存并生效」，别让调试日志的悬浮胶囊压住它 */
 body.setting-page #fdbgFab{display:none}
@@ -838,7 +887,7 @@ body.setting-page #fdbgFab{display:none}
 /* 切板块的轻淡入：只在 setDT 里触发，状态轮询不碰，所以不会每 3 秒闪一遍。
    重播靠 JS 的 remove → void offsetWidth → add，见 animatePanelIn()。 */
 @keyframes panelIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-.panel-in{animation:panelIn .22s ease-out both}
+.panel-in{animation:panelIn var(--t-3) var(--e-out) both}
 
 /* ---------- 前端运行日志（测试用，桌面端浮层） ----------
    独立于业务渲染：不写屏幕宽度断点，只按面板自身定高。
@@ -849,7 +898,7 @@ body.setting-page #fdbgFab{display:none}
   display:flex;align-items:center;gap:8px;cursor:pointer;
   background:var(--row2);border:1px solid var(--line2);color:var(--fg2);
   font:500 12px/1 inherit;padding:9px 14px;border-radius:999px;
-  opacity:.72;transition:opacity .2s,border-color .2s}
+  opacity:.72;transition:opacity var(--t-2) var(--e-out),border-color var(--t-2) var(--e-out)}
 #fdbgFab button:hover{opacity:1;border-color:var(--line-hover);color:var(--fg)}
 #fdbgFab .fdot{min-width:17px;height:17px;padding:0 4px;border-radius:999px;
   background:var(--err);color:#fff;font-size:10px;line-height:17px;text-align:center;display:none}
@@ -913,7 +962,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.25.0</span>
+      <span class="ver" id="verTag" title="版本">v1.26.0</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -2968,17 +3017,35 @@ function renderCourseNav(){
   const openSkip   = navNoNeedOpen === null ? autoOpen : !!navNoNeedOpen;
   const openUnk    = navUnknownOpen === null ? (!hasNeed && !hasRest) : !!navUnknownOpen;
   ul.classList.remove('folded','ufolded');
-  /* 折叠行：标题 + 门数 + 展开状态。点击只改自己的开关，不影响另外两组 */
-  const foldHead = (label, n, open, title, toggle)=>{
+  /* 折叠体：grid 0fr → 1fr，浏览器能对 fr 插值，不用 JS 量高度（和 .crow-wrap 同一套）。
+     点击时**不重建 DOM**，只切 class —— 一重建动画就没了（新节点直接从收起态开始）。 */
+  const foldGroup = (label, n, open, title, setOpen, rows, cls)=>{
+    const wrap = document.createElement('li');
+    wrap.className = 'cnav-sub' + (open ? '' : ' closed');
+    const inner = document.createElement('ul');
+    rows.forEach(x=>{
+      const li = navRowEl(x);
+      if (cls) li.classList.add(cls);
+      inner.appendChild(li);
+    });
+    wrap.appendChild(inner);
     const fh = document.createElement('li');
     fh.className = 'cnav-fold' + (open ? '' : ' closed');
     fh.innerHTML = '<span class="fchev">' + svgOf('next', 12) + '</span>'
       + '<span class="fname"></span><span class="fnum"></span>';
     fh.querySelector('.fname').textContent = label;
     fh.querySelector('.fnum').textContent = n + ' 门';
-    fh.title = title + '；点一下' + (open ? '收起' : '展开');
-    fh.onclick = ()=>{ toggle(!open); ul.dataset.sig = ''; renderCourseNav(); };
-    return fh;
+    fh.title = title;
+    fh.onclick = ()=>{
+      /* 必须读 DOM 的实时状态，不能用渲染时的闭包变量 open ——
+         不重建 DOM 的话 open 永远停在第一次渲染的值，第二次点就点不动了 */
+      const nowOpen = !wrap.classList.contains('closed');
+      setOpen(!nowOpen);
+      wrap.classList.toggle('closed', nowOpen);
+      fh.classList.toggle('closed', nowOpen);
+      fh.title = title + '；点一下' + (nowOpen ? '展开' : '收起');
+    };
+    return [fh, wrap];
   };
   groups.forEach(g=>{
     const hd = document.createElement('li');
@@ -3023,34 +3090,19 @@ function renderCourseNav(){
     });
     need.forEach(x=>ul.appendChild(navRowEl(x)));
     if (doneRows.length){
-      ul.appendChild(foldHead('已刷完的课', doneRows.length, openDone,
-        '进度已到 100%，不会再安排刷', v=>{ navDoneOpen = v; }));
-      doneRows.forEach(x=>{
-        const li = navRowEl(x);
-        li.classList.add('cnav-done-row');
-        li.hidden = !openDone;
-        ul.appendChild(li);
-      });
+      const [fh, wrap] = foldGroup('已刷完的课', doneRows.length, openDone,
+        '进度已到 100%，不会再安排刷', v=>{ navDoneOpen = v; }, doneRows, 'cnav-done-row');
+      ul.appendChild(fh); ul.appendChild(wrap);
     }
     if (skipRows.length){
-      ul.appendChild(foldHead('不用刷的课', skipRows.length, openSkip,
-        '没有任务点 / 不计进度，刷不到分数', v=>{ navNoNeedOpen = v; }));
-      skipRows.forEach(x=>{
-        const li = navRowEl(x);
-        li.classList.add('cnav-unneeded');
-        li.hidden = !openSkip;
-        ul.appendChild(li);
-      });
+      const [fh, wrap] = foldGroup('不用刷的课', skipRows.length, openSkip,
+        '没有任务点 / 不计进度，刷不到分数', v=>{ navNoNeedOpen = v; }, skipRows, 'cnav-unneeded');
+      ul.appendChild(fh); ul.appendChild(wrap);
     }
     if (unknown.length){
-      ul.appendChild(foldHead('未扫描的课', unknown.length, openUnk,
-        '还没有任务点/节数数据', v=>{ navUnknownOpen = v; }));
-      unknown.forEach(x=>{
-        const li = navRowEl(x);
-        li.classList.add('cnav-unknown-row');
-        li.hidden = !openUnk;
-        ul.appendChild(li);
-      });
+      const [fh, wrap] = foldGroup('未扫描的课', unknown.length, openUnk,
+        '还没有任务点/节数数据', v=>{ navUnknownOpen = v; }, unknown, 'cnav-unknown-row');
+      ul.appendChild(fh); ul.appendChild(wrap);
     }
   });
   ul.scrollTop = keepY;
@@ -5409,7 +5461,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.25.0';
+const VER = '1.26.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5555,7 +5607,7 @@ function miniCss(){
     '.rate{margin-left:auto;font-size:11px;color:'+T.faint+';font-variant-numeric:tabular-nums}' +
     '.name{font-size:12px;line-height:17px;color:'+T.dim+';overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
     '.bar{height:4px;border-radius:99px;background:'+T.track+';overflow:hidden;margin:2px 0}' +
-    '.bar>i{display:block;height:100%;width:0;background:'+T.ok+';transition:width .2s ease}' +
+    '.bar>i{display:block;height:100%;width:0;background:'+T.ok+';transition:width 200ms cubic-bezier(.215,.61,.355,1)}' +
     '.numrow{display:flex;justify-content:space-between;gap:12px;font-size:11px;line-height:16px;color:'+T.faint+';font-variant-numeric:tabular-nums}' +
     '.last{font-size:11px;line-height:16px;color:'+T.dim+';overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
     '.pbtns{display:flex;gap:8px;margin-top:2px}' +
