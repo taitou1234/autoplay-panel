@@ -225,6 +225,12 @@ def sync(port=None, ids=None):
         cs = [c for c in cs if c["course_id"] in ids]
     st = {"ok": True, "courses_ok": 0, "courses_all": len(cs),
           "auto": 0, "kept_manual": 0, "dropped": 0, "errors": []}
+    if not cs:
+        # 新装的包第一次点刷新会走到这里：驱动还没扫过课程，tasks.json 没有 groups。
+        # 不报错，给一句能照做的话 —— 用户不需要知道 tasks.json 是什么。
+        st["msg"] = "还没扫到课程：先让刷课跑几分钟（它会扫描课程目录），再回来刷新"
+        st["hint"] = "no_courses"
+        return st
     seen = set()
     done = set()
     for c in cs:
