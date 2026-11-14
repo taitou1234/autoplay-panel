@@ -379,6 +379,60 @@ def _cdp_port():
         return 9222
 
 
+def fit_board_window(want_w, want_h):
+    """把「看板那个标签页所在的浏览器窗口」放大到能完整放下界面。
+
+    为什么要后端做：浏览器只允许脚本对 window.open 出来的窗口 resize，
+    普通标签页里 window.resizeTo() 会被静默忽略。CDP 的 Browser.setWindowBounds
+    没有这个限制，所以由看板服务代劳。
+
+    只在「当前窗口比想要的还小」时才动，绝不缩小 —— 你把窗口拖得比这还大，
+    下次刷新页面不会被硬压回去。全屏/最大化的窗口不碰（那种状态本来就够大）。
+    """
+    try:
+        import cdp as _cdp
+        port = _cdp_port()
+        if not _cdp.version_info(port):
+            return {"ok": False, "msg": "浏览器没开调试端口，动不了窗口"}
+        b = _cdp.connect(_cdp.version_info(port)["webSocketDebuggerUrl"])
+        board = None
+        for t in _cdp.list_targets(port):
+            u = t.get("url") or ""
+            if t.get("type") == "page" and ("127.0.0.1:" in u) and str(PORT) in u:
+                board = t
+                break
+        if not board:
+            return {"ok": False, "msg": "没找到看板标签页"}
+        win = b.call("Browser.getWindowForTarget", {"targetId": board["id"]}) or {}
+        wid = win.get("windowId")
+        bd = win.get("bounds") or {}
+        if wid is None:
+            return {"ok": False, "msg": "拿不到窗口句柄"}
+        if bd.get("windowState") and bd["windowState"] != "normal":
+            return {"ok": True, "msg": "窗口是%s状态，不动" % bd["windowState"],
+                    "changed": False, "width": bd.get("width"), "height": bd.get("height")}
+        cur_w, cur_h = int(bd.get("width") or 0), int(bd.get("height") or 0)
+        if cur_w >= want_w and cur_h >= want_h:
+            return {"ok": True, "changed": False, "width": cur_w, "height": cur_h,
+                    "msg": "窗口已经够大"}
+        # 宽高各取较大的那个：只放大不缩小，免得把用户拖大的高度又压回去
+        want_w, want_h = max(cur_w, want_w), max(cur_h, want_h)
+        bounds = {"width": want_w, "height": want_h}
+        # 放大后右下角可能顶出屏幕，位置沿用原来的，交给系统去收
+        left, top = bd.get("left"), bd.get("top")
+        if isinstance(left, int):
+            bounds["left"] = left
+        if isinstance(top, int):
+            bounds["top"] = top
+        b.call("Browser.setWindowBounds", {"windowId": wid, "bounds": bounds})
+        return {"ok": True, "changed": True,
+                "from": [cur_w, cur_h], "to": [want_w, want_h],
+                "msg": "窗口 %d×%d → %d×%d" % (cur_w, cur_h, want_w, want_h)}
+    except Exception as e:
+        return {"ok": False, "msg": "调整窗口失败：%s" % e}
+
+
+
 def read_course_progress():
     try:
         with open(COURSE_PROGRESS_PATH, "r", encoding="utf-8") as f:
@@ -1712,6 +1766,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": str(e), "items": []})
         if p == "/version":
             return self._json({"ok": True, "version": VERSION})
+        if p == "/fit-window":
+            q = urllib.parse.parse_qs(parsed.query or "")
+            try:
+                w = int((q.get("w") or ["0"])[0])
+                h = int((q.get("h") or ["0"])[0])
+            except Exception:
+                return self._json({"ok": False, "msg": "宽高要给整数"})
+            # 夹紧：太小没意义，太大会顶出屏幕
+            w = max(1024, min(4000, w))
+            h = max(640, min(2400, h))
+            return self._json(fit_board_window(w, h))
         if p == "/settings":
             return self._json({"ok": True, "conf": read_settings()})
         if p == "/notify":

@@ -913,7 +913,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.24.0</span>
+      <span class="ver" id="verTag" title="版本">v1.25.0</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -5409,7 +5409,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.24.0';
+const VER = '1.25.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5690,10 +5690,23 @@ function liveCourses(st){
     return hit ? hit[0] : cur;
   };
   const seen = new Set();
+  /* 优课课程：学习通那套课程名册没有它，服务端用优课自己的接口扫好放进
+     /course_progress 的 uooc 字段。这里必须排在「记忆里的老记录」前面，
+     否则同一门课会先按记忆显示成「课程 826159103 / 剩余—」。
+     （2026-11-14 提到 sc.map 之前：名册里混进了优课的课，见下面过滤） */
+  const uoocItems = (liveData.progress && liveData.progress.uooc) || [];
+  const uoocUpd = (liveData.progress && liveData.progress.uooc_updated_str) || '';
+  const uoocIds = new Set(uoocItems.map(x => String(x.id || '')).filter(Boolean));
   /* 当前这门课的“节数”一律用逐节完成标记（和主卡的小节口径同源）；
      sections_total 其实是任务点数，拿它当节数是把单位搞混，废弃 */
   const curMem = st.memory && st.memory.sections ? st.memory.sections : null;
-  const rows = sc.map(x=>{
+  /* ⚠ 名册（courses.json 的 scanned）并不纯是学习通的课：优课的课被驱动写进去过
+     （clazzid 为空、courseid 就是优课 id）。以前这里写死 plat:'chaoxing'，
+     结果「计算机网络 / 环境化学」被算成学习通，还拿优课的任务当节数，
+     显示 75% / 88%（真实是 64/64、40/40 已刷满）。按 id 命中优课列表的直接跳过，
+     交给下面 uoocItems 那一段用优课的真实进度生成（2026-11-14） */
+  const rows = sc.filter(x => !uoocIds.has(String(x.courseid)))
+    .map(x=>{
     seen.add(String(x.courseid));
     const m = memAll[x.courseid] || {};
     const isCur = (st.tab_url || '').indexOf('courseId=' + x.courseid) >= 0;
@@ -5733,6 +5746,9 @@ function liveCourses(st){
   (st.task_groups || []).forEach(g=>{
     const k = String(g.key || '');
     if (!k || k === 'default' || seen.has(k)) return;
+    /* 优课的课也会留一份 task_group（key 就是优课课程 id）。这里补进来会用
+       「优课任务当节数」算出 75% / 88%，把真实的 64/64 盖掉。交给下面 uoocItems */
+    if (uoocIds.has(k)) return;
     seen.add(k);
     const m = memAll[k] || {};
     const tks = taskGroupsOf({task_groups: [g]})[0] || g;
@@ -5765,11 +5781,7 @@ function liveCourses(st){
         : (m.updated ? m.updated.slice(5, 10) : '未扫描')
     });
   });
-  /* 优课课程：学习通那套课程名册没有它，服务端用优课自己的接口扫好放进
-     /course_progress 的 uooc 字段。这里必须排在「记忆里的老记录」前面，
-     否则同一门课会先按记忆显示成「课程 826159103 / 剩余—」。 */
-  const uoocItems = (liveData.progress && liveData.progress.uooc) || [];
-  const uoocUpd = (liveData.progress && liveData.progress.uooc_updated_str) || '';
+  /* 优课课程（uoocItems / uoocIds 在函数开头就取好了，名册过滤要用） */
   uoocItems.forEach(x=>{
     const id = String(x.id || '');
     if (!id || seen.has(id)) return;
@@ -6104,6 +6116,27 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
   /* 书签直达成绩统计：live 态不走 applyDemo，这里补一次 */
   if ((location.hash || '').slice(1) === 'grades') setDT('grades');
 })();
+
+/* ---------- 打开页面后把浏览器窗口撑到能完整放下界面 ----------
+   浏览器不允许普通标签页自己 resizeTo（只有 window.open 出来的才给），
+   所以请后端通过 CDP 改真实窗口尺寸。只在窗口比目标小时才动，
+   你把窗口拖大了不会被压回去；全屏/最大化也不碰（serve.fit_board_window 里有判断）。
+   每次加载都检查一次 —— 拖小了再刷新就又撑回来。 */
+setTimeout(()=>{
+  try{
+    const availW = (screen && screen.availWidth) || 1440;
+    const availH = (screen && screen.availHeight) || 900;
+    /* 界面 max-width 1560、三列布局要 1360 才不挤；同时不许超出屏幕（小屏老笔记本） */
+    const W = Math.min(availW, Math.max(900, Math.min(1560, availW - 30)));
+    const H = Math.min(availH, Math.max(640, Math.min(1000, availH - 70)));
+    /* 差 40px 以内算“已经够大”，别为几十像素来回折腾窗口 */
+    if (window.outerWidth >= W - 40 && window.outerHeight >= H - 40) return;
+    fetch('/fit-window?w=' + W + '&h=' + H, {cache:'no-store'})
+      .then(r => r.json())
+      .then(d => { if (d && d.changed) console.log('[窗口] ' + d.msg); })
+      .catch(()=>{});
+  }catch(e){}
+}, 1000);
 </script>
 </body>
 </html>
