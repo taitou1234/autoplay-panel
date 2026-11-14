@@ -24,9 +24,9 @@
   --line-strong:#313540;
   --fg:#e6e7ea;
   --fg2:#8b919c;
-  --fg3:#5f6570;
+  --fg3:#7d8590;
   --fg-2:#8b919c;
-  --fg-3:#5f6570;
+  --fg-3:#7d8590;
   --ok:#3fb950;
   --warn:#d29922;
   --err:#f85149;
@@ -1079,7 +1079,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.28.2</span>
+      <span class="ver" id="verTag" title="版本">v1.28.3</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1381,6 +1381,12 @@ body.setting-page #fdbgFab{display:none}
             </div>
             <p class="qnote" id="quizNote">抓完题这里会自动展开第 2 步 · 答案贴回来点「填入答案」就行</p>
           </div>
+        </div>
+        <!-- 空态：浏览器不在题目页时 riskpane 是隐藏的，content 里不能什么都没有 -->
+        <div class="hw-empty" id="quizEmpty" style="flex:1" hidden>
+          <b>现在没有要抓的题</b>
+          <span>浏览器停在<b>题目页</b>时，这里会出现三步操作（抓题 → 问 DeepSeek → 填答案）。
+          要处理哪一节，去「刷课」板块点那一节的「打开」。</span>
         </div>
       </div>
     </section>
@@ -3142,6 +3148,7 @@ function navRowEl(x){
     }
     requestAnimationFrame(()=>focusCourse(x));
   };
+  kbdRow(li);
   return li;
 }
 /* 三个折叠开关默认 null=按内容自动判断；一门要刷的都没有时自动展开 */
@@ -3165,6 +3172,12 @@ function renderCourseNav(){
   const keepY = ul.scrollTop;
   ul.dataset.sig = sig;
   ul.innerHTML = '';
+  /* 没读到课程时给兜底，别让左列整块空白 */
+  if (!COURSES.length){
+    ul.innerHTML = '<li style="padding:16px 13px;font-size:11.5px;color:var(--fg3);line-height:1.6">'
+      + '还没有课程数据 · 等面板连上后自动出现，或点右上角「刷新成绩」</li>';
+    return;
+  }
   const groups = navGroups();
   const hasNeed = groups.some(g=>g.rows.some(x=>navScanned(x) && navNeedsBrush(x)));
   const hasRest = groups.some(g=>g.rows.some(x=>navScanned(x) && !navNeedsBrush(x)));
@@ -3523,6 +3536,19 @@ function chapToggle(ownerKey, ch, defOpen){
     });
   }
 }
+/* 键盘可达：li 行原本只能鼠标点。给可点行补 tabindex + Enter/Space 触发，
+   监听随节点销毁（每次重画都是新建节点），不会堆积。 */
+function kbdRow(el){
+  if (!el || el.tagName !== 'LI') return el;
+  el.tabIndex = 0;
+  el.setAttribute('role', 'button');
+  el.addEventListener('keydown', ev=>{
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    ev.preventDefault();
+    el.click();
+  });
+  return el;
+}
 function chapHeadEl(ownerKey, ch, doneN, totalN, defOpen, extra, unit, flags){
   const open = chapOpen(ownerKey, ch, defOpen);
   const allDone = !!(flags && flags.allDone);
@@ -3547,6 +3573,7 @@ function chapHeadEl(ownerKey, ch, doneN, totalN, defOpen, extra, unit, flags){
   li.title = (open ? '收起这一章' : '展开这一章') +
     (manualN ? ' · 要人工 ' + manualN : '') + (failN ? ' · 失败 ' + failN : '');
   li.onclick = ()=>chapToggle(ownerKey, ch, defOpen);
+  kbdRow(li);
   return {li, open};
 }
 
@@ -3612,6 +3639,8 @@ function renderDetail(){
   const riskTotal = (S.s.risk && S.s.risk.total) || 0;
   $('#riskPane').hidden = dTab !== 'logs' || !(riskTotal > 0);
   $('#quizPane').hidden = !inQuiz;
+  const _qEmpty = $('#quizEmpty');
+  if (_qEmpty) _qEmpty.hidden = inQuiz;
   $('#discussPane').hidden = !inDiscuss;
   $('#taskView').hidden = dTab !== 'courses';
   const ul = dTab === 'logs' ? $('#logList') : $('#dList');
@@ -3767,6 +3796,7 @@ function renderDetail(){
         cTouched.set(cid, true);
         renderDetail();
       };
+      kbdRow(li);
       ul.appendChild(li);
       if (!open) return;
 
@@ -4948,6 +4978,7 @@ async function openQuizItem(name, btn){
       row.appendChild(el('p', 'dpRun-ans', r.answer || '（这条没记到答案）'));
       row.appendChild(el('span', 'dpRun-more', '点开看全文'));
       row.onclick = ()=> row.classList.toggle('open');
+      kbdRow(row);
       rBox.appendChild(row);
     });
     rMeta.textContent = '最近 ' + rows.length + ' 条';
@@ -5337,14 +5368,30 @@ function pickChannel(ch){
   if (inp) setTimeout(()=>inp.focus(), 130);
 }
 
+/* 上次载入的配置：用来判断输入框里是不是有「改过但没保存」的内容 */
+let notifyLoaded = null;
 async function openNotify(){
   const j = await loadNotify();
   if (!j){ toast('读不到设置：请从面板地址打开（不是双击 html 文件）'); return; }
   const c = j.conf || {};
+  /* 有未保存修改先问一声，别静默覆盖 —— 用户填了一半 key 切页再回来就没了 */
+  if (notifyLoaded){
+    const dirty = NCH.some(([ch,,id])=>{
+      const el = document.getElementById(id);
+      return el && el.value !== (notifyLoaded[ch] || '');
+    });
+    if (dirty){
+      const ok = await askConfirm({title:'有没保存的修改',
+        desc:'你改过推送配置但还没保存。继续会把这些改动覆盖掉。',
+        ok:'覆盖并继续'});
+      if (!ok) return;
+    }
+  }
   for (const [ch,,id] of NCH){
     const el = document.getElementById(id);
     if (el) el.value = c[ch] || '';
   }
+  notifyLoaded = c;
   $('#nStat').textContent = '';
   /* 显隐交给 syncBoard 管：这里是异步回包，不能自己把整屏页面重新打开 */
   const first = (j.channels || [])[0];
@@ -5390,6 +5437,7 @@ $('#nSave').onclick = async ()=>{
   try{
     const j = await saveNotify();
     if (!j.ok){ st.textContent = ''; toast('保存失败：' + (j.msg || '未知原因')); return; }
+    notifyLoaded = null;   // 保存成功后清基线，下次进页面以服务器值为准
     const filled = (j.channels || []).length;
     if (!filled){ st.textContent = ''; toast('一个都没填，通知不会发出去'); await loadNotify(); return; }
     st.textContent = '已保存，正在发测试…';
@@ -5615,7 +5663,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.28.2';
+const VER = '1.28.3';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -5745,7 +5793,7 @@ function tok(n, fb){
 function palette(){
   return {
     bg:tok('--card','#111317'), fg:tok('--fg','#e6e7ea'), dim:tok('--fg-2','#8b919c'),
-    faint:tok('--fg-3','#5f6570'), track:tok('--line-strong','#313540'),
+    faint:tok('--fg-3','#7d8590'), track:tok('--line-strong','#313540'),
     ok:tok('--ok','#3fb950'), info:tok('--info','#2f81f7'), warn:tok('--warn','#d29922'),
     err:tok('--err','#f85149'), plat:tok('--plat','#39c5cf')
   };
