@@ -369,7 +369,10 @@ svg{display:block;flex:none}
 .col-hd .r{margin-left:auto;display:flex;align-items:center;gap:9px;
   font-size:11.5px;color:var(--fg3)}
 .col-body{flex:1;min-height:0;overflow-y:auto;padding:10px 13px 12px;
-  display:flex;flex-direction:column;gap:7px;overscroll-behavior:contain}
+  display:flex;flex-direction:column;gap:7px;overscroll-behavior:contain;
+  /* 滚动条位置常驻：展开折叠时内容变高、滚动条突然出现会把整列宽度挤掉 15px，
+     文字和进度条一起横移，看起来就是「一卡一卡」（2026-11-14 实测 298→283） */
+  scrollbar-gutter:stable}
 .col-foot{flex:none;padding:8px 13px 10px;border-top:1px solid rgba(35,39,47,.8);
   font-size:11px;color:var(--fg3)}
 .panelview{flex:1;min-height:0;display:flex;flex-direction:column;min-width:0}
@@ -416,20 +419,34 @@ svg{display:block;flex:none}
 .cnav-fold{display:flex;align-items:center;gap:6px;padding:8px 6px;font-size:12px;
   color:var(--fg2);cursor:pointer;border-top:1px solid var(--line);margin-top:6px}
 .cnav-fold:hover{color:var(--fg)}
+/* 折叠标题也要有按下反馈，否则点了像没接住（只有高度在变，眼睛会漏） */
+.cnav-fold:active{background:var(--row);border-radius:6px}
 .cnav-fold .fchev{display:flex;transition:transform var(--t-2) var(--e-out)}
 .cnav-fold .fnum{margin-left:auto;color:var(--fg3);font-variant-numeric:tabular-nums}
 /* 折叠箭头：收起朝右（>）、展开朝下（∨） */
 .cnav-fold:not(.closed) .fchev{transform:rotate(90deg)}
 /* 折叠体：grid 0fr ↔ 1fr 做高度过渡，浏览器能对 fr 插值，不用 JS 量高度
-   （项目里 .crow-wrap 用的是同一套）。内容同步淡入淡出，避免收起时文字硬切 */
+   （项目里 .crow-wrap 用的是同一套）。里面的行再逐行淡入，见下面 nth-child 那组 */
 .cnav-sub{display:grid;grid-template-rows:1fr;flex:none;
-  transition:grid-template-rows var(--t-2) var(--e-inout)}
+  /* 比其它结构变化慢一点：高度在变的同时整列内容在重排，200ms 会觉得"啪一下"，
+     260ms 才看得出是"展开"不是"跳到"（2026-11-14 用户反馈看不出动画） */
+  transition:grid-template-rows 260ms var(--e-out)}
 .cnav-sub.closed{grid-template-rows:0fr}
 .cnav-sub > ul{display:flex;flex-direction:column;gap:2px;min-height:0;overflow:hidden;
-  list-style:none;margin:0;padding:0;
-  transition:opacity var(--t-2) var(--e-out)}
-.cnav-sub.closed > ul{opacity:0}
-.cnav-fold:not(.closed) .fchev{transform:rotate(90deg)}
+  list-style:none;margin:0;padding:0}
+/* 逐行淡入：展开时从上往下一行一行出来，收起时统一快速消失。
+   delay 只写在展开方向（:not(.closed)），收起不拖泥带水 */
+.cnav-sub > ul > li{opacity:1;transition:opacity 160ms var(--e-out) 0ms}
+.cnav-sub.closed > ul > li{opacity:0;transition:opacity 90ms var(--e-out) 0ms}
+.cnav-sub:not(.closed) > ul > li:nth-child(1){transition-delay:0ms}
+.cnav-sub:not(.closed) > ul > li:nth-child(2){transition-delay:22ms}
+.cnav-sub:not(.closed) > ul > li:nth-child(3){transition-delay:44ms}
+.cnav-sub:not(.closed) > ul > li:nth-child(4){transition-delay:66ms}
+.cnav-sub:not(.closed) > ul > li:nth-child(5){transition-delay:88ms}
+.cnav-sub:not(.closed) > ul > li:nth-child(6){transition-delay:110ms}
+.cnav-sub:not(.closed) > ul > li:nth-child(7){transition-delay:132ms}
+.cnav-sub:not(.closed) > ul > li:nth-child(8){transition-delay:154ms}
+.cnav-sub:not(.closed) > ul > li:nth-child(n+9){transition-delay:176ms}
 .quiet-toggle{flex:none;display:flex;align-items:center;gap:6px;margin:0 13px 10px;
   padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card2);
   font-size:11.5px;color:var(--fg2)}
@@ -461,7 +478,7 @@ svg{display:block;flex:none}
 .tfbar .tf-allbtn{height:26px;padding:0 10px;font-size:11.5px;color:var(--fg3)}
 .tfbar .tf-allbtn:hover{color:var(--fg)}
 .drows{flex:1;min-height:0;overflow-y:auto;padding:2px 2px 28px;overscroll-behavior:contain;
-  display:flex;flex-direction:column}
+  display:flex;flex-direction:column;scrollbar-gutter:stable}
 .drows .row{flex:none;display:flex;align-items:center;gap:11px;padding:9px 10px;
   border-bottom:1px solid rgba(35,39,47,.65);min-width:0;
   transition:background var(--t-1) var(--e-out)}
@@ -962,7 +979,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.26.1</span>
+      <span class="ver" id="verTag" title="版本">v1.26.2</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -5461,7 +5478,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.26.1';
+const VER = '1.26.2';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
