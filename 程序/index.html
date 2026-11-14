@@ -275,6 +275,10 @@ svg{display:block;flex:none}
 .pill.err i{background:var(--err);box-shadow:0 0 0 3px rgba(248,81,73,.14)}
 .pill.err small{color:var(--err)}
 .pill.off i{background:#3a3f49}
+/* 在跑但被人为/平台停住（暂停、等登录）：灯不能还是绿的，也不到"出事"的红 */
+.pill.warn{color:var(--warn);border-color:rgba(210,153,34,.42)}
+.pill.warn i{background:var(--warn);box-shadow:0 0 0 3px rgba(210,153,34,.14)}
+.pill.warn small{color:var(--warn)}
 .pill.nix{opacity:.55}
 .pill.scn b{font-weight:500}
 .pill.scn.on{color:var(--fg);background:var(--row2);border-color:var(--line2)}
@@ -907,7 +911,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.22.0</span>
+      <span class="ver" id="verTag" title="版本">v1.22.1</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -2199,9 +2203,15 @@ function renderPills(cur){
   const pal = (MODE === 'live' && V && V.s && V.s.alert) || null;
   /* 驱动不上报也要进签名，否则平台灯一直绿着"运行中"，跟底下"已停止"打架 */
   const dead = liveDead(), stopped = liveStopped();
+  /* 暂停 / 等登录也要进签名和灯色：以前只看 running，暂停了灯还绿着写"运行中"，
+     跟旁边的"已暂停"自相矛盾（2026-11-14 修） */
+  const _vs = (V && V.s) || {};
+  const holdWarn = !!(_vs.needs_login ||
+    (_vs.paused && _vs.pause_reason && _vs.pause_reason !== '手动暂停'));
+  const hold = holdWarn || !!_vs.paused;
   /* 内容没变就不重建：按钮每秒被拆装会让你点击落空 */
   const sig = 'pills|' + MODE + '|' + cur + '|' + (pal ? 'AL' : '')
-    + '|' + (dead ? (stopped ? 'S' : 'D') : '') + '|' + Object.keys(PLATS).map(k=>{
+    + '|' + (dead ? (stopped ? 'S' : 'D') : '') + '|' + (holdWarn ? 'W' : (hold ? 'P' : '')) + '|' + Object.keys(PLATS).map(k=>{
     const P = PLATS[k];
     return (k===cur ? '*' : '') + k + P.name + (P.planned ? 'x' : '') + (tabs[k] ? 't' : '');
   }).join(',');
@@ -2220,12 +2230,16 @@ function renderPills(cur){
     const al = pal;
     const blocked = running && al;
     const b = document.createElement('span');
-    b.className = 'pill' + (running?(blocked?' err':(dead?' off':' on')):'') + (P.planned?' nix':'')
+    b.className = 'pill' + (running
+        ? (blocked ? ' err' : (dead ? ' off' : (holdWarn ? ' warn' : (hold ? ' off' : ' on'))))
+        : '') + (P.planned?' nix':'')
       + (!running && !P.planned && MODE === 'live' && !opened ? ' off' : '');
     b.innerHTML = '<i></i>' + P.name + '<small></small>';
     b.querySelector('small').textContent =
       running ? (blocked ? '被拦截'
                 : dead ? (stopped ? '已停止' : '没响应')
+                : _vs.needs_login ? '等登录'
+                : _vs.paused ? '已暂停'
                 : '运行中')
       : P.planned ? '规划中'
       : MODE === 'live' ? (opened ? '已打开' : '未打开')
@@ -2486,9 +2500,15 @@ function renderHero(S){
       if (_subT) _subT.textContent = sub;
       if (_subD) _subD.className = 'sdot' + (subOn ? ' live' : '');
     }
-    /* 侧栏板块行的小状态点：刷课在跑就亮绿，出事转橙 */
+    /* 侧栏板块行的小状态点：真在播才绿；被拦/等登录/自动停转橙；手动暂停与停止转灰。
+       以前只看 running，暂停了还亮绿点，和状态卡打架（2026-11-14 修） */
     const _bw = $('#bNWork');
-    if (_bw) _bw.className = 'bn dot' + (s.alert ? ' warn' : (s.running ? '' : ' idle'));
+    if (_bw){
+      const _hw = !!s.needs_login ||
+        !!(s.paused && s.pause_reason && s.pause_reason !== '手动暂停');
+      const _cl = (s.alert || _hw) ? ' warn' : ((s.running && !s.paused) ? '' : ' idle');
+      _bw.className = 'bn dot' + _cl;
+    }
     const _bq = $('#bNQuiz');
     if (_bq){
       const _n = (s.tasks||[]).filter(t=>t.state==='manual').length;
@@ -5363,7 +5383,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.22.0';
+const VER = '1.22.1';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
