@@ -911,7 +911,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.22.1</span>
+      <span class="ver" id="verTag" title="版本">v1.22.2</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -922,7 +922,7 @@ body.setting-page #fdbgFab{display:none}
       <div class="top"><span class="dot" id="bDot"></span><b id="bPlat">—</b><span id="bSt">—</span></div>
       <div class="prog" id="bProg"><i id="bFill"></i></div>
       <div class="nums" id="bNum"><b id="bPct">0%</b><span id="bSep">·</span><span id="bTime">—</span></div>
-      <div class="nums stask"><span class="sdot" id="bTDot"></span><span id="bTDiscuss">讨论 · 空闲</span></div>
+      <div class="nums stask"><span class="sdot" id="bTDot"></span><span id="bTDiscuss">讨论 · —</span></div>
     </div>
 
     <div class="nav-sec">板块</div>
@@ -2489,15 +2489,23 @@ function renderHero(S){
       _sep.hidden = !_showBar;
       if (_showBar){ _bf.style.width = pct + '%'; _bn.textContent = pct + '%'; }
       _bt.textContent = detail;
-      /* 副行永远报「另一件事」：主位是刷课就报讨论，主位是讨论就报刷课 */
+      /* 副行永远报「另一件事」：主位是刷课就报讨论，主位是讨论就报刷课。
+         讨论没在跑时不能写「空闲」——那是「随时待命」的意思，实际是根本没开。
+         按接口给的 ts 分三档：没收到过=没开始过，收到过但没跑=已停止。 */
       if (who === '讨论'){
         sub = _pn + ' · ' + (s.paused ? '已暂停' : (s.running ? playWord(S) : '未开始'));
         subOn = !!s.running && !s.paused;
       } else {
-        sub = '讨论 · ' + (_disc.busy ? '发表中' : '空闲');
+        sub = '讨论 · ' + (_disc.busy ? '发表中'
+          : (_disc.ts ? '已停止' : '没开始过'));
         subOn = !!_disc.busy;
       }
-      if (_subT) _subT.textContent = sub;
+      if (_subT){
+        _subT.textContent = sub;
+        _subT.title = _disc.busy ? (_disc.msg || '正在发帖')
+          : (_disc.ts ? ('上次状态：' + new Date(_disc.ts * 1000).toLocaleString('zh-CN', {hour12:false}))
+                      : '还没跑过自动回复');
+      }
       if (_subD) _subD.className = 'sdot' + (subOn ? ' live' : '');
     }
     /* 侧栏板块行的小状态点：真在播才绿；被拦/等登录/自动停转橙；手动暂停与停止转灰。
@@ -2708,11 +2716,13 @@ function renderHero(S){
   add('小窗','pip');
   }
 
-  /* 门头：连接状态点 + 状态词带色（未连接灰 / 已连接平台紫 / 等登录橙） */
+  /* 门头：连接状态点 + 状态词带色（未连接灰 / 已连接绿 / 等登录橙）
+     暂停时仍然是「已连接」（进程还连着），但点要转灰 —— 绿点会让人以为在跑 */
   const OSNAME = {macos:'macOS', windows:'Windows', linux:'Linux'};
+  const _mPaused = !!s.paused;
   const mconn = liveDead() ? (liveStopped() ? ['已停止', 'off'] : ['断连', 'warn'])
     : s.needs_login ? ['等登录', 'warn']
-    : s.running ? ['已连接', 'live'] : ['未连接', 'off'];
+    : s.running ? ['已连接', (_mPaused ? 'off' : 'live')] : ['未连接', 'off'];
   const mastHtml = '<i class="mdot ' + mconn[1] + '"></i><span class="mk ' + mconn[1] + '">' + mconn[0] + '</span> · ' + P.name + ' · 运行在' + (OSNAME[s.os] || '本机');
   if ($('#mastLink').innerHTML !== mastHtml) $('#mastLink').innerHTML = mastHtml;
   document.title = P.name + '挂机 · 挂机台';
@@ -4921,8 +4931,10 @@ async function openQuizItem(name, btn){
       window.DISC_STATE = {
         busy: !!s.busy,
         phase: s.phase || '',
+        stage: s.stage || '',
         msg: s.msg || '',
-        next: Number(s.next_post_at || 0)
+        next: Number(s.next_post_at || 0),
+        ts: Number(s.ts || 0)
       };
       if (prevSrv && !s.busy) loadRuns();      // 一轮跑完自动刷流水
       prevSrv = !!s.busy;
@@ -5383,7 +5395,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.22.1';
+const VER = '1.22.2';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
