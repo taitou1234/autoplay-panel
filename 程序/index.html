@@ -595,89 +595,146 @@ svg{display:block;flex:none}
   white-space:nowrap}
 .rb-tl .rb-desc{color:var(--fg2);min-width:0}
 
-/* ---------- 答题板块（2026-11-14 第二轮：做减法） ----------
-   第一轮把空白全填满，结果四层卡片 + 三块说明 + 进度轨 + 侧栏，
-   信息太多反而不知道看哪。现在整屏只有两栏：
-   左 = 三步状态；右 = 一个标题、一步操作、一块内容区、一行脚注。 */
+/* ---------- 答题板块：按 GitHub Primer 重做（2026-11-15） ----------
+   一手参照：github.com/primer/primitives（GitHub 官方 token 仓库，
+   dist/css/functional/themes/dark.css + functional/size/border.css）；
+   规范整理见 GitHub 上公开的 SubMan/DESIGN.md、superloopy/references/design/github.md。
+   照搬的规则：
+   - 颜色只给功能信号，其余全交给蓝调灰阶；不用半透明彩色底、渐变、阴影
+   - 层级 = 1px 边框 + canvas 分层（default #0d1117 / surface #161b22 / inset #010409）
+   - 6px 圆角是锚点（大容器最多 12px）；间距 4/8/12/16/24
+   - 14px 正文 / 只 400 与 600 两档字重，层级靠字号与灰阶，不靠装饰
+   - "Avoid enclosing every toolbar or metadata group in another bordered box"
+     → 只保留一个 Box，内部用分隔线分区，不再套内容框/小抄卡/居中空态插图 */
+#p-quiz{
+  --qz-canvas:#0d1117; --qz-surface:#161b22; --qz-inset:#010409;
+  --qz-border:#30363d; --qz-border-soft:#21262d;
+  --qz-fg:#e6edf3; --qz-muted:#848d97;
+  --qz-accent:#2f81f7; --qz-success:#3fb950; --qz-attention:#d29922; --qz-danger:#f85149;
+}
+html[data-theme="light"] #p-quiz{
+  --qz-canvas:#ffffff; --qz-surface:#f6f8fa; --qz-inset:#f6f8fa;
+  --qz-border:#d0d7de; --qz-border-soft:#eaeef2;
+  --qz-fg:#1f2328; --qz-muted:#656d76;
+  --qz-accent:#0969da; --qz-success:#1a7f37; --qz-attention:#9a6700; --qz-danger:#cf222e;
+}
 #quizPane{flex:1;min-height:0;display:flex}
 #quizPane .rbox{flex:1;min-height:0;display:grid;
-  grid-template-columns:clamp(210px,21%,240px) minmax(0,1fr);
-  gap:14px;padding:0;background:transparent;border:0;border-radius:0;overflow:hidden}
-.qz-rail,.qz-work{background:var(--card);border:1px solid var(--line);border-radius:16px;
-  min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-/* 左：三步紧凑靠上，像侧栏菜单而不是一张空卡。无边框，下方留白是页面留白 */
-.qz-rail{padding:4px 4px 0 0;gap:14px;background:transparent;border:0;border-radius:0}
-.qz-rail-hd{flex:none;display:flex;align-items:baseline;justify-content:space-between;padding:0 6px}
-.qz-rail-hd b{font-size:13px;font-weight:600;color:var(--fg)}
-.qz-rail-hd span{font-size:12px;color:var(--fg3)}
-.qz-steps{flex:none;display:flex;flex-direction:column;gap:8px}
-.qz-step{width:100%;text-align:left;display:grid;
-  grid-template-columns:32px minmax(0,1fr);column-gap:10px;row-gap:0;
-  align-items:center;padding:9px 11px;border:1px solid transparent;
-  border-radius:12px;background:transparent;position:relative;z-index:1;
-  transition:border-color var(--t-1) var(--e-out),background var(--t-1) var(--e-out)}
-.qz-step:hover{background:var(--card2)}
-.qz-step .n{grid-column:1;grid-row:1/3;width:32px;height:32px;border-radius:10px;
-  background:var(--row2);color:var(--fg3);font-style:normal;font-size:13px;font-weight:600;
+  grid-template-columns:220px minmax(0,1fr);gap:24px;
+  padding:0;background:transparent;border:0;border-radius:0;overflow:hidden}
+/* 左：Primer 侧栏导航。无卡片、无边框，选中态只给左侧 2px 蓝条 */
+.qz-rail{padding:0;gap:16px;background:transparent;border:0;border-radius:0;
+  display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.qz-rail-hd{padding:0 8px 8px;border-bottom:1px solid var(--qz-border-soft);
+  display:flex;align-items:baseline;justify-content:space-between}
+.qz-rail-hd b{font-size:12px;font-weight:600;color:var(--qz-fg)}
+.qz-rail-hd span{font-size:12px;color:var(--qz-muted)}
+.qz-steps{display:flex;flex-direction:column;gap:4px}
+.qz-step{width:100%;height:36px;text-align:left;display:flex;align-items:center;gap:8px;
+  padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--qz-muted);
+  font-size:14px;position:relative;
+  transition:background var(--t-1) var(--e-out),color var(--t-1) var(--e-out)}
+.qz-step:hover{background:var(--qz-surface)}
+.qz-step .n{width:18px;height:18px;border-radius:99px;flex:none;
+  border:1px solid var(--qz-border);color:var(--qz-muted);background:transparent;
+  font-style:normal;font-size:11px;font-weight:600;
   display:flex;align-items:center;justify-content:center}
-.qz-step-tx{grid-column:2;grid-row:1/3;min-width:0}
-.qz-step .qs-t{font-size:13px;font-weight:600;color:var(--fg2);display:block;
+.qz-step-tx{min-width:0;flex:1}
+.qz-step .qs-t{font-size:14px;font-weight:400;color:inherit;display:block;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.qz-step .qstat{grid-column:2;grid-row:3;margin-top:5px;font-size:12px;color:var(--fg3);
-  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.qz-step .qstat.ok{color:var(--ok)}
-.qz-step .qstat.warn{color:var(--warn)}
-.qz-step .qstat.err{color:var(--err)}
-.qz-step[data-state="active"]{background:rgba(47,129,247,.1);border-color:rgba(47,129,247,.55)}
-.qz-step[data-state="active"] .n{background:var(--info);color:#fff}
-.qz-step[data-state="active"] .qs-t{color:var(--fg)}
+.qz-step .qstat{font-size:12px;color:var(--qz-muted);flex:none;max-width:104px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qz-step .qstat.ok{color:var(--qz-success)}
+.qz-step .qstat.warn{color:var(--qz-attention)}
+.qz-step .qstat.err{color:var(--qz-danger)}
+.qz-step[data-state="active"]{background:var(--qz-surface);color:var(--qz-fg);
+  box-shadow:inset 2px 0 0 var(--qz-accent)}
+.qz-step[data-state="active"] .qs-t{font-weight:600}
+.qz-step[data-state="active"] .n{background:var(--qz-accent);
+  border-color:var(--qz-accent);color:#fff}
 .qz-step[data-state="done"] .n,.qz-step[data-state="kept"] .n{
-  background:rgba(63,185,80,.16);color:var(--ok)}
-.qz-step[data-state="done"] .qs-t,.qz-step[data-state="kept"] .qs-t{color:var(--fg)}
+  border-color:var(--qz-success);color:var(--qz-success)}
+.qz-step[data-state="done"] .qs-t,.qz-step[data-state="kept"] .qs-t{color:var(--qz-fg)}
 .qbox[data-view="qs1"] #qs1,.qbox[data-view="qs2"] #qs2,.qbox[data-view="qs3"] #qs3{
-  box-shadow:inset 2px 0 0 var(--info)}
-.qnote{font-size:12px;color:var(--fg3);line-height:var(--lh-2)}
-/* 右：一个标题、一步操作、一块内容区、一行脚注 */
+  outline:1px solid var(--qz-border-soft)}
+.qnote{font-size:12px;color:var(--qz-muted);line-height:1.5}
+
+/* 右：唯一一个 Box，内部靠 1px 分隔线分区 */
+/* GitHub 的 Box 高度随内容走，不硬撑满视口：内容结束后边框收住，
+   下面的空白是页面画布，不是「卡片里空 400px」 */
+.qz-work{background:var(--qz-canvas);border:1px solid var(--qz-border);
+  border-radius:6px;min-width:0;min-height:0;
+  display:flex;flex-direction:column;overflow:hidden}
 .qz-work-hd{flex:none;display:flex;align-items:center;gap:12px;
-  padding:16px 20px 14px;border-bottom:1px solid var(--line)}
-.qz-work-tx{min-width:0;display:flex;flex-direction:column;gap:2px}
-.qz-kicker{font-size:12px;color:var(--info)}
-.qz-work-hd h2{font-size:20px;font-weight:600;line-height:var(--lh-3);color:var(--fg)}
-.qz-acts{margin-left:auto;display:flex;gap:6px;flex:none}
-.qz-work-bd{flex:0 1 auto;min-height:0;overflow-y:auto;padding:16px 20px}
-.qz-panel{display:none;flex-direction:column;gap:12px;min-height:0}
+  min-height:48px;padding:8px 16px;background:var(--qz-surface);
+  border-bottom:1px solid var(--qz-border)}
+.qz-work-tx{min-width:0;display:flex;align-items:baseline;gap:8px}
+.qz-kicker{font-size:12px;color:var(--qz-muted);flex:none}
+.qz-work-hd h2{font-size:14px;font-weight:600;line-height:20px;color:var(--qz-fg)}
+.qz-acts{margin-left:auto;display:flex;gap:4px;flex:none}
+/* 小工具按钮 = Primer quiet action：无边框、无药丸 */
+#p-quiz .qz-acts .qmini{height:26px;padding:0 8px;border:0;border-radius:6px;
+  background:transparent;color:var(--qz-muted);font-size:12px}
+#p-quiz .qz-acts .qmini:hover{background:var(--qz-border-soft);color:var(--qz-fg)}
+.qz-work-bd{flex:0 1 auto;min-height:0;overflow-y:auto;padding:16px}
+.qz-panel{display:none;flex-direction:column;gap:16px;min-height:0}
 .qbox[data-view="qs1"] .qz-panel[data-panel="qs1"],
 .qbox[data-view="qs2"] .qz-panel[data-panel="qs2"],
 .qbox[data-view="qs3"] .qz-panel[data-panel="qs3"]{display:flex}
-#p-quiz .qz-panel .qhint{font-size:13px;line-height:var(--lh-2)}
-#p-quiz .qz-panel .qbtn{height:38px;border-radius:9px}
-#p-quiz .qz-panel .qbtn-main{padding:0 22px;font-size:14px}
-#p-quiz .qz-panel .qans{min-height:64px}
-/* 唯一的内容区：有数据就显示，没数据是标准空态，不再开第二第三块卡 */
-.qz-data{flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:12px;
-  margin:0 20px 14px;padding:14px;background:var(--row);
-  border:1px solid var(--line);border-radius:12px;overflow:hidden}
-.qz-data-empty{flex:1;min-height:0;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;gap:8px;text-align:center}
-.qz-data-empty i{width:38px;height:38px;border-radius:12px;flex:none;
-  display:flex;align-items:center;justify-content:center;
-  background:var(--row);color:var(--fg3)}
-.qz-data-empty b{font-size:13px;font-weight:600;color:var(--fg2)}
-.qz-data-empty span{font-size:12px;line-height:var(--lh-1);color:var(--fg3);max-width:280px}
-.qz-data-blk{display:none;flex:1 1 0;min-height:0;flex-direction:column;gap:8px}
+#p-quiz .qz-panel .qhint{font-size:14px;line-height:1.5;color:var(--qz-muted)}
+#p-quiz .qz-panel .qhint b{color:var(--qz-fg);font-weight:600}
+#p-quiz .qz-panel .qhint.warn{color:var(--qz-attention)}
+#p-quiz .qz-panel .qrow{gap:8px}
+#p-quiz .qz-panel .qbtn{height:32px;padding:0 12px;border-radius:6px;
+  border:1px solid var(--qz-border);background:var(--qz-surface);
+  color:var(--qz-fg);font-size:14px;font-weight:600}
+#p-quiz .qz-panel .qbtn:hover:enabled{border-color:var(--qz-muted)}
+#p-quiz .qz-panel .qbtn-main{background:var(--qz-accent);
+  border-color:var(--qz-accent);color:#fff}
+#p-quiz .qz-panel .qbtn-main:hover:enabled{filter:brightness(1.1);border-color:var(--qz-accent)}
+#p-quiz .qz-panel .qmini{height:26px;border-radius:6px;
+  border:1px solid var(--qz-border);background:transparent;
+  color:var(--qz-muted);font-size:12px}
+#p-quiz .qz-panel .qmini:hover:enabled{background:var(--qz-surface);color:var(--qz-fg)}
+#p-quiz .qz-panel .qlabel{font-size:12px;font-weight:600;color:var(--qz-fg)}
+#p-quiz .qz-panel .qans{background:var(--qz-inset);border:1px solid var(--qz-border);
+  border-radius:6px;color:var(--qz-fg);font-size:14px;min-height:72px}
+#p-quiz .qz-panel .qans:focus{border-color:var(--qz-accent)}
+#p-quiz .qz-panel .qans-meta.ok{color:var(--qz-success)}
+#p-quiz .qz-panel .qans-meta.warn{color:var(--qz-attention)}
+#p-quiz .qz-panel .qans-meta.err{color:var(--qz-danger)}
+#p-quiz .qz-panel .qkbd{font-size:12px;color:var(--qz-muted)}
+#p-quiz .qz-panel .qkbd kbd{border:1px solid var(--qz-border);
+  border-radius:4px;padding:0 4px;font-family:inherit}
+#p-quiz .qz-panel .qans-fold{font-size:12px;color:var(--qz-muted)}
+/* 数据区：Box 内一段，只有顶部 1px 分隔线，不套框、不居中插图 */
+.qz-data{flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:8px;
+  padding:16px;border-top:1px solid var(--qz-border)}
+.qz-data-hd{flex:none;display:flex;align-items:baseline;gap:8px}
+.qz-data-hd b{font-size:12px;font-weight:600;color:var(--qz-fg)}
+.qz-data-hd span{font-size:12px;color:var(--qz-muted)}
+/* 唯一的输出面板：inset 画布 + 1px 边框，等宽字体、内容靠左上。
+   GitHub 的 code viewer / Actions log 就是这个形态，不做居中插图空态 */
+.qz-console{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px;
+  padding:12px;overflow-y:auto;background:var(--qz-inset);
+  border:1px solid var(--qz-border);border-radius:6px;
+  font:400 12px/20px ui-monospace,Menlo,monospace;color:var(--qz-fg)}
+.qz-console-empty{display:flex;flex-direction:column;gap:2px;color:var(--qz-muted)}
+.qz-console-empty span:first-child{color:var(--qz-fg)}
+.qz-data:has(#quizPreview:not([hidden])) .qz-console-empty,
+.qz-data:has(#quizResult:not([hidden])) .qz-console-empty{display:none}
+.qz-data-blk{display:none;flex-direction:column;gap:8px;min-height:0}
 .qz-data-blk:has(#quizPreview:not([hidden])),
 .qz-data-blk:has(#quizResult:not([hidden])){display:flex}
-.qz-data:has(#quizPreview:not([hidden])) .qz-data-empty,
-.qz-data:has(#quizResult:not([hidden])) .qz-data-empty{display:none}
-.qz-data-hd{flex:none;display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-.qz-data-hd b{font-size:12px;font-weight:600;color:var(--fg2)}
-.qz-data-hd span{font-size:12px;color:var(--fg3)}
-#p-quiz .qz-data-blk .qpreview{flex:1;min-height:0;max-height:none;margin:0;background:var(--row)}
-#p-quiz .qz-data-blk .qresult{flex:1;min-height:0;overflow-y:auto;
-  padding:9px 11px;background:var(--row);border:1px solid var(--line);border-radius:8px}
-.qz-work-ft{flex:none;display:flex;align-items:center;min-height:28px;
-  padding:0 20px 10px}
-.qz-ft-hint{font-size:12px;color:var(--fg3)}
+#p-quiz .qz-data-blk .qpreview{flex:1 1 auto;min-height:0;max-height:none;margin:0;
+  padding:0;background:transparent;border:0;border-radius:0;
+  color:var(--qz-fg);font:inherit}
+#p-quiz .qz-data-blk .qresult{padding:0;background:transparent;border:0;
+  border-radius:0;font:inherit}
+.qz-work-ft{flex:none;min-height:36px;display:flex;align-items:center;
+  padding:8px 16px;background:var(--qz-surface);
+  border-top:1px solid var(--qz-border)}
+.qz-ft-hint{font-size:12px;color:var(--qz-muted)}
 .qintro{display:flex;align-items:baseline;gap:9px;font-size:12px;color:var(--fg3)}
 .qintro b{font-size:13px;color:var(--fg);font-weight:500}
 .qhint{font-size:12px;color:var(--fg3);line-height:var(--lh-2)}
@@ -922,6 +979,75 @@ html[data-theme="light"] .hw-in{background:#fff}
 .cur-hd{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg2)}
 .cur-hd .r{margin-left:auto;color:var(--fg3);font-variant-numeric:tabular-nums}
 .qhist{font-size:12px;color:var(--fg3)}
+
+/* ---------- 课程总览：多来源统一汇总（2026-11-15） ----------
+   状态只用语义色：绿=齐 / 橙=部分缺·数据旧·待确认 / 红=抓取失败 / 灰=没数据。
+   不写按屏宽的媒体查询，桌面三栏是唯一骨架（窗口更窄由 .app 横向滚动）。 */
+.ac-notes{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
+.ac-note{display:flex;align-items:flex-start;gap:8px;padding:8px 11px;border-radius:10px;
+  border:1px solid var(--line);font-size:12px;line-height:var(--lh-2)}
+.ac-note i{width:6px;height:6px;border-radius:99px;flex:none;margin-top:9px;background:var(--fg3)}
+.ac-note b{font-weight:500;color:var(--fg2)}
+.ac-note .go{flex:1;min-width:0;color:var(--fg3);overflow-wrap:anywhere}
+.ac-note.err{border-color:rgba(248,81,73,.4);background:rgba(248,81,73,.06)}
+.ac-note.err i{background:var(--err)}
+.ac-note.err b{color:var(--err)}
+.ac-note.warn{border-color:rgba(210,153,34,.36);background:rgba(210,153,34,.055)}
+.ac-note.warn i{background:var(--warn)}
+.ac-note.warn b{color:var(--warn)}
+.ac-note.ok i{background:var(--ok)}
+.ac-note.ok b{color:var(--ok)}
+.ac-dot{width:6px;height:6px;border-radius:99px;flex:none}
+.ac-dot.full{background:var(--ok)}
+.ac-dot.partial{background:var(--warn)}
+.ac-note.none .ac-dot,.ac-dot.none{background:var(--fg3)}
+.ac-row.miss .hw-cd{color:var(--fg3);font-weight:400;font-size:12px}
+.ac-row.bad .hw-cd{color:var(--err)}
+.ac-row.warn .hw-cd{color:var(--warn)}
+.ac-src{display:flex;align-items:flex-start;gap:8px;padding:8px 2px;border-bottom:1px solid var(--line)}
+.ac-src:last-child{border-bottom:0}
+.ac-src .s{width:6px;height:6px;border-radius:99px;flex:none;margin-top:8px;background:var(--fg3)}
+.ac-src.ok .s{background:var(--ok)}
+.ac-src.err .s{background:var(--err)}
+.ac-src.empty .s,.ac-src.off .s{background:var(--warn)}
+.ac-src .b{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ac-src .b b{font-size:12px;font-weight:500;color:var(--fg2)}
+.ac-src .b span{font-size:12px;color:var(--fg3);line-height:var(--lh-2);overflow-wrap:anywhere}
+.ac-f{flex:none;display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:9px;
+  border:1px solid var(--line);margin-bottom:6px}
+.ac-f .b{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ac-f .b b{font-size:12px;font-weight:500;color:var(--fg);overflow-wrap:anywhere}
+.ac-f .b span{font-size:12px;color:var(--fg3);line-height:var(--lh-2);overflow-wrap:anywhere}
+.ac-f .ops{flex:none;display:flex;gap:5px}
+.ac-f .ops button{height:25px;padding:0 9px;border-radius:7px;border:1px solid var(--line2);
+  background:transparent;color:var(--fg2);font-size:12px;cursor:pointer}
+.ac-f .ops button:hover{color:var(--fg);border-color:var(--line-hover)}
+.ac-f .ops button.yes:hover{color:var(--ok);border-color:var(--ok)}
+.ac-f .ops button.no:hover{color:var(--err);border-color:var(--err)}
+.ac-area{width:100%;min-height:150px;resize:vertical;padding:10px;border-radius:10px;
+  border:1px solid var(--line2);background:var(--card);color:var(--fg);
+  font-size:12px;line-height:1.6;font-family:inherit}
+.ac-area:focus{outline:none;border-color:var(--info)}
+.ac-kv{display:flex;align-items:baseline;gap:8px;font-size:12px;padding:3px 0}
+.ac-kv .k{flex:none;width:62px;color:var(--fg3)}
+.ac-kv .v{flex:1;min-width:0;color:var(--fg2);overflow-wrap:anywhere}
+.ac-kv .v.ok{color:var(--ok)}
+.ac-kv .v.warn{color:var(--warn)}
+.ac-kv .v.err{color:var(--err)}
+/* 课程名给两行，别把「计算机网络 (2026秋季-湖工公选课)…」截成一截 */
+#acList .ac-row{min-height:60px;height:auto}
+#acList .ac-row .hw-n{align-items:flex-start}
+#acList .ac-row .hw-n .nm{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;
+  -webkit-box-orient:vertical;overflow:hidden;text-overflow:clip;line-height:var(--lh-1)}
+#acList .ac-row .hw-tag{align-self:flex-start;margin-top:1px}
+/* 6 个来源收紧一点，默认一屏能看全，不露半条 */
+#acSrc .ac-src{padding:4px 2px}
+#acSrc .ac-src .b span{display:-webkit-box;-webkit-line-clamp:1;
+  -webkit-box-orient:vertical;overflow:hidden}
+/* 前端调试浮标在总览板块会压住右栏最后一条内容 */
+body[data-board="academic"] #fdbgFab{display:none}
+.ac-grp{flex:none;display:flex;align-items:center;gap:6px;padding:10px 2px 4px;font-size:12px;color:var(--fg3)}
+.ac-grp .n{margin-left:auto;font-variant-numeric:tabular-nums}
 
 /* ---------- 弹层（通知 / 偏好 / 确认 / 旧包清理） ---------- */
 .dlg,.ndlg{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center}
@@ -1170,7 +1296,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.28.8</span>
+      <span class="ver" id="verTag" title="版本">v1.28.9</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1209,6 +1335,11 @@ body.setting-page #fdbgFab{display:none}
         <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.4 13.3h11.2M4.3 10.7V6.9M7.5 10.7V3.4M10.7 10.7V8.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         <span class="lbl">成绩</span>
         <span class="badge bn" id="bNGrades"></span>
+      </button>
+      <button class="nav-i brow" data-board="academic" type="button">
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2.3" y="2.6" width="11.4" height="10.8" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.3 6.1h11.4M6.2 6.1v7.3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+        <span class="lbl">课程总览</span>
+        <span class="badge bn warn" id="bNAcademic" hidden></span>
       </button>
     </nav>
 
@@ -1480,22 +1611,23 @@ body.setting-page #fdbgFab{display:none}
                 </section>
               </div>
 
-              <!-- 唯一的内容区：题目全文和填入结果都在这里，不再另开侧栏 -->
+              <!-- 输出面板：题目全文和填入结果写在同一块里，像终端一样靠左上 -->
               <div class="qz-data">
-                <div class="qz-data-empty">
-                  <i aria-hidden="true">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
-                  </i>
-                  <b>还没抓到题</b>
-                  <span>点上面的按钮，题目全文和填入结果会出现在这里。</span>
-                </div>
-                <div class="qz-data-blk">
-                  <div class="qz-data-hd"><b>抓到的题目</b><span>只在本机 · 不会上传</span></div>
-                  <pre class="qpreview" id="quizPreview" hidden></pre>
-                </div>
-                <div class="qz-data-blk">
-                  <div class="qz-data-hd"><b>填入结果</b></div>
-                  <ul class="qresult" id="quizResult" hidden aria-live="polite"></ul>
+                <div class="qz-data-hd"><b>输出</b><span>题目全文 · 填入结果</span></div>
+                <div class="qz-console">
+                  <div class="qz-console-empty">
+                    <span>&gt; 等待操作</span>
+                    <span>点「抓题并复制」，题目全文会显示在这里。</span>
+                    <span>填入答案后，这里会列出每道题的结果。</span>
+                  </div>
+                  <div class="qz-data-blk">
+                    <div class="qz-data-hd"><b>抓到的题目</b></div>
+                    <pre class="qpreview" id="quizPreview" hidden></pre>
+                  </div>
+                  <div class="qz-data-blk">
+                    <div class="qz-data-hd"><b>填入结果</b></div>
+                    <ul class="qresult" id="quizResult" hidden aria-live="polite"></ul>
+                  </div>
                 </div>
               </div>
 
@@ -1595,7 +1727,46 @@ body.setting-page #fdbgFab{display:none}
       </div>
     </section>
 
-    <!-- ---- 板块 5：日志 ---- -->
+    <!-- ---- 板块 5：课程总览（多来源统一汇总） ---- -->
+    <section class="panel" id="p-academic" hidden>
+      <header class="main-hd">
+        <h1>课程总览</h1>
+        <span class="sub">平台 / 邮件 / 手设 · 缺什么写清楚，不拿 0 分冒充</span>
+        <div class="right">
+          <button class="btn ghost" id="btnAcRefresh" type="button">刷新浏览器课程</button>
+          <button class="btn ghost" id="btnAcMail" type="button">导入邮件</button>
+        </div>
+      </header>
+      <div class="focus">
+        <div class="focus-main">
+          <div class="focus-k">全部课程 · <span id="acMeta">还没读</span></div>
+          <div class="gsum">
+            <div class="cell"><span class="k">课程</span><span class="v num" id="acCourses">—</span></div>
+            <div class="cell"><span class="k">有成绩</span><span class="v num" id="acGrades">—</span></div>
+            <div class="cell"><span class="k">缺成绩</span><span class="v num" id="acNoGrade">—</span></div>
+            <div class="cell"><span class="k">有截止时间</span><span class="v num" id="acDue">—</span></div>
+            <div class="cell"><span class="k">没截止时间</span><span class="v num" id="acNoDue">—</span></div>
+          </div>
+          <div class="ac-notes" id="acNotes"></div>
+        </div>
+      </div>
+      <div class="content">
+        <div class="col" style="flex:0 0 300px">
+          <div class="col-hd"><b>数据来源</b><span class="r" id="acSrcMeta"></span></div>
+          <div class="col-body dbox" id="acSrc"></div>
+        </div>
+        <div class="col" style="flex:1.05">
+          <div class="col-hd"><b>按平台分组</b><span class="r num" id="acListMeta"></span></div>
+          <div class="col-body dbox" id="acList"></div>
+        </div>
+        <div class="col">
+          <div class="col-hd"><b>课程明细</b><span class="r" id="acDetailMeta"></span></div>
+          <div class="col-body dbox" id="acDetail"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---- 板块 6：日志 ---- -->
     <section class="panel" id="p-logs" hidden>
       <header class="main-hd">
         <h1>日志</h1>
@@ -1612,6 +1783,28 @@ body.setting-page #fdbgFab{display:none}
     </section>
 
   </main>
+</div>
+
+<!-- 邮件导入弹层：只解析文字，不连邮箱、不发信 -->
+<div id="acMailDlg" class="dlg" hidden>
+  <div class="dlg-scrim" id="acMailScrim"></div>
+  <div class="dlg-box" role="dialog" aria-modal="true" aria-labelledby="acMailTitle">
+    <div class="dlg-head">
+      <b id="acMailTitle">导入邮件</b>
+      <button class="icon-btn" id="acMailX" title="关掉" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <p class="dlg-desc">把成绩 / 截止时间的通知邮件全文粘进来，或选一个 .eml 文件。程序只认文字，不会连邮箱、不会发信。认出来的内容先进「待确认」，你点采信后才算进汇总。</p>
+    <textarea class="ac-area" id="acMailRaw" placeholder="把邮件全文（含主题、发件人、正文）粘在这里…"></textarea>
+    <div class="dlg-list" id="acMailParsed"></div>
+    <div class="dlg-foot">
+      <label class="btn-ghost" for="acMailFile" style="cursor:pointer">选 .eml 文件</label>
+      <input type="file" id="acMailFile" accept=".eml,.txt,text/plain" hidden>
+      <button class="btn-ghost" id="acMailCancel" type="button">取消</button>
+      <button class="btn-main" id="acMailGo" type="button">解析并导入</button>
+    </div>
+  </div>
 </div>
 
 <div id="oldDlg" class="dlg" hidden>
@@ -4277,6 +4470,7 @@ function setDT(t){
   if (t === 'discuss') document.dispatchEvent(new CustomEvent('discuss:open'));
   if (t === 'grades') document.dispatchEvent(new CustomEvent('grades:open'));
   if (t === 'hw') document.dispatchEvent(new CustomEvent('hw:open'));
+  if (t === 'academic') document.dispatchEvent(new CustomEvent('academic:open'));
   if (t === 'notify') openNotify();
   if (t === 'pref') loadSett();
   const pid = syncBoard(t);
@@ -4293,7 +4487,8 @@ var lastWorkTab = 'courses';
 const WORK_TABS = ['courses'];
 function boardOf(t){
   return t === 'discuss' ? 'discuss' : t === 'quiz' ? 'quiz'
-    : t === 'grades' ? 'grades' : t === 'hw' ? 'hw' : 'work';
+    : t === 'grades' ? 'grades' : t === 'hw' ? 'hw'
+    : t === 'academic' ? 'academic' : 'work';
 }
 /* 切板块的入场动画：移除 class → 强制重排 → 重新加，CSS 动画才会每次重播。
    GitHub 上重启 CSS animation 的通用做法（void el.offsetWidth），
@@ -4319,7 +4514,7 @@ function syncBoard(t){
   /* 设置页是整屏层，此时主区所有 panel 都收起 */
   const _pid = isLogs ? 'p-logs' : isNotify ? 'nDlg' : isPref ? 'sDlg'
     : ({work:'p-work', discuss:'p-discuss', quiz:'p-quiz', grades:'p-grades',
-        hw:'p-hw'})[b];
+        hw:'p-hw', academic:'p-academic'})[b];
   document.querySelectorAll('.main > .panel').forEach(p=>{
     p.hidden = isPage || (p.id !== _pid);
   });
@@ -5818,7 +6013,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.28.8';
+const VER = '1.28.9';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -7164,6 +7359,297 @@ syncEllipsisTitles();
   list.addEventListener('scroll', ()=>{
     if (userScrolling && list.scrollTop <= 12) setCompact(false);
   }, {passive:true});
+})();
+
+/* ---------- 课程总览：多来源统一汇总（2026-11-15） ----------
+   数据全走 /academic/*，口径由后端 academic.POLICY / mailparse.RULES 给，
+   前端不自己造优先级。邮件正文一律 esc() 后插入 DOM —— 那是外部不可信内容。 */
+(()=>{
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
+    c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const AC = {sum:null, pol:null, mails:null, sel:''};
+  const jget = async u => (await fetch(u + '?t=' + Date.now(), {cache:'no-store'})).json();
+  const jpost = async (u, o) => (await fetch(u, {method:'POST',
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify(o)})).json();
+
+  function noteHtml(n){
+    return '<div class="ac-note ' + esc(n.level) + '"><i></i><div class="go"><b>'
+      + esc(n.msg) + '</b>' + (n.action ? ' · ' + esc(n.action) : '') + '</div></div>';
+  }
+  function empty(txt){
+    return '<div class="hw-empty"><b>' + esc(txt) + '</b></div>';
+  }
+
+  async function load(){
+    try{
+      const [s,p,m] = await Promise.all([
+        jget('/academic/summary'), jget('/academic/policy'), jget('/academic/mail')]);
+      AC.sum = s.ok ? s : null;
+      AC.pol = p.ok ? p : null;
+      AC.mails = m || {mails:[]};
+      render();
+    }catch(e){
+      $('#acMeta').textContent = '读不到数据';
+      $('#acNotes').innerHTML = noteHtml({level:'err',
+        msg:'连不上刷课程序，读不到课程数据',
+        action:'双击「一键刷课」把看板跑起来，再点这里刷新'});
+    }
+  }
+
+  function render(){
+    if (!AC.sum){ $('#acNotes').innerHTML = noteHtml({level:'err',
+      msg:'汇总没读出来', action:'刷新一次；还不行就重启刷课程序'}); return; }
+    const t = AC.sum.totals || {}, cs = AC.sum.courses || [];
+    $('#acMeta').textContent = (AC.sum.generated_at || '') + ' · ' + cs.length + ' 门课';
+    $('#acCourses').textContent = t.courses ?? '—';
+    $('#acGrades').textContent = t.with_grade ?? '—';
+    $('#acNoGrade').textContent = t.without_grade ?? '—';
+    $('#acDue').textContent = t.with_deadline ?? '—';
+    $('#acNoDue').textContent = t.without_deadline ?? '—';
+    $('#acNotes').innerHTML = (AC.sum.notices || []).map(noteHtml).join('');
+    const badge = $('#bNAcademic');
+    if (badge){
+      const n = (t.without_grade||0) + (t.without_deadline||0) + (t.pending_mail||0);
+      badge.hidden = !n; badge.textContent = n;
+    }
+    renderSources(); renderList(cs); renderDetail(cs);
+  }
+
+  function renderSources(){
+    const src = AC.sum.sources || [];
+    $('#acSrcMeta').textContent = src.length + ' 个来源';
+    let h = src.map(x => {
+      const detail = (x.status === 'err' || x.status === 'empty' || x.status === 'off')
+        ? x.msg + (x.action ? ' · ' + x.action : '')
+        : x.msg + (x.at ? ' · ' + x.at : '');
+      const tip = [x.name, x.msg, x.action, x.at,
+                   x.verified ? '' : '未实测 / 未接入'].filter(Boolean).join(' · ');
+      return '<div class="ac-src ' + esc(x.status) + '" title="' + esc(tip) + '">'
+        + '<span class="s"></span><div class="b"><b>' + esc(x.name) + '</b>'
+        + '<span>' + esc(x.verified ? '' : '未实测 · ') + esc(detail)
+        + '</span></div></div>';
+    }).join('');
+    const p = AC.pol;
+    if (p && p.policy){
+      const pr = p.policy.priority || {};
+      h += '<details style="margin-top:12px;font-size:12px;color:var(--fg3)">'
+        + '<summary style="cursor:pointer;color:var(--fg2);padding:6px 0">抓取范围与优先级</summary>';
+      Object.keys(pr).forEach(k=>{
+        h += '<div style="margin:8px 0 2px;color:var(--fg2)">' + esc(k) + '</div>'
+          + '<ol style="margin:0;padding-left:18px;line-height:var(--lh-2)">'
+          + (pr[k]||[]).map(v=>'<li>'+esc(v)+'</li>').join('') + '</ol>';
+      });
+      h += '<div style="margin:8px 0 2px;color:var(--fg2)">缺失数据怎么处理</div>'
+        + '<ul style="margin:0;padding-left:18px;line-height:var(--lh-2)">'
+        + (p.policy.missing||[]).map(v=>'<li>'+esc(v)+'</li>').join('') + '</ul>';
+      h += '<div style="margin:8px 0 2px;color:var(--fg2)">字段解析规则</div>'
+        + (p.rules||[]).map(r=>'<div style="margin-bottom:6px"><b style="color:var(--fg2)">'
+          + esc(r.id) + ' ' + esc(r.field) + '</b> · ' + esc(r.rule) + '</div>').join('');
+      h += '<div style="margin:8px 0 2px;color:var(--fg2)">邮箱范围</div><div>'
+        + esc((p.scope||{}).reason || '') + '</div></details>';
+    }
+    $('#acSrc').innerHTML = h || empty('还没有来源');
+  }
+
+  function renderList(cs){
+    $('#acListMeta').textContent = cs.length + ' 门';
+    if (!cs.length){ $('#acList').innerHTML = empty('还没扫到课程：先让刷课跑几分钟'); return; }
+    const groups = {};
+    cs.forEach(c => { const k = c.platform_name || '未知平台'; (groups[k] = groups[k] || []).push(c); });
+    let h = '';
+    Object.keys(groups).forEach(k=>{
+      h += '<div class="ac-grp">' + esc(k) + '<span class="n">' + groups[k].length + ' 门</span></div>';
+      groups[k].forEach(c=>{
+        const g = c.grade || {}, d = c.deadline || {}, iss = c.issues || [];
+        const gt = g.value != null ? (g.value + ' 分') : (g.state === 'unsupported' ? '平台没接成绩页' : '没成绩');
+        const dt = d.value ? String(d.value).replace('T',' ') : '没截止时间';
+        const cls = (g.value == null && !d.value) ? 'miss'
+          : iss.some(i=>i.level==='err') ? 'bad' : (iss.length ? 'warn' : '');
+        const tag = g.state === 'stale' ? '<i class="hw-tag warn">数据旧</i>'
+          : g.src === 'mail' ? '<i class="hw-tag warn">邮件</i>'
+          : d.src === 'mail' ? '<i class="hw-tag warn">邮件</i>'
+          : c.weak_key ? '<i class="hw-tag warn">待指认</i>' : '';
+        h += '<div class="hw-row ac-row ' + cls + (c.key === AC.sel ? ' sel' : '') + '"'
+          + ' data-ac-key="' + esc(c.key) + '" role="button" tabindex="0">'
+          + '<span class="ac-dot ' + esc(c.completeness) + '"></span>'
+          + '<span class="hw-body"><span class="hw-n"><span class="nm">' + esc(c.name)
+          + '</span>' + tag + '</span><span class="hw-meta">' + esc(c.platform_name)
+          + ' · ' + esc(g.src_name || '无来源')
+          + (c.info && c.info.task_count ? ' · ' + c.info.task_count + ' 个章节' : '')
+          + '</span></span><span class="hw-right"><span class="hw-cd'
+          + (g.value == null ? ' none' : '') + '">' + esc(gt) + '</span>'
+          + '<span class="hw-due">' + esc(dt) + '</span></span></div>';
+      });
+    });
+    $('#acList').innerHTML = h;
+  }
+
+  function renderDetail(cs){
+    if (!AC.sel && cs.length) AC.sel = cs[0].key;
+    const c = cs.find(x=>x.key === AC.sel) || cs[0];
+    const box = $('#acDetail');
+    if (!c){ box.innerHTML = empty('点左边一门课看明细'); $('#acDetailMeta').textContent = ''; return; }
+    $('#acDetailMeta').textContent = c.course_id || '邮件里的课';
+    const g = c.grade || {}, d = c.deadline || {}, info = c.info || {};
+    const kv = (k, v, cls) => '<div class="ac-kv"><span class="k">' + esc(k)
+      + '</span><span class="v ' + (cls||'') + '">' + v + '</span></div>';
+    const gcls = g.value != null ? (g.state === 'stale' ? 'warn' : 'ok') : 'warn';
+    const dcls = d.value ? (d.src === 'mail' ? 'warn' : 'ok') : 'warn';
+    let h = '<div class="hw-dt-hd"><b>' + esc(c.name) + '</b><span>'
+      + esc(c.platform_name) + ' · ' + esc(c.platform_src || '')
+      + (c.course_id ? ' · 课程号 ' + esc(c.course_id) : ' · 只有邮件记录') + '</span></div>';
+    h += kv('成绩', g.value != null ? esc(g.value) + ' 分 <span style="color:var(--fg3)">· '
+      + esc(g.src_name) + (g.at ? ' · ' + esc(g.at) : '') + '</span>'
+      : '<span style="color:var(--fg3)">' + esc(g.msg || '没成绩') + '</span>', gcls);
+    if (g.conflict) h += kv('核对', '邮件里写的是 ' + esc(g.mail_value) + ' 分，已按平台值显示', 'warn');
+    h += kv('截止时间', d.value ? esc(String(d.value).replace('T',' '))
+      + (d.precision === 'day' ? ' <span style="color:var(--fg3)">· 只写了日期</span>' : '')
+      + ' <span style="color:var(--fg3)">· ' + esc(d.src_name) + '</span>'
+      : '<span style="color:var(--fg3)">' + esc(d.msg || '没截止时间') + '</span>', dcls);
+    h += kv('课程信息', esc(info.task_count || 0) + ' 个章节 / 已完成 '
+      + esc(info.done_count || 0) + (info.verified ? '' : ' · 未实测'), info.verified ? '' : 'warn');
+    if (d.pending_tasks) h += kv('待办', esc(d.pending_tasks) + ' 个章节测验没写时间', 'warn');
+    h += '<div class="ac-grp">要注意的 <span class="n">' + (c.issues||[]).length + ' 条</span></div>';
+    h += (c.issues||[]).length
+      ? c.issues.map(i => noteHtml({level:i.level, msg:i.msg, action:i.action})).join('')
+      : noteHtml({level:'ok', msg:'这门课的数据齐了', action:''});
+    /* 手填默认收起：不然右栏首屏会露出半个输入框，像被切掉一样 */
+    h += '<details style="margin-top:10px">'
+      + '<summary style="cursor:pointer;font-size:12px;color:var(--fg2);padding:7px 0">'
+      + '自己填（会盖过平台和邮件，点开）</summary><div style="padding:4px 0 8px">'
+      + '<div class="hw-kv"><span class="k">成绩</span><span class="v">'
+      + '<input class="hw-in" id="acInGrade" type="text" inputmode="decimal" placeholder="例如 88.5"'
+      + ' value="' + (g.src === 'override' ? esc(g.value) : '') + '"></span></div>'
+      + '<div class="hw-kv" style="margin-top:6px"><span class="k">截止</span><span class="v">'
+      + '<input class="hw-in" id="acInDue" type="text" placeholder="例如 2026-12-05T12:00"'
+      + ' value="' + (d.src === 'override' ? esc(d.value) : '') + '"></span></div>'
+      + '<div class="hw-acts" style="margin-top:8px">'
+      + '<button class="btn-main cta" data-ac-act="save" type="button">保存</button>'
+      + '<button class="hw-clear" data-ac-act="clear" type="button">清掉手填</button></div>'
+      + '</div></details>';
+    h += renderPending();
+    box.innerHTML = h;
+  }
+
+  function renderPending(){
+    let h = '<div class="ac-grp">邮件待确认 <span class="n">'
+      + (AC.sum.totals.pending_mail || 0) + ' 条</span></div>';
+    const mails = (AC.mails && AC.mails.mails) || [];
+    let n = 0;
+    mails.forEach(m=>{
+      (m.fields||[]).forEach(f=>{
+        if (f.state !== 'pending') return;
+        n++;
+        const label = {score:'成绩', due:'截止时间', course:'课程名', platform:'平台'}[f.kind] || f.kind;
+        h += '<div class="ac-f"><div class="b"><b>' + esc(label) + ' · '
+          + esc(f.value === '' ? '没解析出值' : f.value) + ' <span style="color:var(--fg3);font-weight:400">'
+          + esc(f.confidence) + ' / ' + esc(f.rule) + '</span></b><span>'
+          + esc(f.raw || f.mail_subject || '') + (f.note ? ' · ' + esc(f.note) : '')
+          + ' · '           + esc(m.subject || '无主题') + '</span></div><div class="ops">'
+          /* 课程名 / 平台候选只用来给成绩和截止时间认课程，采信它不会改变汇总，
+             给个「采信」按钮等于让用户点一下没反应 */
+          + (f.kind === 'score' || f.kind === 'due'
+              ? '<button class="yes" data-ac-act="confirm" data-m="' + esc(m.id) + '" data-f="'
+                + esc(f.id) + '" type="button">采信</button>'
+              : '<span style="font-size:12px;color:var(--fg3);padding:0 4px">用来认课程</span>')
+          + '<button class="no" data-ac-act="reject" data-m="' + esc(m.id) + '" data-f="'
+          + esc(f.id) + '" type="button">忽略</button></div></div>';
+      });
+      if ((m.fields||[]).length) h += '<div style="text-align:right;margin:-2px 0 10px">'
+        + '<button class="hw-clear" data-ac-act="drop" data-m="' + esc(m.id)
+        + '" type="button">移除这封邮件</button></div>';
+    });
+    if (!n) h += '<div class="hw-tip">还没有待确认的邮件内容。点右上角「导入邮件」把通知贴进来。</div>';
+    const un = AC.sum.unassigned || [];
+    if (un.length) h += '<div class="ac-grp">没对上课程的 <span class="n">' + un.length + ' 条</span></div>'
+      + un.map(u => '<div class="ac-f"><div class="b"><b>' + esc(String(u.value)) + '</b><span>'
+        + esc(u.msg) + ' · ' + esc(u.action) + '</span></div></div>').join('');
+    return h;
+  }
+
+  /* ---- 事件 ---- */
+  document.addEventListener('academic:open', load);
+  const list = $('#acList');
+  list.addEventListener('click', e=>{
+    const r = e.target.closest('[data-ac-key]'); if(!r) return;
+    AC.sel = r.dataset.acKey; renderList(AC.sum.courses || []); renderDetail(AC.sum.courses || []);
+  });
+  list.addEventListener('keydown', e=>{
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const r = e.target.closest('[data-ac-key]'); if(!r) return;
+    e.preventDefault(); r.click();
+  });
+  $('#acDetail').addEventListener('click', async e=>{
+    const b = e.target.closest('[data-ac-act]'); if(!b || !AC.sum) return;
+    const act = b.dataset.acAct, c = (AC.sum.courses||[]).find(x=>x.key===AC.sel);
+    try{
+      if (act === 'confirm' || act === 'reject'){
+        await jpost('/academic/mail/state', {mail_id:b.dataset.m, field_id:b.dataset.f,
+          state: act === 'confirm' ? 'confirmed' : 'rejected'});
+      } else if (act === 'drop'){
+        await jpost('/academic/mail/drop', {mail_id:b.dataset.m});
+      } else if (act === 'save' && c){
+        const g = ($('#acInGrade')||{}).value, d = ($('#acInDue')||{}).value;
+        if (g) await jpost('/academic/override', {key:c.course_id + ':grade', value:g});
+        if (d) await jpost('/academic/override', {key:c.course_id + ':due', value:d});
+        b.textContent = g || d ? '已保存' : '没填东西';
+        setTimeout(()=>{ b.textContent = '保存'; }, 1400);
+      } else if (act === 'clear' && c){
+        await jpost('/academic/override', {key:c.course_id + ':grade', value:''});
+        await jpost('/academic/override', {key:c.course_id + ':due', value:''});
+      }
+      await load();
+    }catch(err){ b.textContent = '没成功'; setTimeout(()=>{ b.textContent = '保存'; }, 1400); }
+  });
+  $('#btnAcRefresh').addEventListener('click', async e=>{
+    const b = e.currentTarget, old = b.textContent;
+    b.disabled = true; b.textContent = '读取中';
+    try{
+      const r = await jpost('/academic/refresh', {});
+      $('#acMeta').textContent = r.ok
+        ? ('读到 ' + (r.courses||[]).length + ' 门课的课程信息（未实测）')
+        : ((r.errors && r.errors[0] && r.errors[0].msg) || '没读到');
+      await load();
+    }catch(err){ $('#acMeta').textContent = '刷新失败：' + err.message; }
+    finally{ b.disabled = false; b.textContent = old; }
+  });
+
+  /* ---- 邮件导入弹层 ---- */
+  const dlg = $('#acMailDlg');
+  const openMail = ()=>{ dlg.hidden = false; $('#acMailRaw').focus(); };
+  const closeMail = ()=>{ dlg.hidden = true; };
+  $('#btnAcMail').addEventListener('click', openMail);
+  $('#acMailX').addEventListener('click', closeMail);
+  $('#acMailScrim').addEventListener('click', closeMail);
+  $('#acMailCancel').addEventListener('click', closeMail);
+  $('#acMailFile').addEventListener('change', e=>{
+    const f = e.target.files && e.target.files[0]; if(!f) return;
+    const rd = new FileReader();
+    rd.onload = ()=>{ $('#acMailRaw').value = String(rd.result || ''); };
+    rd.readAsText(f, 'utf-8');
+    e.target.value = '';
+  });
+  function setParsed(txt){ $('#acMailParsed').innerHTML = '<div class="hw-tip">' + esc(txt) + '</div>'; }
+  $('#acMailGo').addEventListener('click', async e=>{
+    const raw = $('#acMailRaw').value;
+    if (!raw.trim()){ setParsed('邮件内容是空的，先粘进来或选一个 .eml 文件'); return; }
+    const b = e.currentTarget, old = b.textContent;
+    b.disabled = true; b.textContent = '解析中';
+    try{
+      const r = await jpost('/academic/mail', {raw});
+      const p = r.parsed || {};
+      setParsed(r.ok
+        ? (r.duplicate ? '这封邮件导入过，没重复加'
+            : '认出 ' + (p.fields||[]).length + ' 条'
+              + ((p.missing||[]).length ? '；' + p.missing.join('、') : '')
+              + ' · 到右侧「邮件待确认」逐条采信')
+        : (r.msg || '导入没成功'));
+      if (r.ok && !r.duplicate) $('#acMailRaw').value = '';
+      await load();
+    }catch(err){ setParsed('导入失败：' + err.message); }
+    finally{ b.disabled = false; b.textContent = old; }
+  });
 })();
 </script>
 </body>

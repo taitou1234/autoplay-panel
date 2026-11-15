@@ -2,6 +2,8 @@
 __pycache__/
 *.py[cod]
 *.log
+# driver.log.old 这类轮转日志（8MB+）不入库，别让 git add -A 收进去
+*.log.*
 *.pid
 *.png
 *.jpg
@@ -64,3 +66,10 @@ caffeinate.log
 # 作业截止时间（本机手动设置，不入库）
 程序/hw_deadlines.json
 程序/hw_deadlines.json.*.tmp
+# 课程总览：导入的邮件原文 / 人工填的值 / 浏览器课程信息缓存，都是本机数据
+程序/mail_items.json
+程序/mail_items.json.*.tmp
+程序/academic_overrides.json
+程序/academic_overrides.json.*.tmp
+程序/platform_courses.json
+程序/platform_courses.json.*.tmp

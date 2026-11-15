@@ -289,6 +289,35 @@ def _hw_mod():
     return hw
 
 
+# ---------- 课程数据统一汇总（2026-11-15 新增） ----------
+# 三个新模块都无跨请求状态，按 mtime 热重载（理由同 _hw_mod）。
+# 路由只做转发：口径在 academic.POLICY，字段规则在 mailparse.RULES，
+# 平台能力在 platform_info.CAPS，三处都不在 serve.py 里再抄一遍。
+_ACADEMIC_MTIME = {}
+
+
+def _amod(name):
+    import importlib
+    m = importlib.import_module(name)
+    try:
+        st = os.stat(getattr(m, "__file__", "")).st_mtime_ns
+    except OSError:
+        st = 0
+    if _ACADEMIC_MTIME.get(name) != st:
+        m = importlib.reload(m)
+        _ACADEMIC_MTIME[name] = st
+    return m
+
+
+def _known_courses():
+    """邮件解析器拿课程名做 high 置信度匹配，用 tasks.json 里驱动扫出来的目录。"""
+    try:
+        td = json.loads(read("tasks.json") or "{}")
+    except Exception:
+        td = {}
+    return _amod("academic").courses_from_tasks(td)
+
+
 def _save_notify(conf, mod):
     """原子写回 notify.json。/notify 保存和 /notify/test 记时间戳都要走这里。"""
     with _NOTIFY_LOCK:
@@ -1763,6 +1792,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(_hw_mod().collect())
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/academic/summary":
+            # 统一汇总：平台 / 邮件 / 手设全并到课程一行，缺什么写清楚
+            try:
+                return self._json(_amod("academic").summary())
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200],
+                                   "courses": [], "totals": {}, "notices": [],
+                                   "sources": [], "platforms": [], "unassigned": []})
+        if p == "/academic/policy":
+            # 口径页：抓取范围 / 优先级 / 字段规则 / 缺失与提示策略，全从模块读
+            try:
+                ac, mp, pi = _amod("academic"), _amod("mailparse"), _amod("platform_info")
+                return self._json({"ok": True, "policy": ac.POLICY,
+                                   "rules": mp.RULES, "scope": mp.SCOPE,
+                                   "platforms": pi.caps()})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/academic/mail":
+            try:
+                return self._json(_amod("mailparse").collect())
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200], "mails": []})
+        if p == "/academic/sources":
+            try:
+                return self._json(_amod("platform_info").status(_cdp_port()))
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200], "platforms": []})
         if p == "/courses.json":
             return self._send(read("courses.json") or "{}", "application/json; charset=utf-8")
         if p == "/course_names.json":
@@ -2074,6 +2130,69 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._origin_ok():
             self._drain()
             return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+        if parsed.path == "/academic/refresh":
+            # 主动读一次浏览器课程信息（只读标签，不切页、不新建）。
+            # 和 /hw/refresh 一样先暂停驱动：driver 会 follow 用户切过的标签页。
+            # 只在原本 running 时才恢复，别把手动暂停的刷课偷偷放开。
+            try:
+                import discuss
+                prev = discuss.pause_driver()
+                try:
+                    r = _amod("academic").refresh_browser(_cdp_port())
+                finally:
+                    if prev == "running":
+                        discuss.resume_control()
+                return self._json(r)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200], "courses": [],
+                                   "errors": [{"msg": "刷新没成功（%s）" % str(e)[:60],
+                                               "action": "关掉刷课程序再双击「一键刷课」"}]})
+        if parsed.path == "/academic/mail":
+            # 导入一封邮件：解析成候选，不直接写进汇总（要人逐条采信）
+            try:
+                body = self._read_body()
+                raw = str(body.get("raw") or "")
+                if not raw.strip():
+                    return self._json({"ok": False,
+                                       "msg": "邮件内容是空的，先粘进来或选一个 .eml 文件"}, 400)
+                mp = _amod("mailparse")
+                res = mp.parse_message(
+                    raw, known_courses=_known_courses(),
+                    subject_hint=str(body.get("subject") or ""),
+                    from_hint=str(body.get("from") or ""),
+                    date_hint=str(body.get("date") or ""))
+                res["raw_text"] = raw
+                r = mp.add(res)
+                r["parsed"] = res
+                return self._json(r)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if parsed.path == "/academic/mail/state":
+            try:
+                body = self._read_body()
+                return self._json(_amod("mailparse").set_state(
+                    str(body.get("mail_id") or ""), str(body.get("field_id") or ""),
+                    str(body.get("state") or "")))
+            except ValueError as e:
+                return self._json({"ok": False, "msg": str(e)}, 400)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if parsed.path == "/academic/mail/drop":
+            try:
+                body = self._read_body()
+                return self._json(_amod("mailparse").drop(str(body.get("mail_id") or "")))
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if parsed.path == "/academic/override":
+            # 人工填一个字段（成绩 / 截止时间 / 平台）；value 传空 = 清掉
+            try:
+                body = self._read_body()
+                return self._json(_amod("academic").set_override(
+                    str(body.get("key") or ""), body.get("value")))
+            except ValueError as e:
+                return self._json({"ok": False, "msg": str(e)}, 400)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
         if parsed.path == "/hw/refresh":
             # 逐课抓优课作业页（后台标签，实测三门课 5 秒）。
             # 抓之前暂停驱动：driver 会 follow 用户/自己切换的标签页，
