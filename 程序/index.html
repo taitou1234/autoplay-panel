@@ -871,23 +871,13 @@ html[data-theme="light"] #p-quiz{
 .gsum .v{font-size:26px;font-weight:600;
   font-variant-numeric:tabular-nums;line-height:var(--lh-4)}
 .gsum .v.sm{font-size:14px;font-weight:500}
+/* 成绩卡：左边一个数、右边一句话。卡片宽度是够的，别让右边空一大块 */
+#p-grades .focus.gfocus{display:grid;grid-template-columns:auto minmax(0,1fr);
+  align-items:center;column-gap:32px}
+#p-grades .focus.gfocus > .dpStat{justify-self:end;text-align:right;
+  max-width:min(100%,560px);margin:0;line-height:var(--lh-2)}
 /* 数字后面直接跟单位：光秃秃一个 3 谁都不知道是门还是项 */
 .gsum .u{font-size:12px;color:var(--fg3);margin-left:5px;font-weight:400}
-.gsum .v.ok{color:var(--ok)}
-.gsum .v.bad{color:var(--err)}
-/* 一门课一条：绿=达标 / 红=未达标，点一下跟中栏选课走同一套 SEL */
-.gcourses{display:flex;flex-wrap:wrap;gap:8px;margin-top:1px}
-.gcourse{display:flex;align-items:center;gap:7px;height:28px;padding:0 10px;
-  border:1px solid var(--line);border-radius:8px;background:var(--card2);
-  font-size:12px;color:var(--fg2);cursor:pointer;max-width:340px;
-  transition:border-color var(--t-1) var(--e-out),color var(--t-1) var(--e-out)}
-.gcourse:hover{border-color:var(--line-hover);color:var(--fg)}
-.gcourse:focus-visible{outline-offset:1px}
-.gcourse .dot{width:6px;height:6px;border-radius:99px;flex:none;background:var(--err)}
-.gcourse.ok .dot{background:var(--ok)}
-.gcourse .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:215px}
-.gcourse .sc{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--err)}
-.gcourse.ok .sc{color:var(--ok)}
 .gplat{flex:none;display:flex;align-items:center;gap:8px;padding:9px 2px 7px;
   font-size:12px;color:var(--fg3);border-bottom:1px solid var(--line)}
 .gplat b{font-size:12px;color:var(--fg);font-weight:500}
@@ -1341,7 +1331,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.28.13</span>
+      <span class="ver" id="verTag" title="版本">v1.28.14</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1737,19 +1727,16 @@ body.setting-page #fdbgFab{display:none}
           <button class="btn ghost" id="btnGradeRefresh" type="button">刷新成绩</button>
         </div>
       </header>
-      <div class="focus">
+      <div class="focus gfocus">
         <div class="focus-main">
           <div class="focus-k">全部课程 · <span id="gMeta">还没读成绩</span></div>
-          <!-- 只留课程数 + 达标情况；平均分/考核项数不再算（各课页面总分口径不一，平均没意义） -->
+          <!-- 只留课程数量：平均分口径不一、及格线也因人而异，硬定一个 ≥60 反而添乱 -->
           <div class="gsum">
             <div class="cell"><span class="k">课程</span><span class="v num" id="gCourses">—</span><span class="u">门</span></div>
-            <div class="cell"><span class="k">已达标 ≥60</span><span class="v num ok" id="gOk">—</span><span class="u">门</span></div>
-            <div class="cell"><span class="k">未达标 &lt;60</span><span class="v num bad" id="gBad">—</span><span class="u">门</span></div>
           </div>
-          <!-- 一眼看谁 OK：一门课一个条，绿=达标 / 红=未达标，点一下跳到该课明细 -->
-          <div class="gcourses" id="gCourseChips"></div>
-          <div class="dpStat" id="gStat"></div>
         </div>
+        <!-- 说明放右栏：卡片本来就宽，一句话右对齐把这片空白用掉，比在左边留一大块空好看 -->
+        <div class="dpStat" id="gStat"></div>
       </div>
       <div class="content">
         <!-- 课程完成度从「刷课」搬过来：它本来就是成绩视角（刷到哪了 / 还差多少） -->
@@ -6073,7 +6060,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.28.13';
+const VER = '1.28.14';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -6632,21 +6619,12 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     STATS = st || STATS;
     if (!STATS) return;
     const T = STATS.totals || {}, A = STATS.audit || {};
-    /* 只看课程：哪些达标、哪些没达标。各课「当前得分」口径不同，
-       再算一个平均总分只是把不同东西相加，所以这个数不做了 */
-    const PASS = 60;
+    /* 顶部只报课程数量。平均总分不再算：各课「当前得分」口径不同，平均只是把不同东西相加；
+       及格线也不写死，谁想看得自己去中栏挨个看 */
     const list = [];
     (STATS.platforms || []).forEach(p => (p.courses || []).forEach(c =>
       list.push({ k: p.key + ':' + c.course_id, c: c })));
-    const nOk = list.filter(x => (+x.c.total || 0) >= PASS).length;
-    const nBad = list.length - nOk;
     $('#gCourses').textContent = list.length || 0;
-    /* 0 门达标别标成绿色：绿色是「好消息」的意思，0 是坏消息 */
-    const okEl = $('#gOk'), badEl = $('#gBad');
-    okEl.textContent = list.length ? nOk : '—';
-    badEl.textContent = list.length ? nBad : '—';
-    okEl.className = 'v num' + (nOk ? ' ok' : '');
-    badEl.className = 'v num' + (nBad ? ' bad' : '');
     const snap = (STATS.snapshot_at || STATS.cached_at || '');
     const demo = (MODE !== 'live');
     const gm = $('#gMeta');
@@ -6655,26 +6633,13 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
         ? '还没读过成绩'
         : ('快照 ' + (snap.slice(5) || '—') + (relDay(snap) ? ' · ' + relDay(snap) : '')));
     gm.title = snap || '';
-    const chips = $('#gCourseChips');
-    if (chips){
-      chips.innerHTML = list.map(x => {
-        const ok = (+x.c.total || 0) >= PASS;
-        return '<button type="button" class="gcourse' + (ok ? ' ok' : '') + '"'
-             + ' data-k="' + esc(x.k) + '"'
-             + ' title="' + esc(x.c.course) + ' · 页面当前得分 ' + n2(x.c.total)
-             + (ok ? '（达标）' : '（未达标）') + '">'
-             + '<i class="dot"></i><span class="nm">' + esc(x.c.course) + '</span>'
-             + '<span class="sc">' + n2(x.c.total) + '</span></button>';
-      }).join('');
-      chips.querySelectorAll('.gcourse').forEach(b => { b.onclick = () => { SEL = b.dataset.k; render(); }; });
-    }
     const gs = $('#gStat');
     gs.className = 'dpStat' + (STATS.empty ? ' warn' : '');
     /* 这里原来直接拼后端字段 STATS.source，界面上出现「grades.all_courses · 共 3 门课」——
        函数名是给日志看的，不是给人看的 */
     gs.textContent = STATS.hint || (demo
       ? '未连接面板 · 从面板地址打开可看真实成绩'
-      : (list.length ? '分数取各课成绩页「当前得分」，≥' + PASS + ' 视为达标' : ''));
+      : (list.length ? '分数取各课成绩页「当前得分」，逐门见中栏' : ''));
     const bg = $('#bNGrades');
     if (bg){ bg.textContent = T.course_count || ''; bg.hidden = !T.course_count; }
     const G = groupsOf(), flat = flatOf(G);
@@ -6686,8 +6651,7 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     G.groups.forEach(g => {
       const p = g.p;
       h += '<div class="gplat"><b>' + esc(p.name) + '</b>'
-         + '<span>' + g.courses.length + ' 门 · ' + (p.item_count || 0) + ' 项</span>'
-         + '<span class="r">达标 ' + g.courses.filter(c => (+c.total || 0) >= 60).length + ' 门</span></div>';
+         + '<span>' + g.courses.length + ' 门 · ' + (p.item_count || 0) + ' 项</span></div>';
       g.courses.forEach(c => {
         const k = p.key + ':' + c.course_id;
         const owner = ownerWord(c, p);
