@@ -173,8 +173,14 @@ svg{display:block;flex:none}
 /* 板块行右侧的小状态点（renderHero 会把 .bn 改写成 .bn.dot / .bn.dot.warn） */
 .nav-i .bn.dot{width:7px;height:7px;border-radius:99px;background:var(--ok);flex:none;
   box-shadow:0 0 0 3px rgba(63,185,80,.12)}
-.nav-i .bn.dot.warn{background:var(--warn);box-shadow:0 0 0 3px rgba(210,153,34,.12)}
+.nav-i .bn.dot.warn{background:var(--warn);box-shadow:0 0 0 3px rgba(210,153,34,.12);
+  animation:needPulse 1.8s var(--e-inout) infinite}
 .nav-i .bn.dot.idle{background:#4a4f5c;box-shadow:none}
+@keyframes needPulse{
+  0%,100%{box-shadow:0 0 0 3px rgba(210,153,34,.12)}
+  50%{box-shadow:0 0 0 6px rgba(210,153,34,.04)}}
+@media (prefers-reduced-motion:reduce){
+  .nav-i .bn.dot.warn{animation:none}}
 
 .nav-foot{margin-top:auto;flex:none;display:flex;align-items:center;gap:7px;
   padding:10px 9px 2px;border-top:1px solid var(--line);font-size:12px;color:var(--fg3);
@@ -606,6 +612,8 @@ svg{display:block;flex:none}
    - 14px 正文 / 只 400 与 600 两档字重，层级靠字号与灰阶，不靠装饰
    - "Avoid enclosing every toolbar or metadata group in another bordered box"
      → 只保留一个 Box，内部用分隔线分区，不再套内容框/小抄卡/居中空态插图 */
+/* 成绩页按钮里的缺项数字：给它一点左边距，别贴着文字 */
+#btnGoAcademic .badge{margin-left:7px}
 #p-quiz{
   --qz-canvas:#0d1117; --qz-surface:#161b22; --qz-inset:#010409;
   --qz-border:#30363d; --qz-border-soft:#21262d;
@@ -1296,7 +1304,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.28.9</span>
+      <span class="ver" id="verTag" title="版本">v1.28.10</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1335,11 +1343,6 @@ body.setting-page #fdbgFab{display:none}
         <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.4 13.3h11.2M4.3 10.7V6.9M7.5 10.7V3.4M10.7 10.7V8.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         <span class="lbl">成绩</span>
         <span class="badge bn" id="bNGrades"></span>
-      </button>
-      <button class="nav-i brow" data-board="academic" type="button">
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2.3" y="2.6" width="11.4" height="10.8" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.3 6.1h11.4M6.2 6.1v7.3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
-        <span class="lbl">课程总览</span>
-        <span class="badge bn warn" id="bNAcademic" hidden></span>
       </button>
     </nav>
 
@@ -1690,7 +1693,12 @@ body.setting-page #fdbgFab{display:none}
       <header class="main-hd">
         <h1>成绩统计</h1>
         <span class="sub">平台 → 课程 → 考核项 · 口径沿用成绩页</span>
-        <div class="right"><button class="btn ghost" id="btnGradeRefresh" type="button">刷新成绩</button></div>
+        <div class="right">
+          <!-- 课程总览降级为成绩页的一个视图：侧栏不再平级占一个入口，
+               但邮件导入 / 缺成绩缺截止这些能力原样保留 -->
+          <button class="btn ghost" id="btnGoAcademic" type="button">课程总览<span class="badge bn warn" id="bNAcademic" hidden></span></button>
+          <button class="btn ghost" id="btnGradeRefresh" type="button">刷新成绩</button>
+        </div>
       </header>
       <div class="focus">
         <div class="focus-main">
@@ -1733,6 +1741,7 @@ body.setting-page #fdbgFab{display:none}
         <h1>课程总览</h1>
         <span class="sub">平台 / 邮件 / 手设 · 缺什么写清楚，不拿 0 分冒充</span>
         <div class="right">
+          <button class="btn ghost" id="btnAcBack" type="button">← 回成绩</button>
           <button class="btn ghost" id="btnAcRefresh" type="button">刷新浏览器课程</button>
           <button class="btn ghost" id="btnAcMail" type="button">导入邮件</button>
         </div>
@@ -3028,13 +3037,23 @@ function renderHero(S){
       _bt.textContent = T.detail;
     }
     /* 侧栏板块行的小状态点：真在播才绿；被拦/等登录/自动停转橙；手动暂停与停止转灰。
-       以前只看 running，暂停了还亮绿点，和状态卡打架（2026-11-14 修） */
+       以前只看 running，暂停了还亮绿点，和状态卡打架（2026-11-14 修）。
+       2026-11-16：驱动没响应/已停止也要转灰（原来只看 s.running 残留值，绿灯能一直挂着）；
+       再给灯一句 title，颜色之外不用猜它到底是什么意思。 */
     const _bw = $('#bNWork');
     if (_bw){
       const _hw = !!s.needs_login ||
         !!(s.paused && s.pause_reason && s.pause_reason !== '手动暂停');
-      const _cl = (s.alert || _hw) ? ' warn' : ((s.running && !s.paused) ? '' : ' idle');
+      const _dead = liveDead(), _stopped = liveStopped();
+      const _cl = (s.alert || _hw) ? ' warn'
+        : (_dead ? ' idle' : ((s.running && !s.paused) ? '' : ' idle'));
       _bw.className = 'bn dot' + _cl;
+      _bw.title = s.alert ? '被平台拦住了，需要你处理'
+        : (s.needs_login ? '登录失效，需要重新登录'
+        : (_hw ? '自动暂停中，等一下会接着刷'
+        : (_stopped ? '刷课已停止'
+        : (_dead ? '驱动没响应，看板数据可能旧了'
+        : ((s.running && !s.paused) ? '正在刷课' : '没在刷课')))));
     }
     const _bq = $('#bNQuiz');
     if (_bq){
@@ -4478,6 +4497,10 @@ function setDT(t){
      所以不会像首屏 bootIn 那样每 3 秒闪一遍。 */
   if (prevTab !== t) animatePanelIn(pid);
 }
+/* 课程总览是成绩页的一个子视图：侧栏不再单列入口，两个按钮互跳。
+   academic 仍然是一个独立 panel，setDT('academic') 照旧触发 academic:open。 */
+$('#btnGoAcademic').onclick = ()=>setDT('academic');
+$('#btnAcBack').onclick = ()=>setDT('grades');
 
 /* ---------- 板块（一级导航） ----------
    一板块一屏。lastWorkTab 只记「课程 / 任务」这两个刷课页签：
@@ -4529,8 +4552,10 @@ function syncBoard(t){
     if (pair[1]) el.style.setProperty('--page-left', left + 'px');
     el.hidden = !pair[1];
   });
+  /* 总览是成绩的子视图：切过去时侧栏高亮仍留在「成绩」，不要整列灭灯 */
+  const hiBoard = (b === 'academic') ? 'grades' : b;
   document.querySelectorAll('#boards .brow').forEach(el=>{
-    const on = el.dataset.board === b && !isLogs && !isPage;
+    const on = el.dataset.board === hiBoard && !isLogs && !isPage;
     el.classList.toggle('on', on);
     if (on) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');
   });
@@ -6013,7 +6038,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.28.9';
+const VER = '1.28.10';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
