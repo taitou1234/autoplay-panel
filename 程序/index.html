@@ -619,12 +619,15 @@ svg{display:block;flex:none}
   --qz-border:#30363d; --qz-border-soft:#21262d;
   --qz-fg:#e6edf3; --qz-muted:#848d97;
   --qz-accent:#2f81f7; --qz-success:#3fb950; --qz-attention:#d29922; --qz-danger:#f85149;
+  /* 悬停/按下：半透明中性灰，比 surface 淡，才不会跟"当前步"抢同一个底色 */
+  --qz-hover:rgba(110,118,129,.12); --qz-press:rgba(110,118,129,.2);
 }
 html[data-theme="light"] #p-quiz{
   --qz-canvas:#ffffff; --qz-surface:#f6f8fa; --qz-inset:#f6f8fa;
   --qz-border:#d0d7de; --qz-border-soft:#eaeef2;
   --qz-fg:#1f2328; --qz-muted:#656d76;
   --qz-accent:#0969da; --qz-success:#1a7f37; --qz-attention:#9a6700; --qz-danger:#cf222e;
+  --qz-hover:rgba(208,215,222,.35); --qz-press:rgba(208,215,222,.7);
 }
 #quizPane{flex:1;min-height:0;display:flex}
 #quizPane .rbox{flex:1;min-height:0;display:grid;
@@ -641,13 +644,26 @@ html[data-theme="light"] #p-quiz{
 .qz-step{width:100%;height:36px;text-align:left;display:flex;align-items:center;gap:8px;
   padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--qz-muted);
   font-size:14px;position:relative;
+  /* 三条过渡同一个 120ms：以前蓝条 200ms、底色 120ms，切换时旧的蓝条比高亮多留一拍，
+     看起来像"两处同时选中"的残影 */
   transition:background var(--t-1) var(--e-out),color var(--t-1) var(--e-out),
-    box-shadow var(--t-2) var(--e-out),outline-color var(--t-2) var(--e-out)}
-.qz-step:hover{background:var(--qz-surface)}
+    box-shadow var(--t-1) var(--e-out)}
+/* 悬停：比"当前步"淡一档，顺手把文字提亮。
+   以前 hover 直接用 --qz-surface，跟 active 同一个底色，鼠标划过就像另一行也选中了 */
+.qz-step:hover{background:var(--qz-hover);color:var(--qz-fg)}
+.qz-step:hover .n{border-color:var(--qz-muted)}
+/* 按下：再深一档。原来完全没有 :active，点下去界面一动不动 */
+.qz-step:active{background:var(--qz-press)}
+/* 当前步悬停保持原样，别被 hover 换成另一档 */
+.qz-step[data-state="active"]:hover{background:var(--qz-surface)}
+.qz-step:focus-visible{outline-offset:-2px}
 .qz-step .n{width:18px;height:18px;border-radius:99px;flex:none;
   border:1px solid var(--qz-border);color:var(--qz-muted);background:transparent;
   font-style:normal;font-size:11px;font-weight:600;
-  display:flex;align-items:center;justify-content:center}
+  display:flex;align-items:center;justify-content:center;
+  /* 圆点跟着底色一起渐变；不写这条时底色淡入 120ms、圆点瞬间变蓝，像卡了一下 */
+  transition:background-color var(--t-1) var(--e-out),
+    border-color var(--t-1) var(--e-out),color var(--t-1) var(--e-out)}
 .qz-step-tx{min-width:0;flex:1}
 .qz-step .qs-t{font-size:14px;font-weight:400;color:inherit;display:block;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1308,7 +1324,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.28.11</span>
+      <span class="ver" id="verTag" title="版本">v1.28.12</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -6038,7 +6054,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.28.11';
+const VER = '1.28.12';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
