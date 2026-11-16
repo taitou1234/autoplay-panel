@@ -1991,14 +1991,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/discuss/runs":
             # 逐条执行流水（jsonl）。?limit=N 控制条数，默认 50。
+            # ?course_id=123 → 只看这门课（选课定向刷新用）。先按课程过滤
+            # 再取最后 N 条，否则 50 条里这门课可能一条都不占。
             if not self._origin_ok():
                 return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
             try:
                 import discuss
                 q = urllib.parse.parse_qs(parsed.query)
-                n = int((q.get("limit") or ["50"])[0])
-                rows = discuss.run_log_read(max(1, min(n, 500)))
-                return self._json({"ok": True, "count": len(rows), "runs": rows})
+                try:
+                    n = int((q.get("limit") or ["50"])[0])
+                except (TypeError, ValueError):
+                    n = 50
+                n = max(1, min(n, 500))
+                cid = str((q.get("course_id") or [""])[0]).strip()
+                if cid and not cid.isdigit():
+                    cid = ""
+                if cid:
+                    # 流水文件最多 600 行，全读再过滤，成本可以忽略
+                    allrows = discuss.run_log_read(discuss.RUNLOG_MAX)
+                    mine = [r for r in allrows
+                            if str(r.get("course_id") or "") == cid]
+                    has_more = len(mine) > n
+                    rows = mine[-n:]
+                else:
+                    probe = discuss.run_log_read(n + 1)
+                    has_more = len(probe) > n
+                    rows = probe[-n:]
+                return self._json({"ok": True, "count": len(rows), "runs": rows,
+                                   "course_id": cid, "has_more": has_more})
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/discuss/grades":

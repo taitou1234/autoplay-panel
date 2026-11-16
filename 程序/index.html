@@ -832,6 +832,8 @@ html[data-theme="light"] #p-quiz{
 .dpNext{font-size:12px;color:var(--warn)}
 .dpCfg{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--fg3)}
 .dpCfg label{display:inline-flex;align-items:center;gap:6px}
+/* 选课下拉：课名长短不一，给个上限，别把整行挤散 */
+.dpCfg-course select{max-width:210px}
 .dpStat{font-size:12px;color:var(--fg2);min-height:18px}
 .dpStat.ok{color:var(--ok)}
 .dpStat.warn{color:var(--warn)}
@@ -839,8 +841,14 @@ html[data-theme="light"] #p-quiz{
 .dpGo{height:38px;padding:0 18px;border-radius:999px;font-size:13px}
 /* 各课行 */
 .dpRow{border:1px solid var(--line);border-radius:9px;padding:9px 11px;background:var(--card2);
-  display:flex;flex-direction:column;gap:6px;flex:none}
+  display:flex;flex-direction:column;gap:6px;flex:none;cursor:pointer;
+  transition:border-color var(--t-1) var(--e-out),background var(--t-1) var(--e-out)}
 .dpRow:hover{border-color:var(--line2)}
+/* 选中 = 只处理这门课。用蓝色描边区分「选择」与「状态」（绿橙红灰才是状态色） */
+.dpRow.sel{border-color:rgba(47,129,247,.55);background:rgba(47,129,247,.07)}
+.dpRow.sel .dpRow-l2{color:var(--fg2)}
+.dpRow.sel .dpRow-l1 b::after{content:'只看这门';margin-left:8px;font-size:12px;
+  font-weight:400;color:var(--info)}
 .dpRow-l1{display:flex;align-items:center;gap:8px}
 .dpRow-l1 b{flex:1;min-width:0;font-size:13px;font-weight:500;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -859,11 +867,18 @@ html[data-theme="light"] #p-quiz{
 .dpRun-ans{font-size:12px;color:var(--fg3);line-height:var(--lh-2);margin:0;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .dpRun-more{font-size:12px;color:var(--fg3)}
+/* 流水「再多看 50 条」：虚线圈，别和实底主按钮抢 */
+.dpMore{margin:2px auto 0;font-size:12px;color:var(--fg3);padding:5px 14px;
+  border:1px dashed var(--line2);border-radius:999px;
+  transition:color var(--t-1) var(--e-out),border-color var(--t-1) var(--e-out)}
+.dpMore:hover{color:var(--fg2);border-color:var(--line-hover)}
+.dpMore:disabled{opacity:.5;cursor:default}
 .dpRun.open .dpRun-ans{display:block;-webkit-line-clamp:unset}
 .dpRun.open .dpRun-more{display:none}
 .dbox{display:flex;flex-direction:column;gap:7px}
 .dbox.empty{justify-content:center}
 .dbox-hint{font-size:12px;color:var(--fg3);padding:14px 4px;line-height:var(--lh-2)}
+.dbox-hint.err{color:var(--err)}
 /* ---------- 成绩统计：平台 → 课程 → 考核项 ---------- */
 .gsum{display:flex;align-items:baseline;gap:28px;flex-wrap:wrap}
 .gsum .cell{min-width:104px}
@@ -1331,7 +1346,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.28.15</span>
+      <span class="ver" id="verTag" title="版本">v1.29.0</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1496,6 +1511,14 @@ body.setting-page #fdbgFab{display:none}
           </div>
           <div class="dpNext" id="dsNext" hidden></div>
           <div class="dpCfg">
+            <!-- 选课入口：只影响「看哪门课」和定向刷新/定向发表的范围，
+                 不改变默认行为（仍是全部课程）。下拉是唯一入口，课程行
+                 点一下也会同步到这里，两个入口指向同一份状态。 -->
+            <label class="dpCfg-course">课程
+              <select id="dsCourse" title="只处理某一门课；默认全部课程">
+                <option value="">全部课程</option>
+              </select>
+            </label>
             <label>方式
               <select id="dsMode">
                 <option value="cycle">按课程进度逐课发</option>
@@ -1525,8 +1548,8 @@ body.setting-page #fdbgFab{display:none}
 
       <div class="content">
         <div class="col" style="flex:1.05">
-          <div class="col-hd"><b>各课还差多少</b>
-            <span class="r"><span class="num" id="dsGradeMeta"></span><button class="link" id="dsGrades" type="button">重读成绩</button></span>
+          <div class="col-hd"><b id="dsGradeHd">各课还差多少</b>
+            <span class="r"><span class="num" id="dsGradeMeta"></span><button class="link" id="dsGradeAll" type="button" hidden>看全部</button><button class="link" id="dsGrades" type="button">重读成绩</button></span>
           </div>
           <div class="col-body dbox" id="dsGradeBox">
             <div class="dbox-hint">读完这里会按「还差几条」列出每门课。十五分钟内重复点不会重新读页面。</div>
@@ -1544,7 +1567,7 @@ body.setting-page #fdbgFab{display:none}
           </div>
         </div>
         <div class="col">
-          <div class="col-hd"><b>最近发了什么</b>
+          <div class="col-hd"><b id="dsRunHd">最近发了什么</b>
             <span class="r"><span class="num" id="dsRunsMeta"></span><button class="link" id="dsRuns2" type="button">刷新</button></span>
           </div>
           <div class="col-body dbox" id="dsRunBox">
@@ -5157,6 +5180,8 @@ async function openQuizItem(name, btn){
         leftEl = $id('dsLeft'), unitEl = $id('dsLeftUnit'), subEl = $id('dsSub'),
         pFill = $id('dsProgFill'), roundTag = $id('dsRoundTag'),
         gBtn = $id('dsGrades'), gBox = $id('dsGradeBox'), gMeta = $id('dsGradeMeta'),
+        gHd = $id('dsGradeHd'), gAllBtn = $id('dsGradeAll'),
+        cSel = $id('dsCourse'), rHd = $id('dsRunHd'),
         rBtn = $id('dsRuns2'), rBox = $id('dsRunBox'), rMeta = $id('dsRunsMeta'),
         ordSel = $id('dsOrder'), dirSel = $id('dsDirection');
   if (!cycleBtn || !runBtn) return;
@@ -5167,6 +5192,16 @@ async function openQuizItem(name, btn){
   let gradeTs = '';        // 这份成绩抓到的时间串
   let gradeAge = null;     // 多少秒前抓的
   let courseSig = '';      // 各课列表的重绘签名，避免每 2 秒重建一次 DOM
+
+  /* ---------- 选课（2026-11-16） ----------
+     courseSel='' = 全部课程，行为和以前完全一样。
+     选中某门课只改三件事：列表只看这门、重读成绩只读这门、发表只跑这门。
+     数据还是同一份（gradeRows / 流水接口），切回「全部课程」立刻恢复原样。 */
+  const LS_COURSE = 'autoplay.discCourse';
+  let courseSel = '';
+  try{ courseSel = localStorage.getItem(LS_COURSE) || ''; }catch(e){ courseSel = ''; }
+  let runLimit = 50;       // 流水一次显示多少条（分页窗口，切课不变）
+  let runsHasMore = false;
 
   const fetchT = (url, opt, ms)=>{
     const ctl = new AbortController();
@@ -5197,6 +5232,16 @@ async function openQuizItem(name, btn){
     (v === null || v === undefined || v === '') ? (dflt === undefined ? '—' : dflt)
                                                 : Math.round(Number(v) * 100) / 100;
   const cname = (c)=> ((c.course || '').trim() || ('课程 ' + c.course_id));
+  /* 选中课程的显示名：优先成绩表，其次下拉里已有的选项，最后兜底 */
+  const courseNameOf = (cid)=>{
+    const hit = gradeRows.find(g=> String(g.course_id) === String(cid));
+    if (hit) return cname(hit);
+    if (cSel){
+      const opt = [].slice.call(cSel.options).find(o=> o.value === String(cid));
+      if (opt) return opt.textContent;
+    }
+    return '课程 ' + cid;
+  };
   const pctClamp = (v)=> Math.max(0, Math.min(100, Number(v) || 0));
   const fmtClock = (s)=> (s && String(s).length >= 16) ? String(s).slice(11, 16) : '';
   const fmtTs = (s)=> (s && String(s).length >= 16) ? String(s).slice(5, 16) : (s || '');
@@ -5207,9 +5252,11 @@ async function openQuizItem(name, btn){
                  waiting:'已填好，等你点发表', idle:'完成', error:'出错'};
 
   /* ---------- ① 结论行：还差多少条 + 唯一的开始按钮 ---------- */
+  /* 只算当前范围：选中某门课就只算它，否则全部 */
   const planLeft = ()=>{
     let n = 0;
     gradeRows.forEach(g=>{
+      if (courseSel && String(g.course_id) !== courseSel) return;
       const d = g.discuss;
       if (d && !d.full) n += Number(d.target_posts) || 0;
     });
@@ -5220,8 +5267,26 @@ async function openQuizItem(name, btn){
     leftEl.parentNode.classList.remove('blank');
     unitEl.hidden = false;
     const p = lastProgress || {}, t = p.total || {};
-    const hasProg = (t.need !== undefined && t.need !== null);
-    if (hasProg){
+    const hit = courseSel
+      ? gradeRows.find(g=> String(g.course_id) === courseSel) : null;
+    const only = courseSel ? courseNameOf(courseSel) : '';
+    /* 本轮进度里这门课的分支：只有本轮真跑过它才有 */
+    const pc = courseSel
+      ? ((p.courses || []).find(c=> String(c.course_id) === courseSel) || null)
+      : null;
+
+    if (pc){
+      /* 定向跑这门课：大数字和进度条都只报这门课，不掺全局 */
+      leftEl.textContent = num(pc.left, 0);
+      unitEl.textContent = '条待发';
+      setProg(pc.pct);
+      subEl.textContent = '只看 ' + only + ' · 第 ' + (p.round || 1)
+        + ' 轮 · 本轮已发 ' + num(pc.posted, 0) + '/' + num(pc.target, 0) + ' 条';
+      roundTag.hidden = false;
+      roundTag.textContent = (p.phase === 'done' || p.phase === 'stopped')
+        ? '上一轮结束' : '进行中';
+      roundTag.className = 'dpTag' + ((p.phase === 'done') ? '' : ' live');
+    } else if (!courseSel && t.need !== undefined && t.need !== null){
       leftEl.textContent = num(t.left, 0);
       unitEl.textContent = '条待发';
       setProg(t.pct);
@@ -5232,7 +5297,16 @@ async function openQuizItem(name, btn){
       roundTag.textContent = (p.phase === 'done' || p.phase === 'stopped')
         ? '上一轮结束' : '进行中';
       roundTag.className = 'dpTag' + ((p.phase === 'done') ? '' : ' live');
-    } else if (gradeRows.length){
+    } else if (hit){
+      /* 选中课程 + 有它的成绩：只报这一门的差额 */
+      leftEl.textContent = planLeft();
+      unitEl.textContent = '条待发';
+      setProg(0);
+      subEl.textContent = '只看 ' + only + ' · 成绩 '
+        + (fmtClock(gradeTs) || '刚刚') + (gradeAge !== null && gradeAge > 90
+          ? '（' + Math.round(gradeAge / 60) + ' 分钟前）' : '');
+      roundTag.hidden = true;
+    } else if (!courseSel && gradeRows.length){
       const n = planLeft();
       leftEl.textContent = n;
       unitEl.textContent = '条待发';
@@ -5240,6 +5314,14 @@ async function openQuizItem(name, btn){
       subEl.textContent = gradeRows.length + ' 门课 · 成绩 '
         + (fmtClock(gradeTs) || '刚刚') + (gradeAge !== null && gradeAge > 90
           ? '（' + Math.round(gradeAge / 60) + ' 分钟前）' : '');
+      roundTag.hidden = true;
+    } else if (courseSel){
+      /* 选了课但还没读到它的成绩：别摆一个假 0，直接说下一步 */
+      leftEl.textContent = '这门课还没读';
+      leftEl.parentNode.classList.add('blank');
+      unitEl.hidden = true;
+      setProg(0);
+      subEl.textContent = '点「重读这门成绩」只读它（约 15 秒），其他课不动';
       roundTag.hidden = true;
     } else {
       /* 还没数据时不要摆一个「— 条待发」：读起来像坏了 */
@@ -5299,18 +5381,82 @@ async function openQuizItem(name, btn){
     return '成绩页里没有「讨论」这一项';
   };
 
+  /* 下拉选项跟课程表同步：只在课程集合变化时重建，别每 2 秒刷一次 */
+  const renderCourseSelect = (rows)=>{
+    if (!cSel) return;
+    const sig = rows.map(r=> String(r.cid) + ':' + (r.name || '')).join('|')
+      + '#' + courseSel;
+    if (cSel.dataset.sig === sig) return;
+    cSel.dataset.sig = sig;
+    cSel.innerHTML = '';
+    const all = el('option');
+    all.value = '';
+    all.textContent = '全部课程' + (rows.length ? '（' + rows.length + ' 门）' : '');
+    cSel.appendChild(all);
+    rows.forEach(r=>{
+      const o = el('option');
+      o.value = String(r.cid);
+      o.textContent = r.name || ('课程 ' + r.cid);
+      cSel.appendChild(o);
+    });
+    /* 只读过这一门、课程表里还没它：留个占位，别把选中悄悄清掉 */
+    if (courseSel && !rows.some(r=> String(r.cid) === courseSel)){
+      const o = el('option');
+      o.value = courseSel;
+      o.textContent = '课程 ' + courseSel;
+      cSel.appendChild(o);
+    }
+    cSel.value = courseSel || '';
+  };
+
+  /* 选了课，标题/按钮文案跟着改：让用户一眼看出「现在只处理这一门」 */
+  const syncCourseUi = ()=>{
+    const only = !!courseSel;
+    if (gHd) gHd.textContent = only ? '这门课还差多少' : '各课还差多少';
+    if (rHd) rHd.textContent = only ? '这门课最近发了什么' : '最近发了什么';
+    if (gAllBtn) gAllBtn.hidden = !only;
+    if (gBtn) gBtn.textContent = only ? '重读这门成绩' : '重读成绩';
+  };
+
+  /* 切课程：只改范围，不读浏览器。成绩要新的得自己点「重读」 */
+  const setCourse = (cid)=>{
+    cid = String(cid || '');
+    if (cid === courseSel) return;
+    courseSel = cid;
+    try{
+      if (cid) localStorage.setItem(LS_COURSE, cid);
+      else localStorage.removeItem(LS_COURSE);
+    }catch(e){ /* 隐私模式禁用 localStorage 也不影响本次会话 */ }
+    courseSig = '';
+    if (gBox) gBox.scrollTop = 0;
+    if (rBox) rBox.scrollTop = 0;
+    renderCourseSelect(mergedRows());
+    syncCourseUi();
+    renderCourses();
+    renderHead();
+    syncMode();
+    loadRuns();                 // 流水换成这门课的
+  };
+
   const renderCourses = ()=>{
-    const rows = mergedRows();
-    const sig = JSON.stringify(rows.map(x=>[x.cid, x.name,
+    const all = mergedRows();
+    const rows = courseSel
+      ? all.filter(x=> String(x.cid) === courseSel) : all;
+    /* 签名带上 courseSel：两门课数据碰巧一样时也不会漏重绘 */
+    const sig = courseSel + '|' + JSON.stringify(rows.map(x=>[x.cid, x.name,
       x.plan && [x.plan.done, x.plan.score, x.plan.target_posts, x.plan.full],
       x.prog && [x.prog.done, x.prog.left, x.prog.pct, x.prog.posted, x.prog.status]]));
     if (sig === courseSig) return;
     courseSig = sig;
+    renderCourseSelect(all);
+    syncCourseUi();
+    const keepTop = gBox.scrollTop;      /* 刷新前后滚动位置保持一致 */
     gBox.innerHTML = '';
     if (!rows.length){
       gBox.classList.add('empty');
-      gBox.appendChild(el('div', 'dbox-hint',
-        '读完这里会按「还差几条」列出每门课。十五分钟内重复点不会重新读页面。'));
+      gBox.appendChild(el('div', 'dbox-hint', courseSel
+        ? '这门课还没读到成绩。点「重读这门成绩」只读它，其他课不动。'
+        : '读完这里会按「还差几条」列出每门课。十五分钟内重复点不会重新读页面。'));
       gMeta.textContent = '';
       return;
     }
@@ -5335,7 +5481,7 @@ async function openQuizItem(name, btn){
         badge = '参与档 ' + done + '/' + num(pl.participate_posts, 0);
       else badge = '还差 ' + left + ' 条';
 
-      const row = el('div', 'dpRow');
+      const row = el('div', 'dpRow' + (String(it.cid) === courseSel ? ' sel' : ''));
       const l1 = el('div', 'dpRow-l1');
       l1.appendChild(el('b', '', it.name || ('课程 ' + it.cid)));
       l1.appendChild(el('span', 'dpTag' + (cls ? ' ' + cls : ''), badge));
@@ -5348,19 +5494,31 @@ async function openQuizItem(name, btn){
       else if (cls === 'warn') fill.style.background = 'var(--warn)';
       bar.appendChild(fill);
       row.appendChild(bar);
+      /* 第二个入口：点课程行等于选它；再点一次回全部 */
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
       row.title = (it.name || '') + (pl && pl.per_post_src
-        ? ' · 单条分值来源：' + pl.per_post_src : '');
+        ? ' · 单条分值来源：' + pl.per_post_src : '')
+        + (String(it.cid) === courseSel ? ' · 再点一下看全部' : ' · 点一下只看这门课');
+      row.onclick = ()=> setCourse(String(it.cid) === courseSel ? '' : String(it.cid));
+      row.onkeydown = (e)=>{
+        if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); row.click(); }
+      };
       gBox.appendChild(row);
     });
     if (gradeTs) gMeta.textContent = '成绩 ' + (fmtClock(gradeTs) || '—');
-    else gMeta.textContent = '本轮进度';
+    else gMeta.textContent = courseSel ? '' : '本轮进度';
+    gBox.scrollTop = keepTop;
   };
 
   /* ---------- ④ 最近发了什么：两行摘要，点开看全文 ---------- */
   const renderRuns = (rows)=>{
+    const keepTop = rBox.scrollTop;      /* 刷新前后滚动位置保持一致 */
     rBox.innerHTML = '';
     if (!rows || !rows.length){
-      rBox.appendChild(el('div', 'dbox-hint', '还没有记录。发过一条就出现在这里。'));
+      rBox.appendChild(el('div', 'dbox-hint', courseSel
+        ? '这门课还没有发表记录。发过一条就出现在这里。'
+        : '还没有记录。发过一条就出现在这里。'));
       rMeta.textContent = '';
       return;
     }
@@ -5390,47 +5548,94 @@ async function openQuizItem(name, btn){
       kbdRow(row);
       rBox.appendChild(row);
     });
-    rMeta.textContent = '最近 ' + rows.length + ' 条';
+    rMeta.textContent = '最近 ' + rows.length + ' 条' + (courseSel ? ' · 只看这门' : '');
+    /* 分页窗口：一次 50 条，翻页状态存在 runLimit 里，切课/刷新都不重置。
+       接口最多给 500 条，到顶就不再显示按钮。 */
+    if (runsHasMore && runLimit < 500){
+      const more = el('button', 'dpMore', '再多看 50 条');
+      more.type = 'button';
+      more.onclick = ()=>{
+        more.disabled = true;
+        runLimit += 50;
+        loadRuns();
+      };
+      rBox.appendChild(more);
+    }
+    rBox.scrollTop = keepTop;
   };
 
   const loadRuns = async ()=>{
     try{
+      /* 定向：只拉这门课的流水（后端先过滤再取最后 N 条，不会漏）。
+         没选课就是全局，和以前一样。 */
+      const u = '/discuss/runs?limit=' + runLimit
+        + (courseSel ? '&course_id=' + encodeURIComponent(courseSel) : '');
       const [r, p] = await Promise.all([
-        fetchT('/discuss/runs?limit=50', null, 8000).then(x=>x.json()),
+        fetchT(u, null, 8000).then(x=>x.json()),
         fetchT('/discuss/progress', null, 5000).then(x=>x.json()).catch(()=>({ok:false}))
       ]);
       if (p && p.ok && p.progress && p.progress.total){
         lastProgress = p.progress;
         renderHead();
       }
-      if (r && r.ok) renderRuns(r.runs || []);
+      if (r && r.ok){
+        runsHasMore = !!r.has_more;
+        renderRuns(r.runs || []);
+      }
     }catch(e){ /* 看板没起来就静默，别在界面上刷红字 */ }
   };
 
-  /* ---------- 读成绩：maxAge=0 强制重读；开页时只复用缓存 ---------- */
-  const loadGrades = async (maxAge)=>{
+  /* ---------- 读成绩：maxAge=0 强制重读；开页时只复用缓存 ----------
+     all=true 表示不管当前选中哪门课，都按「全部课程」读（开页复用全量缓存用）。
+     否则选课时只读这一门：一门约 15 秒，不用等 N 门。 */
+  const loadGrades = async (maxAge, all)=>{
     if (gBusy) return;
     gBusy = true; gBtn.disabled = true;
     const prevMeta = gMeta.textContent;
-    if (maxAge === 0){ gMeta.textContent = '读成绩…'; setStat('正在逐课读成绩，每门约 15 秒', 'warn'); }
+    const ids = (all || !courseSel) ? null : [courseSel];
+    const onlyName = courseSel ? courseNameOf(courseSel) : '';
+    if (maxAge === 0){
+      gMeta.textContent = '读成绩…';
+      setStat(ids ? ('只读「' + onlyName + '」的成绩，其他课不动（约 15 秒）')
+                  : '正在逐课读成绩，每门约 15 秒', 'warn');
+    }
     try{
-      const q = (maxAge === null || maxAge === undefined) ? '' : ('?max_age=' + maxAge);
+      let q = (maxAge === null || maxAge === undefined) ? '' : ('?max_age=' + maxAge);
+      if (ids) q += (q ? '&' : '?') + 'ids=' + encodeURIComponent(ids.join(','));
       const r = await fetchT('/discuss/grades' + q, null, 180000).then(x=>x.json());
       if (!r.ok){
         gMeta.textContent = prevMeta;
-        gBox.innerHTML = '';
-        gBox.appendChild(el('div', 'dbox-hint', r.msg || '读不到成绩'));
+        /* 失败别清空已有列表（清空后签名没变，会一直空着）。
+           在顶部插一条红字说明，下一次成功重绘会自然带走它。 */
+        const tip = el('div', 'dbox-hint err', r.msg || '读不到成绩');
+        gBox.insertBefore(tip, gBox.firstChild);
         setStat(r.msg || '读不到成绩', 'err');
         return;
       }
-      gradeRows = r.courses || [];
-      gradeTs = r.cached_at || '';
+      /* 定向读只回一门：合并进已有列表，别把其他课的数据冲掉 ——
+         否则切回「全部课程」就只剩这一门，看起来像数据丢了。 */
+      const incoming = r.courses || [];
+      if (ids && gradeRows.length){
+        const order = gradeRows.map(g=> String(g.course_id));
+        const map = {};
+        gradeRows.forEach(g=>{ map[String(g.course_id)] = g; });
+        incoming.forEach(g=>{
+          const k = String(g.course_id);
+          if (!(k in map)) order.push(k);
+          map[k] = g;
+        });
+        gradeRows = order.map(k=> map[k]).filter(Boolean);
+      } else {
+        gradeRows = incoming;
+      }
+      gradeTs = r.cached_at || gradeTs;
       gradeAge = (r.cached_age === undefined ? null : r.cached_age);
       courseSig = '';
       renderCourses();
       renderHead();
-      /* 成功不额外报一句：上面「成绩 14:02」和下面每门课的数字就是回执 */
-      if (maxAge === 0) setStat('');
+      /* 成功不额外报一句：上面「成绩 14:02」和下面每门课的数字就是回执；
+         定向读有一句明确回执，用户知道只更新了这一门 */
+      if (maxAge === 0) setStat(ids ? ('已更新「' + onlyName + '」') : '');
     }catch(e){
       gMeta.textContent = prevMeta;
       setStat(errText(e), 'err');
@@ -5440,13 +5645,14 @@ async function openQuizItem(name, btn){
   };
 
   /* 开页/切页时：后端有缓存就直接用，没有就保持空态等用户点按钮 —— 
-     不在这里偷偷开浏览器读 15 秒，那会打断正在刷的课。 */
+     不在这里偷偷开浏览器读 15 秒，那会打断正在刷的课。
+     用 all=true 走「全部课程」的缓存 key，和上次真读的那份对上。 */
   const pullCached = ()=>{
     if (gradeRows.length) return;
     const age = lastState && lastState.grades_age;
     if (age === null || age === undefined) return;
     if (age > 1800) return;
-    loadGrades(1800);
+    loadGrades(1800, true);
   };
 
   /* ---------- ② 设置：方式决定主按钮叫什么 ---------- */
@@ -5460,7 +5666,10 @@ async function openQuizItem(name, btn){
   };
   const syncMode = ()=>{
     const m = modeSel ? modeSel.value : 'cycle';
-    cycleBtn.textContent = (m === 'to_full') ? '按成绩刷满' : '开始自动发表';
+    /* 选了课就把范围写进按钮名：点之前就知道只会跑这一门 */
+    cycleBtn.textContent = courseSel
+      ? ((m === 'to_full') ? '刷满这门课' : '发表这门课')
+      : ((m === 'to_full') ? '按成绩刷满' : '开始自动发表');
     /* 刷满按每门课的差额走，顺序/方向用不上 —— 收起来，别让人以为能调 */
     document.querySelectorAll('.dpCfg-ord,.dpCfg-dir').forEach(n=>{
       n.hidden = (m === 'to_full');
@@ -5469,6 +5678,8 @@ async function openQuizItem(name, btn){
   if (modeSel) modeSel.onchange = syncMode;
   if (ordSel) ordSel.onchange = saveCycleConf;
   if (dirSel) dirSel.onchange = saveCycleConf;
+  if (cSel) cSel.onchange = ()=> setCourse(cSel.value);
+  if (gAllBtn) gAllBtn.onclick = ()=> setCourse('');
 
   const setAuto = (v)=>{
     auto = !!v;
@@ -5490,14 +5701,18 @@ async function openQuizItem(name, btn){
   const go = async (dry, force, mode)=>{
     if (busy || srvBusy) return;
     busy = true; setRun(false);
-    setStat(dry ? '试通道…' : (mode === 'cycle' ? '取成绩…'
-            : (mode === 'to_full' ? '按成绩刷…' : '开始…')), 'warn');
+    const scope = courseSel ? ('「' + courseNameOf(courseSel) + '」· ') : '';
+    setStat(scope + (dry ? '试通道…' : (mode === 'cycle' ? '取成绩…'
+            : (mode === 'to_full' ? '按成绩刷…' : '开始…'))), 'warn');
     try{
       const r = await fetchT('/discuss/run', {
         method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({dry: !!dry,
                               submit: (mode === 'to_full' || mode === 'cycle') ? true : (!dry && auto),
                               force: !!force, mode: mode || 'once',
+                              /* 选了课就只跑这一门（后端 only/courses 支持）；
+                                 没选课不传，行为和以前完全一样 */
+                              courses: courseSel ? [courseSel] : undefined,
                               /* 逐课发跑完一轮歇一下自动开下一轮，直到发满或点停止 */
                               loop: mode === 'cycle',
                               order: (ordSel && ordSel.value) || 'asc',
@@ -5518,10 +5733,14 @@ async function openQuizItem(name, btn){
   cycleBtn.onclick = ()=>{
     if (busy || srvBusy) return;
     const m = (modeSel && modeSel.value) || 'cycle';
-    const msg = (m === 'to_full')
+    const scope = courseSel
+      ? ('只跑「' + courseNameOf(courseSel) + '」这一门，其他课不碰。')
+      : '按全部课程跑。';
+    const msg = scope + ((m === 'to_full')
       ? '按成绩页的差额真发帖：单条分值高的课刷满，1 分/条那类只发到参与档。开始？'
-      : '按课程进度逐课发：综合讨论+随堂讨论自动补素材，每名学生一条；跑完一轮歇 1 分钟自动开下一轮，直到发完或你点停止。开始？';
-    askConfirm({title:'开始刷讨论？', desc: msg, ok:'开始'}).then(ok => { if (!ok) return; go(false, false, m); });
+      : '按课程进度逐课发：综合讨论+随堂讨论自动补素材，每名学生一条；跑完一轮歇 1 分钟自动开下一轮，直到发完或你点停止。开始？');
+    askConfirm({title: courseSel ? '只刷这门课？' : '开始刷讨论？', desc: msg, ok:'开始'})
+      .then(ok => { if (!ok) return; go(false, false, m); });
   };
   runBtn.onclick = ()=>go(false, false, 'once');
   dryBtn.onclick = ()=>go(true, false, 'once');
@@ -5652,6 +5871,10 @@ async function openQuizItem(name, btn){
 
   syncMode();
   setAuto(false);
+  /* 恢复上次选的课（localStorage），没有就「全部课程」；课程表空时先留占位，
+     等成绩读回来再换成真课名 */
+  syncCourseUi();
+  renderCourseSelect(mergedRows());
   renderHead();        // 首屏就把「还没读成绩」摆对，别先露一个「— 条待发」
   renderCourses();
   setInterval(tick, 2000);
@@ -6072,7 +6295,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.28.15';
+const VER = '1.29.0';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
