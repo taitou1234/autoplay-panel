@@ -474,8 +474,14 @@
 
   // ---------- 填答案 ----------
   // answers: 字符串（"1.B 2.ACD 3.对"）或对象 {"1":"B","2":"ACD"}
-  // 返回每题 {num, ok, msg}
-  function parseAnswers(input) {
+  // maxN: 这一页共几题（可选）。只用来判断「跳号」是不是真题号。
+  // 返回 { 题号: 答案 }
+  //
+  // 铁律：题号必须「接着上一条 +1」才算新题，往回跳的编号一律是答案内部的分点。
+  // 老写法把所有「数字+分隔符」都当题号，AI 答简答时写「1.物质运输 2.信息传递」，
+  // 直接把前面第 1、2 题的选择题答案覆盖成中文，第 4 题正文还只剩引导句
+  // （2026-11-16 实测）。现在这种行会被当成上一题的续文拼回去。
+  function parseAnswers(input, maxN) {
     var map = {};
     if (input && typeof input === "object") {
       for (var k in input) map[String(k).replace(/\D/g, "")] = String(input[k]).trim();
@@ -483,6 +489,13 @@
     }
     var s = String(input || "");
     var lines = s.split(/\r?\n/);
+    var last = 0, cur = "";
+    // 续行：不以题号开头的文字（简答正文、分点、逗号续写）拼到当前题答案后面。
+    function tail(text) {
+      text = String(text || "").trim();
+      if (!text || !cur) return;
+      map[cur] = map[cur] ? (map[cur] + " " + text) : text;
+    }
     for (var i = 0; i < lines.length; i++) {
       var ln = lines[i].trim();
       if (!ln) continue;
@@ -492,23 +505,39 @@
       if (/^[·•*\-–—]/.test(ln)) continue;
       if (/格式如|不要解释|请按题号|一行一题/.test(ln)) continue;
       // 一行里可能挤了多题（"1.B 2.ACD 3.对"），按「题号+分隔符」切段再逐题取。
-      // 原来按行只 match 一次，引导语给的正是同一行格式 → 只填到第 1 题（2026-10-27 修）。
       var marks = [], m, re = /(^|[\s,，;；、|])(\d{1,3})\s*[.、．:：)）]\s*/g;
       while ((m = re.exec(ln))) {
-        marks.push({ num: m[2], start: m.index + m[1].length, body: re.lastIndex });
+        marks.push({ num: parseInt(m[2], 10), start: m.index + m[1].length, body: re.lastIndex });
       }
+      if (!marks.length) { tail(ln); continue; }
+      if (marks[0].start > 0) tail(ln.slice(0, marks[0].start));   // 题号前的引子归上一题
       for (var k = 0; k < marks.length; k++) {
+        var num = marks[k].num;
         var seg = ln.slice(marks[k].body,
           k + 1 < marks.length ? marks[k + 1].start : ln.length);
         var v = cleanAns(seg);
-        if (v) map[marks[k].num] = v;
+        // 合法的「新题号」只有四种：第一条、顺接 +1、重复同号、往后跳（有上界时不能超）。
+        // 其余（往回跳、超过本页题数）都是答案内部的分点 → 拼进上一题。
+        var isNum;
+        if (last === 0) isNum = true;
+        else if (num === last || num === last + 1) isNum = true;
+        else if (num > last) isNum = (!maxN || num <= maxN);
+        else isNum = false;
+        if (!isNum) {
+          tail(num + ". " + v);
+          continue;
+        }
+        cur = String(num); last = num;
+        if (v) map[cur] = map[cur] ? (map[cur] + " " + v) : v;
       }
     }
     return map;
   }
 
-  // 答案清洗：纯字母（B / ACD / "B C"）→ 全角转半角、大写、去空格；
-  // 其余（中文填空、判断题「对/错」）保留原文，只去掉「答案：」前缀和结尾句号。
+  // 答案清洗：全角转半角、去「答案：」前缀、去结尾句号。
+  // 只有「像选项的短串」（≤8 字、纯字母/空格/顿号）才大写去空格。
+  // 以前对所有答案都做，英文简答 "cell membrane" 会被改成 "CELLMEMBRANE"，
+  // 填空、简答提交后判 0 分（2026-11-16 实测）。
   function cleanAns(seg) {
     var v = String(seg || "").trim()
       .replace(/^(答案|答|选)\s*[:：]\s*/, "")
@@ -518,7 +547,9 @@
     v = v.replace(/[Ａ-Ｚａ-ｚ]/g, function (c) {
       return String.fromCharCode(c.charCodeAt(0) - 0xFEE0);
     });
-    if (/^[A-Za-z\s,，、]+$/.test(v)) return v.replace(/[\s,，、]+/g, "").toUpperCase();
+    if (v.length <= 8 && /^[A-Za-z\s,，、]+$/.test(v)) {
+      return v.replace(/[\s,，、]+/g, "").toUpperCase();
+    }
     return v;
   }
 
@@ -526,8 +557,8 @@
 
   function fill(input, decMap) {
     DEC = decMap || {};      // 判断题/选择题的选项文字可能是混淆字，判断前先还原
-    var map = parseAnswers(input);
-    var res = extractDeep();
+    var res = extractDeep(); // 先抓题：题数要喂给 parseAnswers 判跳号
+    var map = parseAnswers(input, res.questions.length);
     var results = [];
     for (var i = 0; i < res.questions.length; i++) {
       var q = res.questions[i];
@@ -537,7 +568,12 @@
       r.type = q.type;          // 交给后端做「答案是不是这一套」的体检
       results.push(r);
     }
-    return { count: results.length, filled: results.filter(function (r) { return r.ok; }).length, results: results };
+    return { count: results.length,
+             filled: results.filter(function (r) { return r.ok; }).length,
+             // need = 「填上了但还得人工处理」的题（多选残留、填空只填了一半）。
+             // 以前这些也报 ok，界面显示「全部点上」，用户就直接提交了（2026-11-16）。
+             need: results.filter(function (r) { return r.need; }).length,
+             results: results };
   }
 
   // 在整棵窗口树里按题干文本找题容器（extractDeep 去重重编过号，题号对不上 DOM 顺序，
@@ -842,7 +878,7 @@
         item.student_answer = vals;
         item.checked = vals.length > 0 && vals.every(function (x) { return !!x; });
       });
-      return { num: q.num, ok: filled > 0,
+      return { num: q.num, ok: filled > 0, need: filled > 0 && filled < n,
                msg: filled ? "已填 " + filled + "/" + n + " 个空，请核对"
                            : "没找到可写入的填空框，请手填" };
     }
@@ -906,7 +942,11 @@
       ? ("已选 " + clicked.join("") + (missing.length ? "，缺 " + missing.join("") : "")
          + (extra.length ? "；页面上还多选了 " + extra.join("") + "，请手动取消" : ""))
       : "一个选项都没点上";
-    return { num: q.num, ok: clicked.length > 0, msg: msg };
+    // extra/missing 非空 = 这题现在交上去会判错，必须让人看见：ok 保持「点上了」，
+    // 另给 need 让界面标红（2026-11-16）。
+    return { num: q.num, ok: clicked.length > 0,
+             need: clicked.length > 0 && (missing.length > 0 || extra.length > 0),
+             msg: msg };
   }
 
   function fillOne(q, ans) {
@@ -934,7 +974,7 @@
         if (writeBlank(loc.win, units[i], v)) filled++;
       }
       var extra = want > n ? "（答案 " + want + " 段、页面 " + n + " 个空，已并成一段）" : "";
-      return { num: q.num, ok: filled > 0,
+      return { num: q.num, ok: filled > 0, need: filled > 0 && filled < n,
                msg: filled ? "已填 " + filled + "/" + n + " 个空，请核对" + extra
                            : "没找到可写入的填空框（可能是图片题），请手填" };
     }
@@ -1020,7 +1060,11 @@
       ? ("已选 " + clicked.join("") + (missing.length ? "，缺 " + missing.join("") : "")
          + (extra.length ? "；页面上还多选了 " + extra.join("") + "，请手动取消" : ""))
       : "一个选项都没点上";
-    return { num: q.num, ok: clicked.length > 0, msg: msg };
+    // extra/missing 非空 = 这题现在交上去会判错，必须让人看见：ok 保持「点上了」，
+    // 另给 need 让界面标红（2026-11-16）。
+    return { num: q.num, ok: clicked.length > 0,
+             need: clicked.length > 0 && (missing.length > 0 || extra.length > 0),
+             msg: msg };
   }
 
   window.__CX_QUIZ = { extract: extract, extractDeep: extractDeep, format: format,

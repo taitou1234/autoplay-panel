@@ -1331,7 +1331,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.28.14</span>
+      <span class="ver" id="verTag" title="版本">v1.28.15</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -4741,21 +4741,46 @@ async function openQuizItem(name, btn){
   };
   syncQuizView();   // 首屏就按当前状态定好右侧显示哪一步
   /* ---------- 答案对账 ----------
-     只认「题号+分隔符」这种写法（"1.B"、"1、B"、一行挤多题也认），跟
-     quiz_core.js 的 parseAnswers 同一套规则。认不出就说认不出，不瞎报缺题。 */
-  const answerNums = (txt)=>{
-    const nums = new Set();
+     和 quiz_core.js 的 parseAnswers 同一套规则：题号必须顺接上一条 +1，
+     往回跳的编号是答案内部的分点（AI 写简答常这样），不算新题。
+     以前这里只认「数字+分隔符」，把简答的分点也算成题号，界面对账显示
+     「1-3 对得上」，实际第 1-3 题的答案已经被分点覆盖（2026-11-16 实测）。 */
+  const parseAnswerText = (txt)=>{
+    const map = {}, nums = new Set();
+    let last = 0, cur = '';
+    const append = (num, v)=>{
+      if (!num || !v) return;
+      map[num] = map[num] ? map[num] + ' ' + v : v;
+      nums.add(Number(num));
+    };
     String(txt || '').split(/\r?\n/).forEach(ln=>{
       ln = ln.trim();
       if (!ln) return;
       if (/^[·•*\-–—]/.test(ln)) return;               // 说明行里的示例答案
       if (/格式如|不要解释|请按题号|一行一题/.test(ln)) return;
       const re = /(^|[\s,，;；、|])(\d{1,3})\s*[.、．:：)）]\s*/g;
+      const marks = [];
       let m;
-      while ((m = re.exec(ln))) nums.add(Number(m[2]));
+      while ((m = re.exec(ln))) marks.push({num: m[2], start: m.index + m[1].length, body: re.lastIndex});
+      if (!marks.length){                               // 不是题号行 → 上一题的续文
+        if (cur) append(cur, ln);
+        return;
+      }
+      if (marks[0].start > 0 && cur) append(cur, ln.slice(0, marks[0].start).trim());
+      marks.forEach((mk, i)=>{
+        const num = Number(mk.num);
+        let seg = ln.slice(mk.body, i + 1 < marks.length ? marks[i + 1].start : ln.length).trim();
+        seg = seg.replace(/^(答案|答|选)\s*[:：]\s*/, '').replace(/[。.]$/, '').trim();
+        const isNum = last === 0 || num === last || num === last + 1 ||
+                      (num > last && (!quizTotal || num <= quizTotal));
+        if (!isNum){ if (cur) append(cur, num + '. ' + seg); return; }
+        cur = String(num); last = num;
+        if (seg) append(cur, seg);
+      });
     });
-    return nums;
+    return { nums, map };
   };
+  const answerNums = (txt)=> parseAnswerText(txt).nums;
   const shortNums = (arr)=>{
     const head = arr.slice(0, 6).join('、');
     return arr.length > 6 ? head + ' 等 ' + arr.length + ' 题' : head;
@@ -4789,25 +4814,7 @@ async function openQuizItem(name, btn){
       ansMeta.classList.add('ok');
     }
   };
-  const answerMap = (txt)=>{
-    const map = {};
-    String(txt || '').split(/\r?\n/).forEach(ln=>{
-      ln = ln.trim();
-      if (!ln) return;
-      if (/^[·•*\-–—]/.test(ln)) return;
-      if (/格式如|不要解释|请按题号|一行一题/.test(ln)) return;
-      const re = /(^|[\s,，;；、|])(\d{1,3})\s*[.、．:：)）]\s*/g;
-      const marks = [];
-      let m;
-      while ((m = re.exec(ln))) marks.push({num: Number(m[2]), start: m.index + m[1].length, body: re.lastIndex});
-      marks.forEach((mk, i)=>{
-        let seg = ln.slice(mk.body, i + 1 < marks.length ? marks[i + 1].start : ln.length).trim();
-        seg = seg.replace(/^(答案|答|选)\s*[:：]\s*/, '').replace(/[。.]$/, '').trim();
-        if (seg) map[mk.num] = seg;
-      });
-    });
-    return map;
-  };
+  const answerMap = (txt)=> parseAnswerText(txt).map;
   /* 填完把答案框收成一行；展开改时再放回来。 */
   const foldAnswer = (fold, filled, count)=>{
     if (!ansWrap || !ansFold) return;
@@ -5092,12 +5099,14 @@ async function openQuizItem(name, btn){
         w.querySelector('span').textContent = r.warn;
         result.appendChild(w);
       }
-      // 没填上的题排最前：用户要处理的就是这几条，别让它们埋在 16 条绿字后面。
+      // 没填上的 + 填上了但会判错的（多选残留 / 填空缺空）排最前：
+      // 用户要处理的就是这几条，别让它们埋在 16 条绿字后面。
       const rows = (r.results || []).slice();
-      const ordered = rows.filter(x=>!x.ok).concat(rows.filter(x=>x.ok));
+      const bad = (x)=> !x.ok || x.need;
+      const ordered = rows.filter(bad).concat(rows.filter(x=>!bad(x)));
       ordered.forEach(x=>{
         const li = document.createElement('li');
-        li.className = x.ok ? 'ok' : 'err';
+        li.className = bad(x) ? 'err' : 'ok';
         li.innerHTML = '<b></b><span></span>';
         li.querySelector('b').textContent = '第' + x.num + '题';
         let msg = x.msg || '';
@@ -5108,16 +5117,19 @@ async function openQuizItem(name, btn){
       });
       result.hidden = false;
       preview.hidden = true;   // 答案已进来，题目原文先收起，把位置让给逐题结果
-      const filled = r.filled || 0, count = r.count || 0;
+      const filled = r.filled || 0, count = r.count || 0, need = r.need || 0;
       // 填完保留逐题结果，所以用 kept（绿勾 + 不折叠），不用 done
-      setStep('qs2', 'kept', '已填 ' + filled + ' / ' + count + ' 题');
+      setStep('qs2', 'kept', '已填 ' + filled + ' / ' + count + ' 题' + (need ? ' · ' + need + ' 题要改' : ''));
       setStep('qs3', 'active');
       foldAnswer(true, filled, count);   // 答案框收成一行，把位置让给结果
+      // 有 need 的题现在交上去会判错（多选残留、填空缺空），必须先说这一条，
+      // 不能因为 filled==count 就报「全部点上」（2026-11-16）。
       setStat(fillStat, r.warn ? r.warn
-        : (filled >= count ? '全部点上，核对后自己提交'
-          : '有 ' + (count - filled) + ' 题没填上，看下面')
+        : (need ? '有 ' + need + ' 题要你手动改（多选残留 / 填空缺空），看下面的红条'
+          : (filled >= count ? '全部点上，核对后自己提交'
+            : '有 ' + (count - filled) + ' 题没填上，看下面'))
         + (r.driver_paused ? ' · 已暂停刷课' : ''),
-        r.warn ? 'err' : (filled >= count ? 'ok' : 'err'));
+        (r.warn || need || filled < count) ? 'err' : 'ok');
     }catch(e){
       setStat(fillStat, errText(e), 'err');
     }finally{
@@ -6060,7 +6072,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.28.14';
+const VER = '1.28.15';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;

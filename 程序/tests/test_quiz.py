@@ -152,6 +152,20 @@ function run() {
   var p5 = Q.parseAnswers("1.B\n2.光合作用");
   check("中文填空答案不被丢", p5["2"] === "光合作用", p5);
 
+  /* ---------- 1b. 2026-11-16 修的解析边界 ---------- */
+  // AI 答简答常写「4.xxx」然后换行「1. 2. 3.」分点。老实现把分点当题号，
+  // 直接覆盖前面第 1~3 题的选择题答案（实测 1=物质运输 / 2=信息传递）。
+  var p6 = Q.parseAnswers("1.B\n2.C\n3.对\n4.简述细胞膜的功能：\n1.物质运输\n2.信息传递\n3.细胞识别");
+  check("简答分点不当题号，前面的选择题答案不被覆盖",
+        p6["1"] === "B" && p6["2"] === "C" && p6["3"] === "对", p6);
+  check("简答分点拼回本题正文", /物质运输/.test(p6["4"] || ""), p6["4"]);
+  var p7 = Q.parseAnswers("1.B\n2.cell membrane");
+  check("英文答案不被大写吞空格", p7["2"] === "cell membrane", p7["2"]);
+  var p8 = Q.parseAnswers("4.答案如下\n（1）物质运输\n（2）信息传递");
+  check("括号分点保留在简答正文里", /物质运输/.test(p8["4"] || ""), p8["4"]);
+  var p9 = Q.parseAnswers("5.B");
+  check("只补答一题（题号不从 1 开始）也能认", p9["5"] === "B", p9);
+
   /* ---------- 2. 抓题 ---------- */
   var r = Q.extractDeep();
   check("跨 iframe 抓到 7 题（4 主文档 + iframe 3 题）", r.count === 7, r.count);
@@ -239,6 +253,9 @@ function run() {
   var f6 = Q.fill("2.A");                // 再把答案改成只有 A
   var m2 = (f6.results || []).filter(function (x) { return x.num === "2"; })[0];
   check("多选答案变少时提示「还多选了」", m2 && /多选/.test(m2.msg || ""), m2);
+  // 界面靠 need 把「填上了但会判错」的题标红；只有 msg 的话会被埋在绿字里。
+  check("多选残留同时标 need（界面标红）", m2 && m2.need === true, m2 && m2.need);
+  check("fill 汇总 need 数", f6.need >= 1, {need: f6.need, filled: f6.filled});
 
   out.push("DONE");
   document.getElementById("out").textContent = out.join("\n");
