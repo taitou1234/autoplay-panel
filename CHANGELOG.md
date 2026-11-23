@@ -12,6 +12,11 @@ python3 bump.py major "改成多平台同时跑"        # 大改版、旧配置�
 
 <!-- versions -->
 
+## v1.30.2 · 2026-11-23
+
+- 作业截止时间抓取时间说清楚：抓取失败不再把时间刷成刚刚（原来一门课都抓不到也显示刚抓过），标题行直接显示上次成功抓取时间，失败用橙色标出并给中文原因；学习通登录失效的后台扫描冷却从 3 分钟改成 6 小时，避免每 3 分钟开一次登录页把浏览器历史刷满
+
+
 ## v1.30.1 · 2026-11-23
 
 - 清掉页签滑块与 hero 事件列表的死代码：dtabs/dtInd/hEvents/heList/heCount/qzN/tBdg 这 7 个 id 在 HTML 里早已不存在，同步删掉 syncTabOn/syncTabIndicator/visibleTabButtons/tabPosOf 四个空转函数及 9 处调用

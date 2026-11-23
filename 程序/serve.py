@@ -789,10 +789,13 @@ def _progress_worker():
         _msg = str(e)[:160]
         with _PROGRESS_LOCK:
             _PROGRESS_STATE["err"] = _msg
-            # 登录失效：别每 30 秒再去开一次标签页（用户会看到登录页反复弹）。
-            # 直接闭嘴 10 分钟，期间只在面板上提示「请重新登录学习通」。
+            # 登录失效：每开一个后台标签，mooc2-ans 都会 302 到 passport2 登录页，
+            # 标签关掉后浏览器历史里就留下一条「用户登录」。原来这里冷却 180 秒，
+            # 一天下来能攒上百条（2026-11-23 用户截图确认，注释当时写着"10 分钟"，
+            # 代码却是 180 秒 —— 两边不一致）。改成 6 小时：期间只在面板上提示
+            # 「请重新登录学习通」，用户登录好后点一下刷新（force 绕过冷却）立刻重跑。
             if "登录" in _msg:
-                _PROGRESS_STATE["cooldown_until"] = time.time() + 180
+                _PROGRESS_STATE["cooldown_until"] = time.time() + 6 * 3600
     finally:
         with _PROGRESS_LOCK:
             _PROGRESS_STATE["running"] = False

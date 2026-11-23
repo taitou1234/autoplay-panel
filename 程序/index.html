@@ -1346,7 +1346,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.30.1</span>
+      <span class="ver" id="verTag" title="版本">v1.30.2</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1727,7 +1727,7 @@ body.setting-page #fdbgFab{display:none}
       </div>
       <div class="content">
         <div class="col" style="flex:1.4">
-          <div class="col-hd"><b>作业清单</b><span class="r num" id="hwListMeta"></span></div>
+          <div class="col-hd"><b>作业清单</b><span class="r num"><span id="hwWhen" title="最近一次成功抓到截止时间的时间"></span><span id="hwListMeta"></span></span></div>
           <div class="col-body" id="hwList"></div>
           <div class="col-foot" id="hwFoot">—</div>
         </div>
@@ -6198,7 +6198,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.30.1';
+const VER = '1.30.2';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -6927,7 +6927,8 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
   let didFocusSel = false;   // 首次装载把默认选中项滚进可视区，之后不抢用户的滚动位置
   let loaded = false, loading = false, saving = false;
   let DUE_SRC = 'local'; // 'server' | 'local'
-  let AUTO_AT = '';      // 上次抓优课作业页的时间
+  let AUTO_AT = '';      // 上次**成功**抓到优课作业页的时间（失败不刷新它）
+  let AUTO_FAIL = null;  // 上次抓取失败：{at, msg}，成功一次就清空
 
   const pad = n => (n < 10 ? '0' : '') + n;
 
@@ -7325,10 +7326,33 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     return d.getTime();
   }
 
+  /* 抓取时间放到标题行：原来只藏在底部脚注的括号里，抓取中还会被进度文案盖掉，
+     用户根本看不出这些截止时间是哪天抓的（2026-11-23 用户提的）。
+     失败要用橙色明说 —— 后端在失败时不再刷新 auto_at，这里必须让人知道数据是旧的。 */
+  function paintWhen(){
+    const w = $('#hwWhen');
+    if (!w){ return; }
+    if (DUE_SRC !== 'server'){ w.textContent = ''; w.title = ''; return; }
+    if (AUTO_FAIL && AUTO_FAIL.at){
+      w.textContent = '抓取失败 ' + AUTO_FAIL.at.slice(5, 16);
+      w.style.color = 'var(--warn)';
+      w.title = '上次抓取没拿到数据：' + (AUTO_FAIL.msg || '原因未知')
+        + (AUTO_AT ? '\n下面显示的时间是 ' + AUTO_AT + ' 抓的' : '');
+      return;
+    }
+    if (AUTO_AT){
+      w.textContent = '抓取 ' + AUTO_AT.slice(5, 16);
+      w.style.color = '';
+      w.title = '截止时间是 ' + AUTO_AT + ' 从优课作业页抓下来的';
+      return;
+    }
+    w.textContent = '';
+    w.title = '';
+  }
   function paintFoot(){
+    paintWhen();
     const src = DUE_SRC === 'server'
-      ? ('截止时间自动抓自优课作业页' + (AUTO_AT ? ('（上次 ' + AUTO_AT.slice(5, 16) + '）') : '')
-         + '，手改过的那几条不会被覆盖')
+      ? '截止时间自动抓自优课作业页，手改过的那几条不会被覆盖'
       : (MODE === 'live'
           ? '看板是旧版，没有作业接口 —— 截止时间暂时只存在这个浏览器里'
           : '演示模式：截止时间只存在这个浏览器里，真实版本会存到看板');
@@ -7358,13 +7382,16 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     if (loading) return;
     loading = true;
     try{
-      let map = null, autoAt = '';
+      let map = null, autoAt = '', autoFail = null;
       if (MODE === 'live'){
         try{
           const r = await fetch('/hw/list?t=' + Date.now(), {cache:'no-store'});
           if (r.ok){
             const j = await r.json();
-            if (j && j.ok && j.items){ map = j.items; autoAt = j.auto_at || ''; DUE_SRC = 'server'; }
+            if (j && j.ok && j.items){
+              map = j.items; autoAt = j.auto_at || ''; autoFail = j.auto_fail || null;
+              DUE_SRC = 'server';
+            }
           }
         }catch(e){}
       }
@@ -7380,6 +7407,7 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
         ITEMS = demoItems(DUE_SRC === 'local' ? map : null);
       }
       AUTO_AT = autoAt;
+      AUTO_FAIL = autoFail;
       loaded = true;
       /* 选中项被刷新掉时才回到默认值；用户手动点过别的就一直保留 */
       if (!ITEMS.some(x=>x.id === SEL)) SEL = defaultSel();

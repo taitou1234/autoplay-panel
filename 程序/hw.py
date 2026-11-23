@@ -205,7 +205,15 @@ def fetch_course(port, cid, wait=22.0):
             except Exception:
                 pass
     except Exception as e:
-        return None, str(e)[:90]
+        # 原始异常是英文的 "<urlopen error [Errno 61] Connection refused>"，
+        # 直接摆到面板上等于没说人话（用户 2026-11-23 反馈过文案问题）。
+        _m = str(e)
+        if ("Connection refused" in _m or "Errno 61" in _m or "10061" in _m
+                or "拒绝" in _m):
+            _m = "打不开刷课浏览器（调试端口没在监听）—— 先双击「一键刷课」把它拉起来"
+        elif "timed out" in _m or "超时" in _m:
+            _m = "浏览器没响应（超时）—— 关掉重开一次「一键刷课」再试"
+        return None, _m[:110]
     finally:
         if b is not None and tid:
             try:
@@ -275,7 +283,18 @@ def sync(port=None, ids=None):
         st["ok"] = False
         st["msg"] = "作业条数超过上限，已跳过写入"
         return st
-    d["auto_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    # auto_at 只在真抓到东西时才更新。
+    # 原来是无条件写：一门课都抓不到（登录失效 / 页面改版 / 行结构变了）也把时间
+    # 刷成「刚刚」，界面上显示一个假的抓取时间，让人以为数据是新的 —— 实际 items
+    # 还停在上一次成功的那天（2026-11-23 用户发现：auto_at 18:03，11 条全是 11-14 抓的）。
+    if st["courses_ok"] and st["auto"]:
+        d["auto_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        d.pop("auto_fail", None)
+    else:
+        d["auto_fail"] = {
+            "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "msg": (st["errors"][0]["msg"] if st.get("errors") else "没读到任何作业行"),
+        }
     save(d)
     return st
 
@@ -296,7 +315,8 @@ def collect():
             continue      # 用户已经给它手设过时间，别被目录版本覆盖
         items[t["id"]] = t
     return {"ok": True, "items": items, "updated": d.get("updated") or "",
-            "auto_at": d.get("auto_at") or ""}
+            "auto_at": d.get("auto_at") or "",
+            "auto_fail": d.get("auto_fail") or {}}
 
 
 def put(hid, name="", course="", platform="", due=""):
