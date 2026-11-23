@@ -22,6 +22,7 @@ APP_DIR = sysplat.app_dir()      # 可写目录（json / log / pid）
 RES_DIR = sysplat.res_dir()      # 只读资源（index.html / ui/）
 CONTROL_PATH = os.path.join(APP_DIR, "control.json")
 PID_PATH = os.path.join(APP_DIR, "driver.pid")
+PANEL_PID_PATH = os.path.join(APP_DIR, "panel.pid")   # 一键退出靠它找看板进程（2026-11-16）
 STATUS_PATH = os.path.join(APP_DIR, "status.json")   # 复活续接要从这读上次平台
 try:                  # 版本号以 程序/version.py 为准；升版跑项目根目录的 bump.py
     import version as _v
@@ -2522,11 +2523,27 @@ def main():
                 f.write(url)
         except Exception:
             pass
+        # 一键退出要停的是这个进程（launcher.py import serve 后就是同一个）。
+        # 不写这个文件的话，只能按端口反查 pid，Windows 上没有 lsof 很容易漏。
+        try:
+            with open(PANEL_PID_PATH, "w") as f:
+                f.write(str(os.getpid()))
+        except Exception:
+            pass
         print("看板: %s" % url, flush=True)
         if os.environ.get("AUTOPLAY_OPEN_PANEL", "1") != "0":
             _cdp = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
             threading.Timer(1.2, lambda: sysplat.open_url(url, cdp_port=_cdp)).start()
-        srv.serve_forever()
+        try:
+            srv.serve_forever()
+        finally:
+            # 正常收工（Ctrl+C / srv.shutdown）自己清掉；被 kill 时由 exit.py 清
+            try:
+                with open(PANEL_PID_PATH) as f:
+                    if int(f.read().strip()) == os.getpid():
+                        os.remove(PANEL_PID_PATH)
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
