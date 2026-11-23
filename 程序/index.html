@@ -1346,7 +1346,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.30.0</span>
+      <span class="ver" id="verTag" title="版本">v1.30.1</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -3149,40 +3149,7 @@ function renderHero(S){
   /* 事件提示条：出事就不要让人翻页面找。
      三档 = info(自动处理中，别慌) / warn(要人动手) / err(出事已兜底)；
      图标跟着档位走：登录过期用 log-in，其余用 circle-alert。 */
-  /* 最近动作：把 hero 拉高后多出来的空间用掉，别在底下留一大块黑 */
-  const evBox = $('#hEvents'), evList = $('#heList');
-  if (evBox && evList){
-    const ev = (s.events || []).slice(0, 9);
-    if (ev.length){
-      evBox.hidden = false;
-      const _hc = $('#heCount'); if (_hc) _hc.textContent = ev.length + ' 条';
-      const esig = ev.map(e=>(e.t||'')+(e.a||'')).join('¦');
-      if (evList.dataset.sig !== esig){
-        evList.dataset.sig = esig;
-        evList.innerHTML = '';
-        ev.forEach(e=>{
-          const li = document.createElement('li');
-          li.className = 'he-item';
-          const t = document.createElement('time'); t.textContent = e.t || '';
-          const sp = document.createElement('span'); sp.textContent = e.a || '';
-          li.appendChild(t); li.appendChild(sp);
-          evList.appendChild(li);
-        });
-      }
-      requestAnimationFrame(()=>markScroll(evList));
-    } else {
-      /* 总览列常驻：没动作时给一句占位，别让右栏空着（demo 版式） */
-      evBox.hidden = false;
-      const _hc = $('#heCount'); if (_hc) _hc.textContent = '';
-      if (evList.dataset.sig !== 'empty'){
-        evList.dataset.sig = 'empty';
-        evList.innerHTML = '<li class="he-item he-empty"><span>还没有动作记录</span></li>';
-      }
-    }
-  }
-
   const man = (s.tasks||[]).filter(t=>t.state==='manual').length;
-  const _qzN = $('#qzN'); if (_qzN) _qzN.textContent = String(man);
   const ab = $('#alertBar'), aj = $('#alertJump');
   /* 致命拦截走置顶大条（超星 9010 / 学习状态异常），其余常规提示留在底部 */
   const at = $('#alertTop');
@@ -3224,10 +3191,6 @@ function renderHero(S){
     $('#alertText').textContent = msgs.join(' · ');
     aj.hidden = !(man || s.skip);      /* 有要人处理的/有跳过的 → 都能跳去看具体哪几节 */
   } else ab.hidden = true;
-
-  const bdg = $('#tBdg');
-  /* 角标写真实条数：写成"9+"的时候，旁边提醒条正说着"35 项"，两处对不上 */
-  if (bdg){ bdg.hidden = !man; bdg.textContent = man>99 ? '99+' : String(man); }
 
   /* 主按钮 = 唯一的强操作：开始 / 暂停 / 继续。
      不再把"正在刷课"写进按钮：那是状态，上面 h-kick 已经写了。
@@ -4458,42 +4421,6 @@ function renderTF(S){
   acts.appendChild(exp); acts.appendChild(col);
   bar.appendChild(acts);
 }
-function syncTabOn(){
-  const bar = $('#dtabs');
-  if (!bar) return;             /* 页签已并掉，这里只兜旧 DOM */
-  [...bar.children].forEach(x=>{
-    if (!x.dataset || !x.dataset.dt) return;
-    x.classList.toggle('on', x.dataset.dt===dTab);
-  });
-}
-/* 页签滑块：按可见按钮算位置和宽度 */
-function visibleTabButtons(){
-  const bar = $('#dtabs');
-  return bar ? [...bar.querySelectorAll('button[data-dt]')].filter(b=>b.offsetParent !== null) : [];
-}
-function syncTabIndicator(){
-  const bar = $('#dtabs'), ind = $('#dtInd');
-  if (!bar) return;
-  const btns = visibleTabButtons();
-  /* ind 允许缺失：以前这里直接 return，连带把 aria-selected 也一起废掉了 */
-  if (!btns.length){ if (ind) ind.style.opacity = '0'; return; }
-  const hit = btns.find(b=>b.dataset.dt===dTab);
-  /* 找不到对应页签时不显示滑块，不贴到别的按钮上 */
-  if (!hit){ if (ind) ind.style.opacity = '0'; return; }
-  /* 滑块和文字高亮必须同一个来源。原来 HTML 里「课程」写死 class="on"，
-     切到别的页签后滑块跟着 dTab 走、文字还留在「课程」上 ——
-     看着就是「选中框跑到任务上，白的却是课程」（2026-10-29 用户截图）。 */
-  btns.forEach(b=>{
-    const on = (b === hit);
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-selected', on ? 'true' : 'false');
-  });
-  if (ind){
-    ind.style.width = hit.offsetWidth + 'px';
-    ind.style.transform = 'translateX(' + hit.offsetLeft + 'px)';
-    ind.style.opacity = '1';
-  }
-}
 /* 列表切页动画：方向跟着页签从左到右的顺序走 */
 function animTabList(dir){
   const dl = $('#dList');
@@ -4511,29 +4438,21 @@ function animTabList(dir){
   dl.classList.add('swap');
   if (dir === 'back') dl.classList.add('back');
 }
-function tabPosOf(t){
-  const btns = visibleTabButtons();
-  return btns.findIndex(b=>b.dataset.dt===t);
-}
 function setDT(t){
   /* 「风险」已并入「日志」、「课程」已并入「任务」：
      任何残留调用（旧代码 / 书签 / #overview）都安全落到合并后的那个视图 */
   if (t === 'risk') t = 'logs';
   if (t === 'tasks' || t === 'course' || t === 'overview') t = 'courses';
   const prevTab = dTab;
-  const oldPos = tabPosOf(dTab);
   dTab = t;
   /* 每次切到课程页都重新定位到当前进度；用户自己滚过也不会被后续轮询拽走 */
   detailJumped = '';
-  syncTabOn();
   renderDetail();
   /* renderDetail 内容没变时会提前返回，这里再兜一次，保证切页签一定定位 */
   if (t === 'courses') jumpListToNow();
-  const newPos = tabPosOf(t);
-  animTabList(oldPos >= 0 && newPos >= 0 && newPos < oldPos ? 'back' : '');
+  animTabList('');
   const dl = $('#dList');
   if (dl && t !== 'courses') dl.scrollTop = 0;
-  syncTabIndicator();
   /* 切进讨论页就刷一次执行流水（渲染函数在讨论那段的闭包里，用事件解耦） */
   if (t === 'discuss') document.dispatchEvent(new CustomEvent('discuss:open'));
   if (t === 'grades') document.dispatchEvent(new CustomEvent('grades:open'));
@@ -4617,8 +4536,6 @@ function syncBoard(t){
   navHi('#btnNotify', isNotify);
   navHi('#btnSet', isPref);
   /* 板块标题写在各自的 <h1> 里；bhTitle/bhSub 两个元素早就没有了 */
-  /* 课程树会随板块收起/展开，页签宽度跟着变，滑块要重算 */
-  requestAnimationFrame(()=>{ try{ syncTabIndicator(); }catch(_){} });
   return _pid;
 }
 function findRunningCourse(){
@@ -4634,24 +4551,15 @@ function focusCourse(x){
   cTouched.set(cid, true);
   if (dTab !== 'courses'){
     dTab = 'courses';
-    syncTabOn();
   }
   detailJumped = '';
   renderDetail();
-  syncTabIndicator();
   requestAnimationFrame(()=>{
     const li = [...document.querySelectorAll('#dList .crow')]
       .find(el=>el.dataset.cid === cid);
     if (li) li.scrollIntoView({block:'start', behavior:'smooth'});
   });
 }
-/* 页签已并掉（课程/任务合并），这里保留兜底：旧 DOM 或书签还能点 */
-const _dtabsEl = $('#dtabs');
-if (_dtabsEl) _dtabsEl.addEventListener('click',e=>{
-  const b = e.target.closest('button[data-dt]');
-  if(!b) return;
-  setDT(b.dataset.dt);
-});
 /* 侧栏点板块：刷课回到上次那个页（课程 / 日志），讨论和答题各自独占 */
 $('#boards').addEventListener('click',e=>{
   const b = e.target.closest('.brow');
@@ -5883,11 +5791,6 @@ async function openQuizItem(name, btn){
   loadRuns();
   tick();
 })();
-addEventListener('resize', ()=>{
-  if (!V) return;
-  syncTabOn();
-  syncTabIndicator();
-});
 
 /* ---------- 场景切换 ---------- */
 let cur = 'chaoxing', scene = 'normal', V = null;
@@ -6295,7 +6198,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.30.0';
+const VER = '1.30.1';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -6320,10 +6223,6 @@ async function loadVersion(){
   }
 }
 setTimeout(loadVersion, 1000);
-/* 页签滑块的初始位置（字体加载完再算一次，避免宽度差一两个像素） */
-setTimeout(syncTabIndicator, 0);
-if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncTabIndicator);
-addEventListener('resize', syncTabIndicator);
 /* 调试/截图用：地址后面加 ?ntf=1 直接弹出通知设置 */
 if (location.search.indexOf('ntf=1') >= 0) setTimeout(openNotify, 1200);
 

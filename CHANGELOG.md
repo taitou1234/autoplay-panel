@@ -12,6 +12,11 @@ python3 bump.py major "改成多平台同时跑"        # 大改版、旧配置�
 
 <!-- versions -->
 
+## v1.30.1 · 2026-11-23
+
+- 清掉页签滑块与 hero 事件列表的死代码：dtabs/dtInd/hEvents/heList/heCount/qzN/tBdg 这 7 个 id 在 HTML 里早已不存在，同步删掉 syncTabOn/syncTabIndicator/visibleTabButtons/tabPosOf 四个空转函数及 9 处调用
+
+
 ## v1.30.0 · 2026-11-23
 
 - 一键退出：双击先把进度存好，再依次停驱动/看板/专用浏览器，重复双击不报错，刷课进度与用户数据全保留
