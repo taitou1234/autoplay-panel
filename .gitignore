@@ -49,6 +49,17 @@ caffeinate.log
 程序/multi-data/
 程序/multi-profile/
 
+# ---- 推 GitHub 前排除（2026-11-23）----
+# Windows 嵌入版 Python 运行时，22MB 二进制，跟代码无关，克隆下来也用不上
+# （历史里 v1.3.0 那次已经收进去了，改历史要重写 204 个 commit，不值，就此打住）
+python/
+# 本机编辑器配置，路径写死在这台机器上，别人克隆下来是坏的
+.vscode/
+# 课程名/老师姓名/讨论会话的旧备份，含隐私，不进仓库（本机保留）
+程序/backup/
+# 一键退出的运行时 pid 文件
+程序/panel.pid
+
 # ---- 调试残留 ----
 .codebuddy/
 程序/_probe*.py
