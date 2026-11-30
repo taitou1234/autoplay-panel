@@ -53,18 +53,58 @@ def _user_data_root():
 _appdir_cache = {}
 
 
+# 打包版首次启动时自动从旧同级目录迁到系统用户数据目录的文件清单（只复制不删除）
+LEGACY_DATA_FILES = (
+    "notify.json", "settings.json", "memory.json", "progress.json",
+    "tasks.json", "courses.json", "course_names.json", "course_names_auto.json",
+    "course_progress.json", "uooc_progress.json", "hw_deadlines.json",
+    "grades_hist.json", "grades_snapshot.json", "grades_platforms.json",
+    "mail_items.json", "academic_overrides.json", "risk.json",
+    "discuss.json", "discuss_convs.json", "discuss_history.json",
+    "discuss_progress.json", "discuss_rate.json", "discuss_runs.jsonl",
+    "discuss_state.json",
+)
+
+
+def _migrate_legacy_data(src_dir, dst_dir):
+    """把旧版本留在程序同级目录的用户数据无感复制到系统用户数据目录。
+
+    只复制目标目录尚不存在的文件，绝不覆盖新数据，也绝不删源文件（安全可回退）。
+    """
+    if not src_dir or not dst_dir:
+        return 0
+    try:
+        if os.path.realpath(src_dir) == os.path.realpath(dst_dir):
+            return 0
+    except Exception:
+        return 0
+    copied = 0
+    for name in LEGACY_DATA_FILES:
+        sp = os.path.join(src_dir, name)
+        dp = os.path.join(dst_dir, name)
+        if os.path.isfile(sp) and not os.path.exists(dp):
+            try:
+                shutil.copy2(sp, dp)
+                copied += 1
+            except Exception:
+                pass
+    return copied
+
+
 def app_dir():
-    """可写目录：源码运行时=脚本目录；打包后=exe 所在目录。
+    """可写用户数据目录：源码运行时=脚本目录；双端打包版=系统应用数据目录。
 
-    2026-10-24 通用化：如果这个目录在别的电脑上不可写（放进受保护目录、
-    网络盘、受限账户…），数据（进度/日志/配置）自动改放系统的用户目录，
-    程序本体照样从原位置读，保证“解压完直接能用”在任何机器上都成立：
-      Windows → %LOCALAPPDATA%\挂机助手
-      macOS   → ~/Library/Application Support/挂机助手
-      Linux   → ~/.local/share/挂机助手
+    为什么要把打包版的「软件本体」与「用户数据」分家：
+      以前打包版把 notify.json / hw_deadlines.json / memory.json 写在程序同级目录，
+      用户升级覆盖新版（如 macOS 拖进 Applications 替换）时，所有配置和进度会全清零。
+      分家后固定存在系统标准目录，覆盖升级数据零丢失：
+        Windows → %LOCALAPPDATA%\\挂机助手
+        macOS   → ~/Library/Application Support/挂机助手
+        Linux   → ~/.local/share/挂机助手
+      首次启动会自动把旧同级目录里的用户数据复制过来（只拷不删）。
+      如需U盘便携模式，在程序同级目录放一个空文件 portable.flag 即可退回同级目录。
 
-    AUTOPLAY_DATA_DIR 可以强指定数据目录 —— 双实例同时跑时每个实例一个，
-    否则两个进程会抢同一个 progress.json / status.json / control.json。
+    AUTOPLAY_DATA_DIR 优先级最高 —— 双实例（multi.py）各自隔离依赖它。
     """
     forced = (os.environ.get("AUTOPLAY_DATA_DIR") or "").strip()
     if forced:
@@ -73,18 +113,30 @@ def app_dir():
             return forced
         except Exception:
             pass                       # 建不出来就走原来的兜底，别让程序崩
-    key = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False)
-                                          else __file__))
-    if key in _appdir_cache:
-        return _appdir_cache[key]
-    d = key
-    if not _dir_writable(d):
+    frozen = bool(getattr(sys, "frozen", False))
+    want_user_dir = frozen or (os.environ.get("AUTOPLAY_USER_DATA") == "1")
+    key = os.path.dirname(os.path.abspath(sys.executable if frozen else __file__))
+    cache_key = (key, want_user_dir)
+    if cache_key in _appdir_cache:
+        return _appdir_cache[cache_key]
+    portable = os.path.isfile(os.path.join(key, "portable.flag"))
+    if want_user_dir and not portable:
         d = os.path.join(_user_data_root(), APP_LABEL)
         try:
             os.makedirs(d, exist_ok=True)
+            _migrate_legacy_data(key, d)
         except Exception:
-            d = key                # 兜底也建不出来就回原目录，别让程序崩
-    _appdir_cache[key] = d
+            d = key
+    else:
+        d = key
+        if not _dir_writable(d):
+            d = os.path.join(_user_data_root(), APP_LABEL)
+            try:
+                os.makedirs(d, exist_ok=True)
+                _migrate_legacy_data(key, d)
+            except Exception:
+                d = key                # 兜底也建不出来就回原目录，别让程序崩
+    _appdir_cache[cache_key] = d
     return d
 
 

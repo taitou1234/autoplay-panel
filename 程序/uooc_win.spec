@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller 打包配置：python -m PyInstaller -y uooc_win.spec
-# 产物：dist/挂机助手.exe（单文件，免安装 Python）
+# PyInstaller Windows 目录版打包配置：python -m PyInstaller -y uooc_win.spec
+# 产物：dist/挂机助手/（打包成 zip 分发；--onedir 比单文件 exe 杀毒误报率低得多，且启动更快）
 a = Analysis(
     ['launcher.py'],
     pathex=[],
@@ -9,19 +9,23 @@ a = Analysis(
         ('index.html', '.'),
         ('inject.js', '.'),
         ('inject_chx.js', '.'),
-        # 答题助手：抓题脚本 + 字形映射表。漏了这两个，exe 版答题功能直接哑火
-        # （源码跑没事，一打包就缺文件 —— 2026-10-28 补）。
         ('quiz_core.js', '.'),
+        ('discuss_core.js', '.'),
+        ('discuss_ds.js', '.'),
+        ('course_names.json', '.'),
+        ('../CHANGELOG.md', '.'),
         ('fonts', 'fonts'),
     ],
-    hiddenimports=['driver', 'serve', 'sysplat', 'cdp', 'cleanup',
-                   'platforms', 'platforms.uooc', 'platforms.chaoxing'],
+    hiddenimports=[
+        'driver', 'serve', 'sysplat', 'cdp', 'cleanup', 'browser_lease', 'updater',
+        'netnotify', 'version', 'exit', 'doctor', 'multi',
+        'discuss', 'discuss_cycle', 'discuss_targeted',
+        'grades', 'grades_stat', 'hw', 'academic', 'mailparse', 'platform_info',
+        'platforms', 'platforms.uooc', 'platforms.chaoxing',
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    # 只排真的用不上的。注意：http.client / email 是 urllib.request 的顶层依赖，
-    # 排掉之后 exe 一启动就 ImportError（launcher.py 顶层 import urllib.request），
-    # 打包产物直接闪退 —— 2026-10-25 修。
     excludes=['tkinter', 'unittest', 'pydoc', 'xmlrpc'],
     noarchive=False,
 )
@@ -29,9 +33,8 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='挂机助手',
     debug=False,
     bootloader_ignore_signals=False,
@@ -43,4 +46,13 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+)
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name='挂机助手',
 )

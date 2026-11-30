@@ -100,6 +100,32 @@ def main():
     check("启动参数含 --disable-renderer-backgrounding",
           "--disable-renderer-backgrounding" in joined)
 
+    # ---- 数据目录分家 + 老数据自动搬家（2026-11-30 双端打包） ----
+    import tempfile, shutil
+    tmp_root = tempfile.mkdtemp(prefix="ap_sysplat_test_")
+    try:
+        legacy = os.path.join(tmp_root, "legacy_app")
+        user_root = os.path.join(tmp_root, "user_root")
+        os.makedirs(legacy, exist_ok=True)
+        os.makedirs(user_root, exist_ok=True)
+        with open(os.path.join(legacy, "notify.json"), "w", encoding="utf-8") as fh:
+            fh.write('{"bark":{"key":"old_key"}}')
+        with open(os.path.join(legacy, "settings.json"), "w", encoding="utf-8") as fh:
+            fh.write('{"rate":1.5}')
+        dst = os.path.join(user_root, sysplat.APP_LABEL)
+        os.makedirs(dst, exist_ok=True)
+        with open(os.path.join(dst, "settings.json"), "w", encoding="utf-8") as fh:
+            fh.write('{"rate":2.0}')
+        n_copied = sysplat._migrate_legacy_data(legacy, dst)
+        check("老数据自动迁移只补缺不覆盖", n_copied == 1, n_copied)
+        check("notify.json 已迁入用户数据目录",
+              os.path.isfile(os.path.join(dst, "notify.json")))
+        with open(os.path.join(dst, "settings.json"), encoding="utf-8") as fh:
+            check("已有新配置不被旧文件覆盖", "2.0" in fh.read())
+        check("源文件保留不删除", os.path.isfile(os.path.join(legacy, "notify.json")))
+    finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
+
     print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL
                          else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))
     return 0 if not FAIL else 1

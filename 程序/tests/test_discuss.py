@@ -193,7 +193,7 @@ document.getElementById("think").addEventListener("click", function () { window.
 
 function run() {
   var D = window.__UCDS;
-  check("discuss_ds 已加载（v2）", !!D && typeof D.read === "function" && D.version === "2.0",
+  check("discuss_ds 已加载（v2）", !!D && typeof D.read === "function" && D.version === "2.1",
         D && D.version);
 
   var el = D.inputEl();
@@ -435,7 +435,7 @@ def main():
     ft, ff = flow_cases()
     print("\n=== 查重 / 停止 / 恢复刷课（Python）===")
     print(ft)
-    txt = t1 + t2 + gt + ft
+    txt = "\n".join((t1, t2, gt, ft))
     fails = len(re.findall(r"^FAIL", txt, re.M))
     if txt.count("DONE") < 2:
         print("\n!! harness 没跑完（页面没加载出来）")

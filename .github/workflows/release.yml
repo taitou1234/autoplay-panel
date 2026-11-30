@@ -1,0 +1,71 @@
+name: release-win-mac
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pyinstaller
+      - name: Build Windows onedir
+        run: cd 程序 && python -m PyInstaller -y uooc_win.spec
+      - name: Pack Windows zip
+        shell: pwsh
+        run: |
+          $ver = (Get-Content VERSION -Raw).Trim()
+          Compress-Archive -Path "程序/dist/挂机助手/*" -DestinationPath "挂机助手-v$ver-win-x64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autoplay-win-x64
+          path: 挂机助手-*-win-x64.zip
+
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PyInstaller
+        run: python3 -m pip install --upgrade pyinstaller
+      - name: Build macOS .app
+        run: cd 程序 && python3 -m PyInstaller -y uooc_mac.spec
+      - name: Pack macOS .dmg
+        run: |
+          VER=$(cat VERSION | tr -d '[:space:]')
+          mkdir -p dmg_stage
+          cp -R "程序/dist/挂机助手.app" dmg_stage/
+          ln -s /Applications dmg_stage/Applications
+          hdiutil create -volname "挂机助手 v${VER}" -srcfolder dmg_stage -ov -format UDZO "挂机助手-v${VER}-mac-arm64.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autoplay-mac-arm64
+          path: 挂机助手-*-mac-arm64.dmg
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/*.zip
+            artifacts/*.dmg

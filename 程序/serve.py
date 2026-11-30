@@ -15,6 +15,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sysplat  # noqa: E402
+from browser_lease import LEASE, LeaseBusyError  # noqa: E402
 
 sysplat.fix_console()
 
@@ -755,9 +756,12 @@ def uooc_progress_tick(force=False):
     stale = (not items) or (now - updated > UOOC_PROGRESS_TTL)
     note = ""
     with _UOOC_LOCK:
+        # 独占任务（成绩/作业/讨论）占用浏览器时不抢开后台标签，避免并发干扰 CDP。
+        if LEASE.is_busy() and not force:
+            note = "浏览器正被「%s」占用，稍后自动统计" % LEASE.status().get("label", "其他任务")
         # 优课统计是开一个后台标签页调接口、读完就关，不碰正在播放的那个标签页，
         # 所以刷课中也可以扫；学习通那套要读课程列表页，仍然等暂停后再扫。
-        if not _UOOC_STATE["running"] and (force or stale) \
+        elif not _UOOC_STATE["running"] and (force or stale) \
                 and (force or now - _UOOC_STATE["last_try"] > 30):
             _UOOC_STATE["running"] = True
             _UOOC_STATE["last_try"] = now
@@ -815,6 +819,8 @@ def course_progress_tick(force=False):
     with _PROGRESS_LOCK:
         if _driver_running():
             note = "刷课中不刷新统计（暂停后自动统计）"
+        elif LEASE.is_busy() and not force:
+            note = "浏览器正被「%s」占用，稍后自动统计" % LEASE.status().get("label", "其他任务")
         elif not _PROGRESS_STATE["running"] and (force or stale) \
                 and (force or now >= _PROGRESS_STATE.get("cooldown_until", 0.0)) \
                 and (force or now - _PROGRESS_STATE["last_try"] > 30):
@@ -827,7 +833,7 @@ def course_progress_tick(force=False):
         err = _PROGRESS_STATE["err"]
         _cool = _PROGRESS_STATE.get("cooldown_until", 0.0)
     if _cool > now and err:
-        note = err + "（3 分钟内不再自动刷新，登录后点刷新即可）"
+        note = err + "（6 小时内不再自动刷新，登录后点刷新即可）"
     # 优课是另一套接口/缓存，合并到同一个响应里，看板不用再多拉一次。
     uo = uooc_progress_tick(force=force)
     return {"ok": True, "items": items, "updated": updated,
@@ -1525,7 +1531,9 @@ def quiz_fill(answers):
 # ---- 优课讨论自动作答（discuss.py）------------------------------------------
 # 一轮要连浏览器、等 DeepSeek 出答案、再等冷却，几十秒到几分钟，绝不能同步等：
 # 前端点一下立刻返回，进度写 discuss_state.json，看板轮询它。
-_DISCUSS = {"busy": False, "started": 0.0, "round": 0, "last": {}, "loop": False}
+_DISCUSS = {"busy": False, "started": 0.0, "round": 0, "last": {}, "loop": False,
+            "fetching": False,
+            "targeted": {"stage": "", "index": 0, "total": 0, "results": []}}
 _DISCUSS_LOCK = threading.Lock()
 
 
@@ -1543,6 +1551,8 @@ def discuss_state():
         st["history_count"] = 0
     st["round"] = _DISCUSS["round"]
     st["loop"] = bool(_DISCUSS.get("loop"))   # 连轮模式：前端好显示「自动连轮中」
+    st["fetching"] = bool(_DISCUSS.get("fetching"))
+    st["targeted"] = dict(_DISCUSS.get("targeted") or {})
     # 成绩缓存的年龄：界面要写「成绩读于 14:02（可复用）」，别让用户以为每次都在重抓
     try:
         import grades
@@ -1561,7 +1571,8 @@ def discuss_state():
 
 def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
                     order="asc", direction="new_first", reuse_sec=None,
-                    loop=False):
+                    loop=False, targets=None, course_id="", global_hint="",
+                    ignore_dup=False):
     import discuss
     try:
         # 驱动会把讨论页当成「无视频任务」抢着切走，暂停由 run_once 自己做。
@@ -1640,6 +1651,30 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
             _DISCUSS["last"] = {k: v for k, v in r.items() if k in
                                 ("ok", "stage", "msg", "driver_paused",
                                  "posted", "delta_score")}
+        elif mode == "targeted":
+            # 定向讨论：暂停/恢复由 discuss_targeted.run_targeted 顶层统一做，
+            # worker 这里绝不再暂停（双重暂停会让失败后刷课卡死）。
+            import discuss_targeted
+            with _DISCUSS_LOCK:
+                _DISCUSS["targeted"] = {"stage": "running", "index": 0,
+                                        "total": len(targets or []), "results": []}
+
+            def _on_targeted(snap):
+                with _DISCUSS_LOCK:
+                    _DISCUSS["targeted"].update({
+                        "stage": snap.get("targeted_stage") or "",
+                        "index": int(snap.get("targeted_index") or 0),
+                        "total": int(snap.get("targeted_total") or 0),
+                        "results": list(snap.get("targeted_results") or []),
+                    })
+
+            r = discuss_targeted.run_targeted(
+                targets or [], course_id=course_id or "",
+                global_hint=global_hint or "", submit=submit,
+                ignore_dup=ignore_dup, on_progress=_on_targeted)
+            _DISCUSS["last"] = {k: v for k, v in r.items() if k in
+                                ("ok", "stage", "msg", "driver_paused",
+                                 "total", "done", "posted")}
         else:
             r = discuss.run_once(conf, submit=submit, dry=dry, force=force)
             _DISCUSS["last"] = {k: v for k, v in r.items() if k in
@@ -1652,14 +1687,16 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
         except Exception:
             pass
     finally:
+        LEASE.release("discuss_run")
         with _DISCUSS_LOCK:
             _DISCUSS["busy"] = False
             _DISCUSS["loop"] = False
 
 
 def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None,
-                order="asc", direction="new_first", reuse_sec=None, loop=False):
-    """起后台线程跑一轮 / 整批刷满 / 综合讨论循环发表。正在跑就不重复起。
+                order="asc", direction="new_first", reuse_sec=None, loop=False,
+                targets=None, course_id="", global_hint="", ignore_dup=False):
+    """起后台线程跑一轮 / 整批刷满 / 综合讨论循环发表 / 定向勾选。正在跑就不重复起。
 
     loop=True（cycle 模式）：一轮跑完歇 ds_round_gap 秒自动开下一轮，
     直到发满、出错、连着两轮颗粒无收或点了停止。
@@ -1667,6 +1704,10 @@ def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None,
     with _DISCUSS_LOCK:
         if _DISCUSS["busy"]:
             return {"ok": False, "msg": "上一轮还没跑完，等它结束"}
+        try:
+            LEASE.try_acquire("discuss_run")
+        except LeaseBusyError as e:
+            return {"ok": False, "msg": e.msg}
         _DISCUSS["busy"] = True
         _DISCUSS["started"] = time.time()
         _DISCUSS["round"] += 1
@@ -1674,12 +1715,16 @@ def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None,
         _DISCUSS["loop"] = bool(loop) if mode == "cycle" else False
     threading.Thread(target=_discuss_worker,
                      args=(bool(submit), bool(dry), bool(force), mode, courses,
-                           order, direction, reuse_sec, bool(loop)),
+                           order, direction, reuse_sec, bool(loop), targets,
+                           str(course_id or ""), str(global_hint or ""),
+                           bool(ignore_dup)),
                      daemon=True).start()
     if mode == "cycle":
         return {"ok": True, "msg": "已开始（按进度顺序自动发表）"}
     if mode == "to_full":
         return {"ok": True, "msg": "已开始（按成绩刷，单条分值低的课只保证参与）"}
+    if mode == "targeted":
+        return {"ok": True, "msg": "已开始（只处理勾选的话题）"}
     return {"ok": True, "msg": "已开始（%s）" % ("只试通道，不写页面" if dry else
                                                 ("填完自动发表" if submit else "填完停手"))}
 
@@ -1696,6 +1741,48 @@ def discuss_stop():
     _DISCUSS["loop"] = False          # 连轮模式下：这轮跑完不再自动开下一轮
     ok = discuss.request_stop()
     return {"ok": bool(ok), "msg": "已请求停止，几秒内结束" if ok else "写不进状态文件"}
+
+
+def discuss_topics_response(course_id, board="com", max_pages=3):
+    """/discuss/topics 的纯逻辑，便于单测；路由层禁止再暂停驱动。
+
+    拉取期间同时占讨论锁与全局浏览器租约锁，避免与成绩/作业刷新并发抢 tab。
+    """
+    with _DISCUSS_LOCK:
+        if _DISCUSS["busy"]:
+            return 409, {"ok": False, "msg": "讨论任务运行中，请先停止"}
+        try:
+            LEASE.try_acquire("discuss_topics")
+        except LeaseBusyError as e:
+            return 409, {"ok": False, "msg": e.msg}
+        _DISCUSS["busy"] = True
+        _DISCUSS["fetching"] = True
+        _DISCUSS["loop"] = False
+        _DISCUSS["started"] = time.time()
+        _DISCUSS["last"] = {"stage": "fetching", "msg": "拉取话题中"}
+    import discuss_targeted
+    try:
+        data = discuss_targeted.fetch_course_topics(str(course_id or ""),
+                                                    board or "com", max_pages)
+        return 200, data
+    except Exception as e:
+        return 200, {"ok": False, "msg": str(e)[:200]}
+    finally:
+        LEASE.release("discuss_topics")
+        with _DISCUSS_LOCK:
+            _DISCUSS["busy"] = False
+            _DISCUSS["fetching"] = False
+
+
+def discuss_run_conflict_response():
+    """话题拉取中或浏览器被其他独占任务占用时：直接 409，不进 Worker、不抢浏览器。"""
+    with _DISCUSS_LOCK:
+        if _DISCUSS.get("fetching"):
+            return 409, {"ok": False, "msg": "话题拉取中，请等它结束再运行"}
+    st = LEASE.status()
+    if st["busy"]:
+        return 409, {"ok": False, "msg": "浏览器正被「%s」占用，请稍候再试" % st["label"]}
+    return None
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -1858,6 +1945,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": str(e), "items": []})
         if p == "/version":
             return self._json({"ok": True, "version": VERSION})
+        if p == "/update/check":
+            # 线上版本检查（GitHub Releases / 自定义清单，30 分钟缓存；?force=1 强制重查）
+            try:
+                import updater
+                q = urllib.parse.parse_qs(parsed.query or "")
+                force = (q.get("force") or [""])[0] in ("1", "true")
+                return self._json(updater.check_update(force=force))
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/update/notes":
+            # 当前版本及最近几个版本的更新公告（从 CHANGELOG.md 解析）
+            try:
+                import updater
+                return self._json(updater.get_notes())
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/fit-window":
             q = urllib.parse.parse_qs(parsed.query or "")
             try:
@@ -1983,6 +2086,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(discuss_state())
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/discuss/topics":
+            # 定向讨论：只读话题列表。忙时直接 409，绝不抢占浏览器 tab。
+            # 暂停/恢复全在 discuss_targeted.fetch_course_topics 里做，这里不碰。
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            try:
+                q = urllib.parse.parse_qs(parsed.query)
+                cid = str((q.get("course_id") or [""])[0]).strip()
+                board = str((q.get("board") or ["com"])[0]).strip() or "com"
+                try:
+                    pages = int((q.get("max_pages") or ["3"])[0])
+                except (TypeError, ValueError):
+                    pages = 3
+                code, obj = discuss_topics_response(cid, board, pages)
+                return self._json(obj, code)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/discuss/progress":
             # 综合讨论自动发表的进度快照：课程总数 / 每课进度 / 总进度。
             # 和 /discuss/state 是同一份数据，单独开一个口方便核对与排障。
@@ -2043,16 +2163,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     max_age = None
                 age0 = grades.cache_age(ids or None)
                 reused = bool(max_age and age0 is not None and age0 <= max_age)
-                # 真读会逐课导航标签页到 #/result，驱动不认识这页会重连循环、
-                # 还可能把当前小节标进 failures 永久跳过（2026-11-14 审计）。
-                # 缓存命中不导航，就不必暂停。prev=="paused" 说明讨论循环
-                # 自己停的，这里别抢着 resume。
-                prev = "" if reused else discuss.pause_driver()
-                try:
+                # 真读会逐课导航标签页到 #/result：统一走浏览器租约锁，
+                # 缓存命中不导航，就不抢租约也不暂停驱动。
+                if reused:
                     res = grades.all_courses(_cdp_port(), ids=ids or None, max_age=max_age)
-                finally:
-                    if prev == "running":
-                        discuss.resume_control()
+                else:
+                    with LEASE.hold("grades"):
+                        res = grades.all_courses(_cdp_port(), ids=ids or None, max_age=max_age)
                 # 重读出的全量成绩同步落快照，成绩统计板块跟第4步看同一份数
                 # （以前只有 /grades/refresh 落，第4步重读完统计还是旧数字）。
                 if not reused and not ids and res:
@@ -2066,6 +2183,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                                                time.localtime(time.time() - age))
                                                  if age is not None else ""),
                                    "reused": reused})
+            except LeaseBusyError as e:
+                return self._json({"ok": False, "msg": e.msg}, 409)
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/grades/stats":
@@ -2098,15 +2217,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 import grades
                 import grades_stat
-                import discuss
-                # 真读约 15 秒/门，标签页会被导航走 —— 不暂停驱动会被它
-                # 重连循环打扰，最坏把正在刷的小节标成失败跳过（2026-11-14 审计）。
-                prev = discuss.pause_driver()
-                try:
+                # 真读约 15 秒/门，统一走浏览器租约锁（自动暂停/恢复驱动并防并发抢 tab）。
+                with LEASE.hold("grades"):
                     res = grades.all_courses(_cdp_port(), ids=None, max_age=0)
-                finally:
-                    if prev == "running":
-                        discuss.resume_control()
                 now = time.strftime("%Y-%m-%d %H:%M:%S")
                 grades_stat.snapshot_save(res, cached_at=now)
                 tasks = {}
@@ -2121,6 +2234,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 st["empty"] = False
                 st["reused"] = False
                 return self._json(st)
+            except LeaseBusyError as e:
+                return self._json({"ok": False, "msg": e.msg}, 409)
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/discuss/stop":
@@ -2159,14 +2274,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # 和 /hw/refresh 一样先暂停驱动：driver 会 follow 用户切过的标签页。
             # 只在原本 running 时才恢复，别把手动暂停的刷课偷偷放开。
             try:
-                import discuss
-                prev = discuss.pause_driver()
-                try:
+                with LEASE.hold("academic"):
                     r = _amod("academic").refresh_browser(_cdp_port())
-                finally:
-                    if prev == "running":
-                        discuss.resume_control()
                 return self._json(r)
+            except LeaseBusyError as e:
+                return self._json({"ok": False, "msg": e.msg}, 409)
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200], "courses": [],
                                    "errors": [{"msg": "刷新没成功（%s）" % str(e)[:60],
@@ -2223,15 +2335,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # 后台标签也带 #/课程号，容易被当成课页接管把页面翻走。
             # 只在原本 running 时才恢复，别把用户手动暂停的刷课偷偷放开。
             try:
-                import discuss
                 hw = _hw_mod()
-                prev = discuss.pause_driver()
-                try:
+                with LEASE.hold("hw"):
                     st = hw.sync(port=_cdp_port())
-                finally:
-                    if prev == "running":
-                        discuss.resume_control()
                 return self._json(st)
+            except LeaseBusyError as e:
+                return self._json({"ok": False, "msg": e.msg}, 409)
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
         if parsed.path == "/hw/deadlines":
@@ -2270,14 +2379,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = self._read_body()
             except ValueError as e:
                 return self._json({"ok": False, "msg": str(e)}, 400)
+            conflict = discuss_run_conflict_response()
+            if conflict:
+                return self._json(conflict[1], conflict[0])
             dry = bool(body.get("dry"))
             submit = bool(body.get("submit"))
             force = bool(body.get("force"))
             mode = str(body.get("mode") or "once")
-            if mode not in ("once", "to_full", "cycle"):
+            if mode not in ("once", "to_full", "cycle", "targeted"):
                 mode = "once"
             import discuss
             conf = discuss.load_conf()
+            targets = None
+            course_id = str(body.get("course_id") or "")
+            global_hint = str(body.get("global_hint") or "")
+            ignore_dup = bool(body.get("ignore_dup"))
+            if mode == "targeted":
+                if "submit" not in body:
+                    submit = bool(conf.get("auto_submit", False))
+                raw = body.get("targets")
+                if not isinstance(raw, list) or not raw:
+                    return self._json({"ok": False, "msg": "targets 不能为空"}, 400)
+                targets = []
+                for x in raw[:200]:
+                    if not isinstance(x, dict):
+                        continue
+                    h = str(x.get("href") or "").strip()
+                    if h:
+                        targets.append({"href": h, "hint": str(x.get("hint") or "")})
+                if not targets:
+                    return self._json({"ok": False, "msg": "targets 里没有有效 href"}, 400)
             order = str(body.get("order") or conf.get("cycle_order") or "asc")
             direction = str(body.get("direction") or conf.get("cycle_direction") or "new_first")
             if order not in ("asc", "desc"):
@@ -2298,7 +2429,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                           mode=mode, courses=courses,
                                           order=order, direction=direction,
                                           reuse_sec=reuse_sec,
-                                          loop=bool(body.get("loop"))))
+                                          loop=bool(body.get("loop")),
+                                          targets=targets, course_id=course_id,
+                                          global_hint=global_hint,
+                                          ignore_dup=ignore_dup))
         if parsed.path == "/discuss/config":
             # 只认这几个键，别的一律不进盘
             try:
@@ -2402,6 +2536,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": "写盘失败"}, 500)
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)}, 500)
+        if parsed.path == "/update/config":
+            try:
+                body = self._read_body()
+            except Exception as e:
+                self._drain()
+                return self._json({"ok": False, "msg": "请求体不是合法 JSON: %s" % e}, 400)
+            try:
+                import updater
+                ok, conf = updater.save_conf(
+                    repo=body.get("repo", ""),
+                    manifest_url=body.get("manifest_url", ""),
+                    mirror=body.get("mirror", ""),
+                )
+                return self._json({"ok": ok, "conf": conf,
+                                   "msg": "已保存更新源" if ok else "写盘失败"})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]}, 500)
+        if parsed.path == "/update/seen":
+            try:
+                body = self._read_body()
+            except Exception:
+                body = {}
+            try:
+                import updater
+                ok, ver = updater.mark_seen(body.get("version") if isinstance(body, dict) else None)
+                return self._json({"ok": ok, "seen_version": ver})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]}, 500)
         if parsed.path == "/risk/clear":
             """清空风控记录：risk.json 直接重置，驱动按 mtime 自动重读。"""
             try:

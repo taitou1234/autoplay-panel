@@ -159,10 +159,11 @@ def progress_write(d):
 _CLOSED_RE = re.compile(r"已关闭|已截止|禁止回复|已锁定|不可回复|仅可阅读")
 
 
-def topic_items(port, course_id, want=0, max_pages=15):
+def topic_items(port, course_id, want=0, max_pages=15, include_closed=False):
     """收集该课各个讨论区里可回的全量帖子（含作者、时间、板块）。
 
-    综合讨论 → 随堂讨论逐板块抓。带「已关闭」标记的帖子跳过。
+    综合讨论 → 随堂讨论逐板块抓。带「已关闭」标记的帖子默认跳过，
+    include_closed=True 时保留并写入 closed=True。
     2026-11-12：以前只抓综合讨论 —— 环境化学这类随堂讨论素材充足的课，
     差额大时素材直接断供；现在哪个板块有可回的帖子就用哪个。
 
@@ -173,6 +174,8 @@ def topic_items(port, course_id, want=0, max_pages=15):
 
     want：抓够这么多条就停止翻页（0 = 有多少抓多少）。
     max_pages：最多翻几页，防止死循环。
+    include_closed：True 时保留已关闭帖并写 closed=True，供定向勾选灰显；
+    默认 False 保持旧行为（直接丢弃）。
     """
     out, seen = [], set()
     for board_key, board_name in discuss.BOARDS:
@@ -232,10 +235,12 @@ def topic_items(port, course_id, want=0, max_pages=15):
             h = x.get("href") or ""
             if not h or h in seen:
                 continue
-            if _CLOSED_RE.search((x.get("txt") or "") + (x.get("title") or "")):
+            closed = bool(_CLOSED_RE.search((x.get("txt") or "") + (x.get("title") or "")))
+            if closed and not include_closed:
                 continue
             seen.add(h)
             x["board"] = board_name
+            x["closed"] = closed
             out.append(x)
         discuss.log("[循环] 课程%s %s：%d 条可回的帖子（累计 %d）"
                     % (course_id, board_name, len(out) - n0, len(out)))

@@ -84,3 +84,15 @@ python/
 程序/academic_overrides.json.*.tmp
 程序/platform_courses.json
 程序/platform_courses.json.*.tmp
+
+# ---- 更新配置、退出记录与本地打包产物 ----
+程序/update.json
+程序/update.json.*.tmp
+程序/退出记录.txt
+*.out
+dist/
+build/
+程序/dist/
+程序/build/
+dmg_stage/
+*.dmg

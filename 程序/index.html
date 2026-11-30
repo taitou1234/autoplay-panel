@@ -118,8 +118,11 @@ svg{display:block;flex:none}
 .nav-hd{flex:none;height:52px;display:flex;align-items:center;padding:0 8px;gap:8px}
 .brand{font-size:14px;font-weight:600}
 .ver{margin-left:auto;font-size:12px;color:var(--fg3);font-variant-numeric:tabular-nums;
-  border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+  border:1px solid var(--line);border-radius:6px;padding:1px 6px;cursor:pointer;
+  transition:border-color var(--t-1) var(--e-out),color var(--t-1) var(--e-out)}
+.ver:hover{color:var(--fg);border-color:var(--line-hover)}
 .ver.old{color:var(--warn);border-color:rgba(210,153,34,.4)}
+.ver.has-upd{color:var(--ok);border-color:rgba(63,185,80,.45);background:rgba(63,185,80,.08)}
 .icon-btn{width:26px;height:26px;border-radius:7px;display:inline-flex;align-items:center;
   justify-content:center;color:var(--fg2);flex:none;
   transition:background var(--t-1) var(--e-out),color var(--t-1) var(--e-out)}
@@ -879,6 +882,48 @@ html[data-theme="light"] #p-quiz{
 .dbox.empty{justify-content:center}
 .dbox-hint{font-size:12px;color:var(--fg3);padding:14px 4px;line-height:var(--lh-2)}
 .dbox-hint.err{color:var(--err)}
+/* 定向精准讨论：讨论面板内的可折叠区块，默认收起不挤压下方两栏，选课或点展开后再展示。 */
+.dtbox{flex:none;margin:0 0 12px;border:1px solid var(--line);border-radius:12px;
+  background:var(--card);padding:10px 13px 11px;display:flex;flex-direction:column;
+  gap:8px;min-width:0}
+.dtbox.folded{padding:9px 13px;gap:0}
+.dtbox.folded .dt-body{display:none}
+.dt-body{display:flex;flex-direction:column;gap:8px;min-width:0}
+.dt-hd{display:flex;align-items:center;gap:10px;min-width:0;font-size:12px;color:var(--fg3)}
+.dt-hd b{font-size:13px;font-weight:500;color:var(--fg)}
+.dt-hd .r{margin-left:auto;display:flex;align-items:center;gap:8px}
+.dt-hd select{max-width:150px}
+.dt-list{max-height:240px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;
+  padding-right:4px;scrollbar-gutter:stable;overscroll-behavior:contain}
+.dt-row{border:1px solid var(--line);border-radius:8px;background:var(--card2);
+  padding:7px 9px;display:flex;flex-direction:column;gap:5px;min-width:0}
+.dt-row.on{border-color:rgba(47,129,247,.45)}
+.dt-row.closed{opacity:.55}
+.dt-main{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.dt-main input[type=checkbox]{margin:2px 0 0;flex:none}
+.dt-title{flex:1;min-width:0;font-size:12px;color:var(--fg);overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;cursor:help}
+.dt-meta{font-size:12px;color:var(--fg3);flex:none;font-variant-numeric:tabular-nums}
+.dt-badge{font-size:12px;flex:none;max-width:190px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;color:var(--fg3)}
+.dt-badge.ok{color:var(--ok)}
+.dt-badge.warn{color:var(--warn)}
+.dt-badge.err{color:var(--err)}
+.dt-hint{width:100%;box-sizing:border-box;background:var(--row);border:1px solid var(--line2);
+  border-radius:6px;padding:6px 8px;color:var(--fg);font-size:12px;font-family:inherit;
+  outline:none}
+.dt-hint:focus{border-color:var(--info)}
+.dt-hint::placeholder{color:var(--fg3)}
+.dt-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--fg3)}
+.dt-foot input[type=text]{flex:1;min-width:180px;box-sizing:border-box;background:var(--row);
+  border:1px solid var(--line2);border-radius:6px;padding:6px 8px;color:var(--fg);
+  font-size:12px;font-family:inherit;outline:none}
+.dt-foot input[type=text]:focus{border-color:var(--info)}
+.dt-foot input[type=text]::placeholder{color:var(--fg3)}
+.dt-msg{font-size:12px;min-height:16px;color:var(--fg3)}
+.dt-msg.ok{color:var(--ok)}
+.dt-msg.warn{color:var(--warn)}
+.dt-msg.err{color:var(--err)}
 /* ---------- 成绩统计：平台 → 课程 → 考核项 ---------- */
 .gsum{display:flex;align-items:baseline;gap:28px;flex-wrap:wrap}
 .gsum .cell{min-width:104px}
@@ -1346,7 +1391,7 @@ body.setting-page #fdbgFab{display:none}
   <aside class="nav">
     <div class="nav-hd">
       <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.30.2</span>
+      <span class="ver" id="verTag" title="版本">v1.30.3</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -1543,6 +1588,41 @@ body.setting-page #fdbgFab{display:none}
         <div class="focus-acts">
           <button class="qbtn qbtn-main dpGo" id="dsCycle" type="button">开始自动发表</button>
           <button class="qbtn qbtn-stop" id="dsStop" type="button" hidden>停止</button>
+        </div>
+      </div>
+
+      <!-- 定向精准讨论：默认收起不挡下方两栏，选课或点展开后可抓列表 → 勾选 → 执行 -->
+      <div class="dtbox folded" id="dtBox">
+        <div class="dt-hd">
+          <b>定向精准讨论</b>
+          <span id="dtProgress">选定一门课后可按话题单独作答</span>
+          <span class="r">
+            <label>板块
+              <select id="dtBoard" title="只拉取这一个板块的话题">
+                <option value="com">综合讨论</option>
+                <option value="seminar">随堂讨论</option>
+              </select>
+            </label>
+            <button class="qmini" id="dtPull" type="button">拉取话题</button>
+            <button class="link" id="dtToggle" type="button" aria-expanded="false">展开</button>
+          </span>
+        </div>
+        <div class="dt-body" id="dtBody">
+          <div class="dt-foot">
+            <input id="dtFilter" type="text" placeholder="按标题/作者过滤">
+            <button class="link" id="dtClear" type="button">清空勾选</button>
+            <span id="dtCount">已选 0 条</span>
+          </div>
+          <div class="dt-list" id="dtList">
+            <div class="dbox-hint">先在上面选一门课，再拉取话题。已关闭的帖会灰显且不可勾选。</div>
+          </div>
+          <div class="dt-foot">
+            <input id="dtHint" type="text" placeholder="全局补充要求（可选）">
+            <label title="勾选则填完直接点发表；不勾则只填进输入框停手等你检查"><input id="dtSubmit" type="checkbox"> 填完直接发表</label>
+            <label><input id="dtIgnore" type="checkbox"> 允许重发已回帖</label>
+            <button class="qbtn" id="dtRun" type="button">定向执行（已选 0 条）</button>
+          </div>
+          <div class="dt-msg" id="dtMsg" aria-live="polite"></div>
         </div>
       </div>
 
@@ -1995,6 +2075,51 @@ body.setting-page #fdbgFab{display:none}
     <div class="nfoot">
       <span class="nstat" id="sStat"></span>
       <button class="cta" id="sSave">保存并生效</button>
+    </div>
+  </div>
+</div>
+
+<!-- 线上更新检查弹窗（点侧栏版本号打开；只检查与直链下载，绝不原地覆盖变砖） -->
+<div id="updDlg" class="dlg" hidden>
+  <div class="dlg-scrim" id="updScrim"></div>
+  <div class="dlg-box" role="dialog" aria-modal="true" aria-labelledby="updTitle">
+    <div class="dlg-head">
+      <b id="updTitle">版本与线上更新</b>
+      <button class="icon-btn" id="updX" title="关掉" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <p class="dlg-desc" id="updState">正在检查…</p>
+    <pre class="qpreview" id="updNotes" hidden></pre>
+    <div style="display:flex;flex-direction:column;gap:7px;padding-top:4px;border-top:1px solid var(--line)">
+      <span class="sm dim2">更新源配置（GitHub 仓库如 <code>owner/autoplay-panel</code>，填一次以后自动查）</span>
+      <input class="nin" id="updRepo" placeholder="GitHub 仓库：例如 yourname/autoplay-panel" autocomplete="off" spellcheck="false">
+      <input class="nin" id="updMirror" placeholder="可选国内加速镜像前缀（留空直连 GitHub）" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="dlg-foot">
+      <button class="btn-ghost" id="updShowNotes" type="button">本版更新公告</button>
+      <button class="btn-ghost" id="updSave" type="button">保存更新源</button>
+      <button class="btn-ghost" id="updRecheck" type="button">重新检查</button>
+      <a class="btn-main" id="updDown" href="#" target="_blank" rel="noopener" hidden style="display:inline-flex;align-items:center;text-decoration:none">下载新版</a>
+    </div>
+  </div>
+</div>
+
+<!-- 版本更新公告弹窗（升级后首次打开自动弹一次，也可从版本号弹窗随时重看） -->
+<div id="whatsNewDlg" class="dlg" hidden>
+  <div class="dlg-scrim" id="wnScrim"></div>
+  <div class="dlg-box" role="dialog" aria-modal="true" aria-labelledby="wnTitle">
+    <div class="dlg-head">
+      <b id="wnTitle">更新公告</b>
+      <button class="icon-btn" id="wnX" title="关掉" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <p class="dlg-desc" id="wnSub"></p>
+    <ul id="wnList" style="margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:8px;max-height:260px;overflow-y:auto;font-size:13px;line-height:1.6;color:var(--fg1)"></ul>
+    <div class="dlg-foot">
+      <button class="btn-ghost" id="wnCheckUpd" type="button">检查线上更新</button>
+      <button class="btn-main" id="wnOk" type="button">知道了</button>
     </div>
   </div>
 </div>
@@ -5092,6 +5217,21 @@ async function openQuizItem(name, btn){
         cSel = $id('dsCourse'), rHd = $id('dsRunHd'),
         rBtn = $id('dsRuns2'), rBox = $id('dsRunBox'), rMeta = $id('dsRunsMeta'),
         ordSel = $id('dsOrder'), dirSel = $id('dsDirection');
+  /* 定向精准讨论：默认折叠，复用上面的课程下拉，自带独立的「填完直接发表」勾选 */
+  const dtBox = $id('dtBox'), dtBoard = $id('dtBoard'), dtPull = $id('dtPull'),
+        dtToggle = $id('dtToggle'), dtList = $id('dtList'), dtFilter = $id('dtFilter'),
+        dtCount = $id('dtCount'), dtClear = $id('dtClear'), dtHint = $id('dtHint'),
+        dtIgnore = $id('dtIgnore'), dtSubmit = $id('dtSubmit'), dtRun = $id('dtRun'),
+        dtMsg = $id('dtMsg'), dtProgress = $id('dtProgress');
+  const dtSetOpen = (open)=>{
+    if (!dtBox) return;
+    dtBox.classList.toggle('folded', !open);
+    if (dtToggle){
+      dtToggle.textContent = open ? '收起' : '展开';
+      dtToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+  };
+  if (dtToggle) dtToggle.onclick = ()=> dtSetOpen(dtBox.classList.contains('folded'));
   if (!cycleBtn || !runBtn) return;
 
   let auto = false, busy = false, srvBusy = false, prevSrv = false;
@@ -5100,6 +5240,9 @@ async function openQuizItem(name, btn){
   let gradeTs = '';        // 这份成绩抓到的时间串
   let gradeAge = null;     // 多少秒前抓的
   let courseSig = '';      // 各课列表的重绘签名，避免每 2 秒重建一次 DOM
+  /* 定向精准讨论的本地状态：话题列表只从 /discuss/topics 来，勾选不落盘 */
+  let topicRows = [], picked = new Set(), dtHints = {};
+  let targetedSnap = null, targetedSig = '', dtBusy = false;
 
   /* ---------- 选课（2026-11-16） ----------
      courseSel='' = 全部课程，行为和以前完全一样。
@@ -5338,6 +5481,14 @@ async function openQuizItem(name, btn){
     courseSig = '';
     if (gBox) gBox.scrollTop = 0;
     if (rBox) rBox.scrollTop = 0;
+    /* 切课后清空上一门课拉取的定向话题，防止把 A 课的 href 带到 B 课去执行 */
+    if (topicRows.length || picked.size){
+      topicRows = []; picked.clear(); dtHints = {};
+      targetedSnap = null; targetedSig = '';
+      if (dtProgress) dtProgress.textContent = '';
+      if (typeof dtRenderTopics === 'function') dtRenderTopics();
+      if (typeof dtSetMsg === 'function') dtSetMsg('');
+    }
     renderCourseSelect(mergedRows());
     syncCourseUi();
     renderCourses();
@@ -5701,6 +5852,166 @@ async function openQuizItem(name, btn){
       dumpBtn.disabled = false;
     }
   };
+  /* ---------- 定向精准讨论：列表 / 勾选 / 逐条状态 ---------- */
+  const dtSetMsg = (text, cls)=>{
+    if (!dtMsg) return;
+    dtMsg.textContent = text || '';
+    dtMsg.className = 'dt-msg' + (cls ? ' ' + cls : '');
+  };
+  const dtSetBusy = (on)=>{
+    dtBusy = !!on;
+    if (dtPull) dtPull.disabled = dtBusy;
+    if (dtRun) dtRun.disabled = dtBusy || picked.size === 0;
+  };
+  const dtSyncTargets = ()=>{
+    const n = picked.size;
+    if (dtCount) dtCount.textContent = '已选 ' + n + ' 条';
+    if (dtRun) dtRun.textContent = '定向执行（已选 ' + n + ' 条）';
+    if (dtRun) dtRun.disabled = dtBusy || n === 0;
+  };
+  const dtSaveHints = ()=>{
+    if (!dtList) return;
+    dtList.querySelectorAll('.dt-hint[data-href]').forEach((inp)=>{
+      dtHints[inp.dataset.href] = inp.value || '';
+    });
+  };
+  const dtBadgeFor = (x)=>{
+    const h = x.href || '';
+    const rec = ((targetedSnap && targetedSnap.results) || [])
+      .find((r)=>r && r.href === h);
+    if (rec){
+      if (rec.status === 'running') return {t:'执行中', c:'ok'};
+      /* 必须先判 filled 再判 status==='ok'：半自动填框返回 {status:'ok', stage:'filled'}，
+         否则会被误显示成「已提交」 */
+      if (rec.stage === 'filled') return {t:'已填框（未发表）', c:'warn'};
+      if (rec.status === 'ok' || rec.stage === 'submitted') return {t:'已提交', c:'ok'};
+      if (rec.status === 'skipped_dup') return {t:'已跳过：' + (rec.reason || '重复'), c:'warn'};
+      if (rec.status === 'error' || rec.status === 'stopped' ||
+          rec.status === 'stopped_spam') return {t:'失败：' + (rec.reason || ''), c:'err'};
+    }
+    return x.closed ? {t:'已关闭', c:''} : {t:'未执行', c:''};
+  };
+  const dtRenderTopics = ()=>{
+    if (!dtList) return;
+    dtSaveHints();
+    const kw = ((dtFilter && dtFilter.value) || '').trim().toLowerCase();
+    const rows = topicRows.filter((x)=>!kw ||
+      ((x.title || '').toLowerCase().indexOf(kw) >= 0) ||
+      ((x.author || '').toLowerCase().indexOf(kw) >= 0));
+    dtList.innerHTML = '';
+    if (!rows.length){
+      dtList.appendChild(el('div', 'dbox-hint',
+        topicRows.length ? '没有匹配的话题，换个关键词试试。'
+        : '还没拉取话题。先在上面选一门课，再点「拉取话题」。'));
+      dtSyncTargets();
+      return;
+    }
+    rows.forEach((x)=>{
+      const h = x.href || '';
+      const row = el('div', 'dt-row' + (x.closed ? ' closed' : '') +
+                            (picked.has(h) ? ' on' : ''));
+      const main = el('div', 'dt-main');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = picked.has(h);
+      cb.disabled = !!x.closed;
+      cb.onchange = ()=>{
+        if (cb.checked) picked.add(h); else picked.delete(h);
+        dtRenderTopics();
+      };
+      const title = el('span', 'dt-title', x.title || '(无标题)');
+      title.title = x.txt || '';
+      const meta = el('span', 'dt-meta',
+        ((x.author || '') + ' ' + (x.time || '')).trim().slice(0, 40));
+      const badgeInfo = dtBadgeFor(x);
+      const badge = el('span', 'dt-badge' + (badgeInfo.c ? ' ' + badgeInfo.c : ''),
+                       badgeInfo.t);
+      badge.title = badgeInfo.t;
+      main.appendChild(cb); main.appendChild(title);
+      main.appendChild(meta); main.appendChild(badge);
+      row.appendChild(main);
+      if (picked.has(h) && !x.closed){
+        const inp = document.createElement('input');
+        inp.className = 'dt-hint';
+        inp.type = 'text';
+        inp.dataset.href = h;
+        inp.placeholder = '单条补充要求，留空则用全局要求';
+        inp.value = dtHints[h] || '';
+        row.appendChild(inp);
+      }
+      dtList.appendChild(row);
+    });
+    dtSyncTargets();
+  };
+  const pullTopics = async ()=>{
+    if (dtBusy) return;
+    dtSetOpen(true);
+    if (!cSel || !cSel.value){
+      dtSetMsg('先在上面选一门课，再拉取话题', 'warn');
+      return;
+    }
+    dtSetBusy(true);
+    dtSetMsg('拉取话题中…', 'warn');
+    try{
+      const q = '/discuss/topics?course_id=' + encodeURIComponent(cSel.value) +
+                '&board=' + encodeURIComponent((dtBoard && dtBoard.value) || 'com') +
+                '&max_pages=3';
+      const r = await fetchT(q, null, 45000).then((x)=>x.json());
+      if (!r.ok){ dtSetMsg(r.msg || r.error || '拉取失败', 'err'); return; }
+      topicRows = r.items || [];
+      picked.clear(); dtHints = {}; targetedSnap = null; targetedSig = '';
+      dtRenderTopics();
+      dtSetMsg('拉到 ' + topicRows.length + ' 条话题', 'ok');
+    }catch(e){
+      dtSetMsg(errText(e), 'err');
+    }finally{
+      dtSetBusy(false);
+    }
+  };
+  const runTargeted = async ()=>{
+    if (dtBusy || !picked.size) return;
+    dtSaveHints();
+    const targets = topicRows.filter((x)=>picked.has(x.href) && !x.closed)
+      .map((x)=>({href:x.href, hint:dtHints[x.href] || ''}));
+    if (!targets.length){ dtSetMsg('没有可执行的勾选话题', 'warn'); return; }
+    dtSetBusy(true);
+    dtSetMsg('定向执行中…', 'warn');
+    try{
+      const r = await fetchT('/discuss/run', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({mode:'targeted',
+          course_id: (cSel && cSel.value) || '',
+          targets: targets,
+          global_hint: (dtHint && dtHint.value) || '',
+          submit: !!(dtSubmit && dtSubmit.checked),
+          ignore_dup: !!(dtIgnore && dtIgnore.checked)})
+      }, 8000).then((x)=>x.json());
+      dtSetMsg(r.msg || (r.ok ? '已开始' : '没能开始'), r.ok ? 'warn' : 'err');
+      if (!r.ok) dtSetBusy(false);
+    }catch(e){
+      dtSetMsg(errText(e), 'err');
+      dtSetBusy(false);
+    }
+    /* 成功启动后不立即解禁，交给 tick 读 /discuss/state 里的 busy 决定，避免抢跑第二轮 */
+  };
+  const applyTargeted = (snap)=>{
+    if (!snap) return;
+    targetedSnap = snap;
+    if (dtProgress){
+      dtProgress.textContent = snap.total ? ('执行 ' + (snap.index || 0) +
+                                             '/' + snap.total) : '';
+    }
+    const sig = JSON.stringify(snap);
+    if (sig !== targetedSig){ targetedSig = sig; dtRenderTopics(); }
+  };
+  if (dtPull) dtPull.onclick = pullTopics;
+  if (dtRun) dtRun.onclick = runTargeted;
+  if (dtClear) dtClear.onclick = ()=>{
+    picked.clear(); dtHints = {}; dtRenderTopics();
+  };
+  if (dtFilter) dtFilter.oninput = dtRenderTopics;
+  dtRenderTopics();
+
   gBtn.onclick = ()=>loadGrades(0);
   rBtn.onclick = ()=>loadRuns();
 
@@ -5725,6 +6036,12 @@ async function openQuizItem(name, btn){
         renderCourses();
       }
       setRun(s.busy);
+      /* 定向讨论：拉取话题和真正执行共用同一把后端锁，前端一起禁按钮；
+         逐条结果由 /discuss/state 的 targeted 快照驱动，不另开轮询。 */
+      if (dtBox){
+        dtSetBusy(!!(s.busy || s.fetching));
+        if (s.targeted) applyTargeted(s.targeted);
+      }
       /* 只把「在不在发帖」交给状态卡；卡片和小窗都由 renderHero / pipTick 统一画，
          这里不直接改 DOM —— 以前两处抢同一块，谁后跑谁赢，会闪（2026-11-14） */
       window.DISC_STATE = {busy: !!s.busy, phase: s.phase || '', msg: s.msg || ''};
@@ -6198,7 +6515,7 @@ setTimeout(loadSett, 1000);
 
 /* 版本号：界面写死一个，后端能报就读回来比一下。
    对不上 = 后端进程还是旧的（改了 serve.py 没重启），直接标橙，别让人猜。 */
-const VER = '1.30.2';
+const VER = '1.30.3';
 async function loadVersion(){
   const el = $('#verTag');
   if (!el) return;
@@ -6223,6 +6540,153 @@ async function loadVersion(){
   }
 }
 setTimeout(loadVersion, 1000);
+
+/* ---------- 线上更新检查（路线 A：检查 + 弹窗直链下载） ---------- */
+let _updLast = null;
+function renderUpdateInfo(d){
+  _updLast = d || null;
+  const tag = $('#verTag'), st = $('#updState'), notes = $('#updNotes'),
+        down = $('#updDown'), repoIn = $('#updRepo'), mirIn = $('#updMirror');
+  if (repoIn && d && typeof d.repo === 'string' && !repoIn.matches(':focus')) repoIn.value = d.repo;
+  if (mirIn && d && typeof d.mirror === 'string' && !mirIn.matches(':focus')) mirIn.value = d.mirror;
+  if (!d) return;
+  if (tag && d.ok && d.has_update){
+    tag.classList.add('has-upd');
+    tag.textContent = 'v' + VER + ' · 新版';
+    tag.title = '发现新版本 v' + d.latest + '，点开查看更新日志并下载';
+  } else if (tag && !tag.classList.contains('old')){
+    tag.classList.remove('has-upd');
+    tag.textContent = 'v' + VER;
+  }
+  if (st){
+    st.textContent = d.msg || ('当前版本 v' + VER);
+    st.style.color = d.has_update ? 'var(--ok)' : (d.ok ? 'var(--fg2)' : 'var(--warn)');
+  }
+  if (notes){
+    if (d.notes){ notes.textContent = (d.title ? d.title + (d.published_at ? ' · ' + d.published_at : '') + '\n\n' : '') + d.notes; notes.hidden = false; }
+    else { notes.textContent = ''; notes.hidden = true; }
+  }
+  if (down){
+    if (d.has_update && d.download_url){
+      down.href = d.download_url;
+      down.textContent = d.asset_name ? ('下载 ' + d.asset_name) : ('下载 v' + d.latest);
+      down.hidden = false;
+    } else {
+      down.hidden = true;
+    }
+  }
+}
+async function checkOnlineUpdate(force){
+  try{
+    const r = await fetch('/update/check' + (force ? '?force=1&' : '?') + 't=' + Date.now(), {cache:'no-store'});
+    if (!r.ok) return null;
+    const d = await r.json();
+    renderUpdateInfo(d);
+    return d;
+  }catch(e){ return null; }
+}
+function openUpdateDlg(){
+  const dlg = $('#updDlg'); if (!dlg) return;
+  dlg.hidden = false;
+  if (_updLast) renderUpdateInfo(_updLast);
+  else { const st = $('#updState'); if (st) st.textContent = '正在检查…'; }
+  checkOnlineUpdate(false);
+}
+function closeUpdateDlg(){ const dlg = $('#updDlg'); if (dlg) dlg.hidden = true; }
+(function bindUpdateDlg(){
+  const tag = $('#verTag'), x = $('#updX'), scrim = $('#updScrim'),
+        recheck = $('#updRecheck'), save = $('#updSave');
+  if (tag) tag.onclick = openUpdateDlg;
+  if (x) x.onclick = closeUpdateDlg;
+  if (scrim) scrim.onclick = closeUpdateDlg;
+  if (recheck) recheck.onclick = async ()=>{
+    recheck.disabled = true;
+    const st = $('#updState'); if (st) st.textContent = '正在联网检查…';
+    await checkOnlineUpdate(true);
+    recheck.disabled = false;
+  };
+  if (save) save.onclick = async ()=>{
+    save.disabled = true;
+    try{
+      const r = await fetch('/update/config', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({repo: ($('#updRepo').value || '').trim(),
+                              mirror: ($('#updMirror').value || '').trim()})
+      }).then(x=>x.json());
+      toast(r.msg || (r.ok ? '已保存更新源' : '保存失败'));
+      if (r.ok) await checkOnlineUpdate(true);
+    }catch(e){ toast('保存更新源失败'); }
+    finally{ save.disabled = false; }
+  };
+  document.addEventListener('keydown', e=>{
+    if (e.key === 'Escape' && $('#updDlg') && !$('#updDlg').hidden) closeUpdateDlg();
+  });
+})();
+
+/* ---------- 版本更新公告（每次升级首次打开自动弹一次） ---------- */
+let _wnData = null;
+function renderWhatsNew(d){
+  _wnData = d || null;
+  const cur = (d && d.current) || null;
+  const title = $('#wnTitle'), sub = $('#wnSub'), list = $('#wnList');
+  if (title) title.textContent = '更新公告 · v' + ((cur && cur.version) || (d && d.version) || VER);
+  if (sub) sub.textContent = (cur && cur.date) ? ('更新日期：' + cur.date) : '本次版本主要更新内容如下：';
+  if (list){
+    list.innerHTML = '';
+    const items = (cur && Array.isArray(cur.items) && cur.items.length) ? cur.items : ['本次为常规优化与问题修复'];
+    items.forEach(txt=>{
+      const li = document.createElement('li');
+      li.textContent = txt;
+      list.appendChild(li);
+    });
+  }
+}
+async function loadWhatsNew(autoOpen){
+  try{
+    const r = await fetch('/update/notes?t=' + Date.now(), {cache:'no-store'});
+    if (!r.ok) return null;
+    const d = await r.json();
+    if (!d || !d.ok) return null;
+    renderWhatsNew(d);
+    let localSeen = '';
+    try{ localSeen = localStorage.getItem('autoplay_seen_ver') || ''; }catch(e){}
+    if (autoOpen && d.is_new && localSeen !== d.version){
+      const dlg = $('#whatsNewDlg');
+      if (dlg) dlg.hidden = false;
+    }
+    return d;
+  }catch(e){ return null; }
+}
+function openWhatsNew(){
+  const dlg = $('#whatsNewDlg'); if (!dlg) return;
+  if (_wnData) renderWhatsNew(_wnData);
+  dlg.hidden = false;
+  loadWhatsNew(false);
+}
+function closeWhatsNew(markSeen){
+  const dlg = $('#whatsNewDlg'); if (dlg) dlg.hidden = true;
+  if (!markSeen) return;
+  const ver = (_wnData && _wnData.version) || VER;
+  try{ localStorage.setItem('autoplay_seen_ver', ver); }catch(e){}
+  fetch('/update/seen', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({version: ver})
+  }).catch(()=>{});
+}
+(function bindWhatsNew(){
+  const ok = $('#wnOk'), x = $('#wnX'), scrim = $('#wnScrim'),
+        chk = $('#wnCheckUpd'), showBtn = $('#updShowNotes');
+  if (ok) ok.onclick = ()=>closeWhatsNew(true);
+  if (x) x.onclick = ()=>closeWhatsNew(true);
+  if (scrim) scrim.onclick = ()=>closeWhatsNew(true);
+  if (chk) chk.onclick = ()=>{ closeWhatsNew(true); openUpdateDlg(); };
+  if (showBtn) showBtn.onclick = ()=>{ closeUpdateDlg(); openWhatsNew(); };
+  document.addEventListener('keydown', e=>{
+    if (e.key === 'Escape' && $('#whatsNewDlg') && !$('#whatsNewDlg').hidden) closeWhatsNew(true);
+  });
+})();
+setTimeout(()=>checkOnlineUpdate(false), 3500);
+setTimeout(()=>{ if (MODE === 'live') loadWhatsNew(true); }, 1200);
 /* 调试/截图用：地址后面加 ?ntf=1 直接弹出通知设置 */
 if (location.search.indexOf('ntf=1') >= 0) setTimeout(openNotify, 1200);
 
@@ -7528,7 +7992,7 @@ setTimeout(()=>{
     if (window.outerWidth >= W - 40 && window.outerHeight >= H - 40) return;
     fetch('/fit-window?w=' + W + '&h=' + H, {cache:'no-store'})
       .then(r => r.json())
-      .then(d => { if (d && d.changed) console.log('[窗口] ' + d.msg); })
+      .then(d => { if (d && d.changed && window.FLOG) window.FLOG.push('state', '[窗口] ' + d.msg); })
       .catch(()=>{});
   }catch(e){}
 }, 1000);

@@ -35,7 +35,7 @@ body{font:13px/1.6 -apple-system,monospace;margin:0;padding:12px}
  * 只依赖语义特征：textarea / contenteditable / .ds-markdown / aria-label。
  */
 (function () {
-  if (window.__UCDS && window.__UCDS.version === "2.0") return;
+  if (window.__UCDS && window.__UCDS.version === "2.1") return;
 
   function vis(e) {
     if (!e) return false;
@@ -187,7 +187,17 @@ body{font:13px/1.6 -apple-system,monospace;margin:0;padding:12px}
       var s = (b.getAttribute("aria-label") || "") + " " + (b.getAttribute("title") || "");
       return vis(b) && /停止生成|停止输出|stop generating/i.test(s);
     })) return true;
-    return all("[class*='loading'],[class*='typing'],[class*='blink']").some(vis);
+    /* 2026-11-12 晚：原来是在整个 document 里找 loading/typing/blink。
+       虚拟列表里历史消息的光标/骨架元素也会命中，于是「永远在生成」，
+       Python 侧只能干等 150 秒超时（日志：超时，只拿到 362 字）。
+       收紧到「最后一条消息」的内部 —— 那才是这一轮真正在写的东西。 */
+    var a = answers();
+    var last = a.length ? a[a.length - 1] : null;
+    var scope = document.body;
+    try {
+      if (last) scope = last.closest("[class*='message']") || last.parentElement || last;
+    } catch (e) {}
+    return all("[class*='loading'],[class*='typing'],[class*='blink']", scope).some(vis);
   }
 
   /* 操作条（复制 / 重新生成 / 点赞）只在生成结束后渲染 —— 比「文本没变」更早
@@ -339,7 +349,7 @@ body{font:13px/1.6 -apple-system,monospace;margin:0;padding:12px}
   }
 
   window.__UCDS = {
-    version: "2.0", inputEl: inputEl, setText: setText, send: send, sendBtn: sendBtn,
+    version: "2.1", inputEl: inputEl, setText: setText, send: send, sendBtn: sendBtn,
     answers: answers, sig: sig, mark: mark, read: read, extract: extract,
     last: last, streaming: streaming, opsBar: opsBar, risk: risk, dump: dump
   };
@@ -397,7 +407,7 @@ document.getElementById("think").addEventListener("click", function () { window.
 
 function run() {
   var D = window.__UCDS;
-  check("discuss_ds 已加载（v2）", !!D && typeof D.read === "function" && D.version === "2.0",
+  check("discuss_ds 已加载（v2）", !!D && typeof D.read === "function" && D.version === "2.1",
         D && D.version);
 
   var el = D.inputEl();

@@ -1387,7 +1387,7 @@ def should_resume(prev, stage):
 
 def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_driver=True,
              meta=None, log_run=True, reset_stop=True, course_key="", course_name="",
-             pace=False):
+             pace=False, extra_hint: str = ""):
     """跑一轮：查重 → 抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。
 
     manage_driver=False 用于批量模式（run_all）：外层整批只暂停/恢复一次，
@@ -1396,6 +1396,7 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
     都把用户刚点的「停止」抹掉（discuss_cycle 的整批停止靠这个才生效）。
     pace=True 用于批量模式：提交前把和上条帖子的间隔拉到自然值（每小时
     ds_hourly 条摊开），单条手动跑不等。
+    extra_hint 非空时追加到 prompt 末尾，不改变旧调用方的 prompt。
     """
     port = cdp_port()
     submit = conf["auto_submit"] if submit is None else submit
@@ -1466,6 +1467,10 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
         # 误判成「这帖打不开/不能回」——2026-11-12 就是这么把整门课的素材判死的。
         out.update(stage="ask")
         prompt = str(conf["prompt"]).replace("{q}", qtext)
+        # 定向讨论的补充要求（由 discuss_targeted 传入）。空字符串时完全不改原
+        # prompt，保证旧路径 100% 向后兼容。
+        if extra_hint and str(extra_hint).strip():
+            prompt += "\n\n【补充回答要求】\n" + str(extra_hint).strip()
         try:
             ans = clean_answer(ds_ask(port, prompt, conf,
                                       course_key=course_key, course_name=course_name))
