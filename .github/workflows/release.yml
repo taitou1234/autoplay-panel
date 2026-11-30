@@ -31,7 +31,7 @@ jobs:
           path: 挂机助手-*-win-x64.zip
 
   build-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

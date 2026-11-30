@@ -12,7 +12,6 @@ a = Analysis(
         ('quiz_core.js', '.'),
         ('discuss_core.js', '.'),
         ('discuss_ds.js', '.'),
-        ('course_names.json', '.'),
         ('../CHANGELOG.md', '.'),
         ('fonts', 'fonts'),
     ],
