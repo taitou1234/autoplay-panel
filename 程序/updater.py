@@ -13,6 +13,7 @@ import json
 import os
 import platform
 import re
+import ssl
 import sys
 import threading
 import time
@@ -85,6 +86,8 @@ def load_conf():
         d["manifest_url"] = env_url
     if env_mir:
         d["mirror"] = env_mir
+    if not d["repo"] and not d["manifest_url"] and DEFAULT_REPO:
+        d["repo"] = DEFAULT_REPO
     return d
 
 
@@ -200,6 +203,26 @@ def pick_asset(assets, is_mac=None, is_win=None, arch=None):
     return best
 
 
+def _ssl_context():
+    """构造带 CA 根证书的 SSL 上下文（兼容 macOS 缺少默认 cafile 的环境）。"""
+    ctx = ssl.create_default_context()
+    if not ssl.get_default_verify_paths().cafile:
+        try:
+            import certifi
+            ctx.load_verify_locations(certifi.where())
+            return ctx
+        except Exception:
+            pass
+        for ca in ("/etc/ssl/cert.pem", "/usr/local/etc/openssl/cert.pem", "/opt/homebrew/etc/openssl@3/cert.pem"):
+            if os.path.isfile(ca):
+                try:
+                    ctx.load_verify_locations(ca)
+                    return ctx
+                except Exception:
+                    pass
+    return ctx
+
+
 def _http_get_json(url, timeout=8):
     req = urllib.request.Request(
         url,
@@ -208,7 +231,7 @@ def _http_get_json(url, timeout=8):
             "User-Agent": "autoplay-panel/%s" % CURRENT_VERSION,
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
         raw = resp.read().decode("utf-8", "replace")
     return json.loads(raw or "{}")
 
