@@ -59,7 +59,8 @@ LEGACY_DATA_FILES = (
     "tasks.json", "courses.json", "course_names.json", "course_names_auto.json",
     "course_progress.json", "uooc_progress.json", "hw_deadlines.json",
     "grades_hist.json", "grades_snapshot.json", "grades_platforms.json",
-    "mail_items.json", "academic_overrides.json", "risk.json",
+    "mail_items.json", "academic_overrides.json", "platform_courses.json",
+    "risk.json", "update.json",
     "discuss.json", "discuss_convs.json", "discuss_history.json",
     "discuss_progress.json", "discuss_rate.json", "discuss_runs.jsonl",
     "discuss_state.json",
@@ -272,6 +273,96 @@ def alert_dialog(title, msg):
 
     t = threading.Thread(target=_mac_show if IS_MAC else _win_show, daemon=True)
     t.start()
+
+
+def show_error_dialog(title, msg, action_label=None, action_url=None):
+    """阻塞式原生图形提示弹窗（无黑框打包版用于向用户报告致命启动问题）。
+
+    Windows 走 Win32 MessageBoxW（不闪黑框、秒弹）；macOS 走 osascript display dialog。
+    若提供 action_label + action_url，用户点击确认按钮会自动用系统默认浏览器打开该链接。
+    """
+    title_s = str(title or APP_LABEL)[:80]
+    msg_s = str(msg or "")[:600]
+    try:
+        if IS_WIN:
+            import ctypes
+            if action_label and action_url:
+                # MB_YESNO (0x04) | MB_ICONWARNING (0x30) | MB_TOPMOST (0x40000)
+                full = msg_s + "\n\n是否立即「%s」？" % action_label
+                ret = ctypes.windll.user32.MessageBoxW(
+                    0, full, title_s, 0x04 | 0x30 | 0x40000
+                )
+                if ret == 6:  # IDYES
+                    try:
+                        os.startfile(action_url)  # noqa: S606
+                    except Exception:
+                        pass
+            else:
+                # MB_OK (0x00) | MB_ICONWARNING (0x30) | MB_TOPMOST (0x40000)
+                ctypes.windll.user32.MessageBoxW(
+                    0, msg_s, title_s, 0x00 | 0x30 | 0x40000
+                )
+            return True
+        if IS_MAC:
+            def _esc(s):
+                s = str(s).replace("\\", "\\\\").replace('"', '\\"')
+                return "\\n".join(s.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
+            if action_label and action_url:
+                btn_act = _esc(action_label)
+                script = (
+                    'set r to button returned of (display dialog "%s" '
+                    'with title "%s" with icon caution '
+                    'buttons {"关闭", "%s"} default button "%s")'
+                    % (_esc(msg_s), _esc(title_s), btn_act, btn_act)
+                )
+                p = subprocess.run(["osascript", "-e", script],
+                                   capture_output=True, text=True, timeout=180)
+                if (p.stdout or "").strip() == action_label:
+                    subprocess.run(["open", action_url],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                script = (
+                    'display dialog "%s" with title "%s" with icon caution '
+                    'buttons {"知道了"} default button "知道了"'
+                    % (_esc(msg_s), _esc(title_s))
+                )
+                subprocess.run(["osascript", "-e", script],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def open_folder(path):
+    """在系统文件管理器（资源管理器 / Finder）中打开指定目录。"""
+    if not path:
+        return False
+    try:
+        os.makedirs(path, exist_ok=True)
+        if IS_WIN:
+            os.startfile(path)  # noqa: S606
+        elif IS_MAC:
+            subprocess.run(["open", path],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.run(["xdg-open", path],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
+
+
+def focus_browser(exe=None):
+    """尽量把专用浏览器窗口提到前台（二次双击唤起看板时体验更好）。"""
+    if IS_MAC:
+        try:
+            exe = exe or find_edge() or find_chrome() or ""
+            name = "Microsoft Edge" if "edge" in exe.lower() else "Google Chrome"
+            subprocess.run(["osascript", "-e", 'tell application "%s" to activate' % name],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+        except Exception:
+            pass
 
 
 def play_alert_sound():
@@ -826,6 +917,7 @@ def open_url(url, cdp_port=None):
     if cdp_port:
         try:
             if _cdp_open_tab(int(cdp_port), url):
+                focus_browser()
                 return True
         except Exception:
             pass

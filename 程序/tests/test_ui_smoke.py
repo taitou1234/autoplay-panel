@@ -143,12 +143,12 @@ def main():
                 "return open && document.querySelector('#sDlg').hidden?'ok':'bad'}catch(e){return 'ERR:'+e.message}})()")
         check("设置弹层能开能关", ok == "ok", ok)
 
-        # 宽屏重排（纯电脑端：760/390 那两条移动端断言已随 v1.14.1 方向调整删除）
+        # 宽屏布局（--ws-h 已随纯 flex 布局废弃，验 .app 宽屏下高度正常填满视口）
         c.call("Emulation.setDeviceMetricsOverride",
                {"width": 1600, "height": 950, "deviceScaleFactor": 1, "mobile": False})
-        time.sleep(0.8)
-        wide = ev("document.documentElement.style.getPropertyValue('--ws-h')")
-        check("宽屏锁上高度", bool(wide), repr(wide))
+        time.sleep(0.5)
+        wide = ev("Math.round(document.querySelector('.app').getBoundingClientRect().height)")
+        check("宽屏主容器高度撑满", isinstance(wide, (int, float)) and wide >= 900, repr(wide))
         c.call("Emulation.clearDeviceMetricsOverride")
         time.sleep(0.4)
 
@@ -156,29 +156,28 @@ def main():
         label = ev("(document.querySelector('#oldClear')||{}).textContent")
         check("旧版按钮文案是「移到废纸篓」", label == "移到废纸篓", label)
 
-        # ---- 讨论回复独立页签（2026-11-11 拆出来，2026-11-12 重排成三层）----
+        # ---- 讨论回复独立板块（新版侧栏用 [data-board=discuss] / [data-board=quiz]）----
         ok = ev("(function(){try{"
-                "var t=document.querySelector('[data-dt=discuss]'); if(!t) return 'no-tab'; t.click();"
+                "var t=document.querySelector('[data-board=discuss]'); if(!t) return 'no-tab'; t.click();"
                 "var dp=document.querySelector('#discussPane'), qp=document.querySelector('#quizPane');"
-                "var q=document.querySelector('#qs4');"
-                "return [!dp.hidden, qp.hidden, dp.contains(q), q.dataset.state==='active',"
-                "!!document.querySelector('#dsGrades'),!!document.querySelector('#dsMode'),"
-                "!!document.querySelector('#dsLeft'),!!document.querySelector('#dsCycle'),"
-                "!!document.querySelector('#dsGradeBox'),!!document.querySelector('#dsRunBox')].join(',')}"
+                "return [!dp.hidden, qp.hidden,"
+                "!!dp.querySelector('#dsGrades'),!!dp.querySelector('#dsMode'),"
+                "!!dp.querySelector('#dsLeft'),!!dp.querySelector('#dsCycle'),"
+                "!!dp.querySelector('#dsGradeBox'),!!dp.querySelector('#dsRunBox')].join(',')}"
                 "catch(e){return 'ERR:'+e.message}})()")
         check("「讨论」页签独立、一屏三层齐全",
-              ok == "true,true,true,true,true,true,true,true,true,true", ok)
+              ok == "true,true,true,true,true,true,true,true", ok)
         # 只剩一个「开始」入口：老的标题行按钮、刷到满按钮都不能再回来
         once = ev("(function(){return [document.querySelectorAll('#discussPane .qbtn-main').length,"
                   "!!document.querySelector('#dsGo'),!!document.querySelector('#dsFull')].join(',')})()")
         check("只有一个实底开始按钮（旧的三个入口不再存在）", once == "1,false,false", once)
-        back = ev("(function(){document.querySelector('[data-dt=quiz]').click();"
+        back = ev("(function(){document.querySelector('[data-board=quiz]').click();"
                   "return [document.querySelector('#quizPane').hidden,"
                   "document.querySelector('#discussPane').hidden,"
                   "document.querySelectorAll('#quizPane .qs').length].join(',')})()")
         check("切回「答题」只剩三步", back == "false,true,3", back)
         # 回到讨论页继续验流水
-        ev("document.querySelector('[data-dt=discuss]').click(); 1")
+        ev("document.querySelector('[data-board=discuss]').click(); 1")
         time.sleep(0.6)
 
         ev("document.querySelector('#dsRuns2').click(); 1")

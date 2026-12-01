@@ -313,8 +313,11 @@ def ensure_browser(platform=None, restore=True):
                 chosen = cand
                 break
         if not chosen:
-            print("[浏览器] 端口 %d~%d 全被电脑上的其他软件占用，关掉相关软件再启动"
-                  % (port, port + 15), flush=True)
+            msg = ("端口 %d~%d 全被电脑上的其他软件占用，请关掉占用端口的软件后再启动。"
+                   % (port, port + 15))
+            print("[浏览器] " + msg, flush=True)
+            if getattr(sys, "frozen", False):
+                sysplat.show_error_dialog("挂机助手启动失败", msg)
             return False
         port = chosen
         os.environ["AUTOPLAY_CDP_PORT"] = str(port)
@@ -332,7 +335,16 @@ def ensure_browser(platform=None, restore=True):
     else:
         exe = sysplat.find_edge() or sysplat.find_chrome()
         if not exe:
+            msg = ("未检测到 Microsoft Edge 或 Google Chrome 浏览器。\n\n"
+                   "挂机助手需要配合 Edge / Chrome 运行，安装完成后重新双击即可直接开始。")
             print("[浏览器] 没找到 Edge/Chrome，请先安装 Microsoft Edge", flush=True)
+            if getattr(sys, "frozen", False):
+                sysplat.show_error_dialog(
+                    "需要先安装浏览器",
+                    msg,
+                    action_label="前往下载 Edge",
+                    action_url="https://www.microsoft.com/edge",
+                )
             return False
         if sysplat.browser_profile_mode() == "isolated":
             print("[浏览器] 启动独立调试实例（空配置，隔离模式）: %s" % exe, flush=True)
@@ -347,7 +359,13 @@ def ensure_browser(platform=None, restore=True):
                 print("[浏览器] 调试端口已就绪", flush=True)
                 break
         else:
+            msg = ("专用浏览器调试端口（%d）未能成功开启。\n\n"
+                   "常见原因：\n"
+                   "1. 电脑上已有 Edge 进程卡住，彻底退出所有 Edge 窗口后再双击重试；\n"
+                   "2. 安全软件拦截了浏览器启动，放行后重试。" % port)
             print("[浏览器] 调试端口没起来（可能被安全软件拦了）", flush=True)
+            if getattr(sys, "frozen", False):
+                sysplat.show_error_dialog("专用浏览器未能就绪", msg)
             return False
     # 端口就绪后：先把"上次那一页"开出来（打不开就退到那家首页），
     # 另一家也顺手开个首页备用 —— 临时换家点一下就能用，不用自己找
@@ -366,6 +384,34 @@ def ensure_browser(platform=None, restore=True):
         if _k != platform and not has_platform(_k, port):
             open_tab(HOME_URL[_k], port)
     return True
+
+
+def _current_cdp_port():
+    try:
+        if os.environ.get("AUTOPLAY_CDP_PORT"):
+            return int(os.environ["AUTOPLAY_CDP_PORT"])
+    except Exception:
+        pass
+    try:
+        with open(os.path.join(sysplat.app_dir(), "cdp-port.txt"), "r", encoding="utf-8") as f:
+            p = int(f.read().strip())
+        if 1024 <= p <= 65535:
+            return p
+    except Exception:
+        pass
+    return PORT
+
+
+def _write_crash(err):
+    import traceback
+    try:
+        p = os.path.join(sysplat.app_dir(), "crash.log")
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("\n==== %s ====\n%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                                              traceback.format_exc()))
+        return p
+    except Exception:
+        return ""
 
 
 def main():
@@ -403,15 +449,86 @@ def main():
     else:
         os.environ.pop("AUTOPLAY_LAUNCH_KEY", None)
 
-    if "--no-browser" not in args:
-        # 显式给了 --platform 就听用户的；没给就让启动器按"上次那家"来
-        ensure_browser(platform if explicit else None)
-
-    if os.environ.get("AUTOPLAY_AUTORELOAD", "1") != "0":
-        threading.Thread(target=_autoreload_loop, args=(args,), daemon=True,
-                         name="autoreload").start()
     import serve
-    return serve.main()
+
+    # 二次双击智能唤起：程序已在后台跑时，不重复启动托盘或第二个服务，
+    # 顺手补开浏览器（如已被关）并直接激活/打开看板标签页后退出。
+    living = serve._living_panel()
+    if living:
+        print("看板已在运行：%s（直接唤起看板）" % living, flush=True)
+        if "--no-browser" not in args:
+            cdp_p = _current_cdp_port()
+            if not debug_up(cdp_p):
+                ensure_browser(platform if explicit else None)
+        sysplat.open_url(living, cdp_port=_current_cdp_port())
+        return 0
+
+    frozen = bool(getattr(sys, "frozen", False))
+    no_browser = "--no-browser" in args
+
+    def _boot_services():
+        try:
+            if not no_browser:
+                # 显式给了 --platform 就听用户的；没给就让启动器按"上次那家"来
+                ok = ensure_browser(platform if explicit else None)
+                if not ok and frozen:
+                    try:
+                        import tray as _tray
+                        _tray.stop_tray()
+                    except Exception:
+                        pass
+                    return 1
+            if (not frozen) and os.environ.get("AUTOPLAY_AUTORELOAD", "1") != "0":
+                threading.Thread(target=_autoreload_loop, args=(args,), daemon=True,
+                                 name="autoreload").start()
+            rc = serve.main()
+            if rc and frozen:
+                try:
+                    import tray as _tray
+                    _tray.stop_tray()
+                except Exception:
+                    pass
+            return rc
+        except Exception as e:
+            logp = _write_crash(e)
+            if frozen:
+                sysplat.show_error_dialog(
+                    "挂机助手运行异常",
+                    "启动过程中遇到意外错误：%s\n\n详情已写入：%s" % (str(e)[:180], logp or "crash.log"),
+                )
+                try:
+                    import tray as _tray
+                    _tray.stop_tray()
+                except Exception:
+                    pass
+            else:
+                raise
+            return 1
+
+    # 打包版或安装了 pystray 时启用托盘/菜单栏常驻（主线程跑托盘事件循环，后台线程跑看板服务）
+    use_tray = frozen or os.environ.get("AUTOPLAY_TRAY", "") == "1"
+    if use_tray:
+        try:
+            import tray as _tray
+            if _tray.available():
+                def _open_panel():
+                    if not no_browser and not debug_up(_current_cdp_port()):
+                        ensure_browser(platform if explicit else None)
+                    sysplat.open_url(serve.current_panel_url(), cdp_port=_current_cdp_port())
+
+                _tray.run_tray(
+                    version=APP_VERSION,
+                    on_ready=_boot_services,
+                    on_open_panel=_open_panel,
+                    on_restart=serve.restart_driver,
+                    on_open_data=lambda: sysplat.open_folder(sysplat.app_dir()),
+                    on_quit=serve.graceful_quit,
+                )
+                return 0
+        except Exception:
+            pass
+
+    return _boot_services()
 
 
 if __name__ == "__main__":

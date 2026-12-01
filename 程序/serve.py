@@ -129,7 +129,7 @@ def spawn_driver(resume_key=""):
     if FROZEN:
         args = [sys.executable, "--driver"]
     else:
-        args = [sys.executable, os.path.join(APP_DIR, "driver.py")]
+        args = [sys.executable, os.path.join(RES_DIR, "driver.py")]
     try:
         env_extra = {"AUTOPLAY_RESUME_KEY": resume_key} if resume_key else None
         p = sysplat.popen_detached(args, cwd=APP_DIR, log_path=os.path.join(APP_DIR, "driver.log"),
@@ -155,7 +155,7 @@ def rotate_log():
             old = p + ".old"
             if os.path.isfile(old):
                 os.remove(old)
-            os.replace(p, old)
+            sysplat.replace_retry(p, old)
     except Exception:
         pass
 
@@ -736,7 +736,7 @@ def _uooc_progress_worker():
         tmp = UOOC_PROGRESS_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, UOOC_PROGRESS_PATH)
+        sysplat.replace_retry(tmp, UOOC_PROGRESS_PATH)
         with _UOOC_LOCK:
             _UOOC_STATE["err"] = ""
     except Exception as e:
@@ -785,7 +785,7 @@ def _progress_worker():
         tmp = COURSE_PROGRESS_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, COURSE_PROGRESS_PATH)
+        sysplat.replace_retry(tmp, COURSE_PROGRESS_PATH)
         with _PROGRESS_LOCK:
             _PROGRESS_STATE["err"] = ""
             _PROGRESS_STATE["cooldown_until"] = 0.0
@@ -886,7 +886,9 @@ def _quiz_js():
     以前只在进程里缓存一次：改完 quiz_core.js 不重启看板就还是跑旧脚本，
     表现成「改了没反应 / 时好时坏」（2026-10-28 踩到）。
     """
-    path = os.path.join(APP_DIR, "quiz_core.js")
+    path = os.path.join(RES_DIR, "quiz_core.js")
+    if not os.path.isfile(path):
+        path = os.path.join(APP_DIR, "quiz_core.js")
     try:
         mt = os.path.getmtime(path)
     except Exception:
@@ -2564,6 +2566,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": ok, "seen_version": ver})
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]}, 500)
+        if parsed.path == "/app/quit":
+            """网页端一键退出（与托盘「彻底退出」共用一套安全收工流程）。"""
+            self._drain()
+            threading.Thread(
+                target=lambda: (time.sleep(0.25), graceful_quit()),
+                daemon=True, name="app-quit",
+            ).start()
+            return self._json({"ok": True, "msg": "正在保存进度并退出…可以关闭本页面了"})
         if parsed.path == "/risk/clear":
             """清空风控记录：risk.json 直接重置，驱动按 mtime 自动重读。"""
             try:
@@ -2642,6 +2652,60 @@ def _living_panel():
     return ""
 
 
+def current_panel_url():
+    """读取当前看板地址（给托盘菜单/二次唤起用）。"""
+    cands = _panel_url_candidates()
+    return cands[0] if cands else ("http://127.0.0.1:%d/" % PORT)
+
+
+def restart_driver():
+    """供托盘菜单调用：安全停掉旧驱动并拉起新驱动，不中断看板与浏览器。"""
+    STOPPED["v"] = False
+    try:
+        import exit as _exit_mod
+        _exit_mod._run_step(_exit_mod.stop_driver)
+    except Exception:
+        pass
+    reap_drivers()
+    return spawn_driver()
+
+
+def graceful_quit():
+    """统一安全退出（网页按钮 & 系统托盘共用）：
+    先存进度停驱动 → 关专用调试浏览器 → 停防休眠 → 清托盘图标 → 结束当前进程。
+    """
+    STOPPED["v"] = True
+    done, errs = [], []
+    try:
+        import exit as _exit_mod
+        for label, fn in (
+            ("双实例", _exit_mod.stop_multi),
+            ("驱动", _exit_mod.stop_driver),
+            ("调试浏览器", _exit_mod.stop_browser),
+            ("防休眠", _exit_mod.stop_caffeinate),
+        ):
+            ok_m, err_m = _exit_mod._run_step(fn)
+            if err_m:
+                errs.append(label)
+            elif ok_m:
+                done.append(label)
+        try:
+            if os.path.exists(PANEL_PID_PATH):
+                os.remove(PANEL_PID_PATH)
+        except Exception:
+            pass
+        done.append("看板/启动器")
+        _exit_mod._record(done, errs)
+    except Exception:
+        pass
+    try:
+        import tray as _tray
+        _tray.stop_tray()
+    except Exception:
+        pass
+    os._exit(0)
+
+
 def main():
     port = PORT
     for a in sys.argv[1:]:
@@ -2652,10 +2716,13 @@ def main():
 
     # 防止第二个看板：重复双击/再开窗口会再跑一次 launcher，以前会在别的
     # 端口再绑一个看板，两个看板各自拉驱动互相打架（10-24 实测出过这种
-    # “影子看板”，日志里多进程抢刷一节课）。已经有活着的看板就直接退。
+    # “影子看板”，日志里多进程抢刷一节课）。已经有活着的看板就直接唤起它并退出。
     _up = _living_panel()
     if _up:
-        print("看板已在运行：%s（不重复起）" % _up, flush=True)
+        print("看板已在运行：%s（唤起已有看板，不重复起）" % _up, flush=True)
+        if os.environ.get("AUTOPLAY_OPEN_PANEL", "1") != "0":
+            _cdp = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
+            sysplat.open_url(_up, cdp_port=_cdp)
         return 0
 
     if not driver_alive():
@@ -2678,8 +2745,10 @@ def main():
         except OSError:
             continue
     if srv is None:
-        print("看板起不来：%d~%d 端口全被占用，请关掉占用端口的软件再启动"
-              % (port, port + 12), flush=True)
+        msg = "看板起不来：%d~%d 端口全被其他软件占用，请先关掉占用端口的软件再重试。" % (port, port + 12)
+        print(msg, flush=True)
+        if FROZEN:
+            sysplat.show_error_dialog("挂机助手启动失败", msg)
         return 1
     with srv:
         url = "http://127.0.0.1:%d/" % port

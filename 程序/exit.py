@@ -125,13 +125,14 @@ def _pid_by_port(port):
 
 def _is_panel(pid):
     """核对 pid 确实是本程序的 看板/启动器，不是碰巧占用端口的别的软件。
-    三种形态都要认：python launcher.py、python serve.py、打包版 挂机助手.exe。"""
+    四种形态都要认：python launcher.py、python serve.py、Windows 挂机助手.exe、macOS 挂机助手.app。"""
     cmd = (sysplat.pid_cmdline(pid) or "").replace("\\", "/")
     if not cmd:
         return False                 # 读不到命令行就宁可不杀
-    if "driver.py" in cmd:
+    if "driver.py" in cmd or "--driver" in cmd:
         return False
-    return ("launcher.py" in cmd or "serve.py" in cmd or "挂机助手.exe" in cmd)
+    return ("launcher.py" in cmd or "serve.py" in cmd
+            or "挂机助手.exe" in cmd or "/挂机助手" in cmd)
 
 
 def _is_driver(pid):
@@ -189,7 +190,7 @@ def _signal_stop():
         tmp = CONTROL + ".exit.%d" % os.getpid()
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"cmd": "stop", "ts": int(time.time())}, f)
-        os.replace(tmp, CONTROL)
+        sysplat.replace_retry(tmp, CONTROL)
         return True, "已写停止纸条"
     except Exception as e:
         return False, "停止指令没送出去：%s" % str(e)[:60]
@@ -241,7 +242,8 @@ def stop_panel():
         # Windows / 沙箱里 ps 会被拒）就信这个文件。按端口反查来的 pid 必须核对。
         cmd = (sysplat.pid_cmdline(pid) or "").replace("\\", "/")
         trusted = (not cmd or (("launcher.py" in cmd or "serve.py" in cmd
-                                or "挂机助手.exe" in cmd) and "driver.py" not in cmd))
+                                or "挂机助手.exe" in cmd or "/挂机助手" in cmd)
+                               and "driver.py" not in cmd and "--driver" not in cmd))
     if not trusted:
         pid = _pid_by_port(_panel_port())
         if pid and not _is_panel(pid):

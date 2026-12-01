@@ -42,6 +42,13 @@ try:
 except Exception:                                     # 脱离挂机助手单独跑也能用
     HERE = RES = os.path.dirname(os.path.abspath(__file__))
 
+def _replace_atomic(src, dst):
+    try:
+        sysplat.replace_retry(src, dst)
+    except NameError:
+        os.replace(src, dst)
+
+
 STATE_PATH = os.path.join(HERE, "discuss_state.json")
 CONF_PATH = os.path.join(HERE, "discuss.json")
 RATE_PATH = os.path.join(HERE, "discuss_rate.json")
@@ -226,7 +233,7 @@ def write_state(**kw):
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(st, f, ensure_ascii=False)
-        os.replace(tmp, STATE_PATH)
+        _replace_atomic(tmp, STATE_PATH)
     except Exception:
         try:
             os.remove(tmp)
@@ -310,7 +317,7 @@ def history_add(fp, title, submitted):
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, HISTORY_PATH)
+        _replace_atomic(tmp, HISTORY_PATH)
     except Exception:
         try:
             os.remove(tmp)
@@ -561,7 +568,7 @@ def conv_write(d):
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, CONV_PATH)
+        _replace_atomic(tmp, CONV_PATH)
         return True
     except Exception:
         try:
@@ -1009,7 +1016,7 @@ def _rate_write(d):
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False)
-        os.replace(tmp, RATE_PATH)
+        _replace_atomic(tmp, RATE_PATH)
     except Exception:
         try:
             os.remove(tmp)
@@ -1345,7 +1352,7 @@ def pause_driver():
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"cmd": "pause", "ts": time.time(), "desired": "paused"}, f,
                       ensure_ascii=False)
-        os.replace(tmp, os.path.join(HERE, "control.json"))
+        _replace_atomic(tmp, os.path.join(HERE, "control.json"))
         return prev or "running"      # 读不到旧值就按"本来在跑"处理
     except Exception:
         try:
@@ -1362,7 +1369,7 @@ def resume_control():
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"cmd": "resume", "ts": time.time(), "desired": "running"}, f,
                       ensure_ascii=False)
-        os.replace(tmp, os.path.join(HERE, "control.json"))
+        _replace_atomic(tmp, os.path.join(HERE, "control.json"))
         log("[驱动] 已把刷课恢复")
         return True
     except Exception:

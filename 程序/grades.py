@@ -296,7 +296,7 @@ def names_auto_write(d):
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, AUTO_NAMES_PATH)
+        discuss._replace_atomic(tmp, AUTO_NAMES_PATH)
         return True
     except Exception:
         try:

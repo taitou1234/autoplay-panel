@@ -12,6 +12,7 @@ class WS:
         self.sock = socket.create_connection((host, port), timeout=15)
         self.sock.settimeout(20)
         self._buf = b""
+        self._chunks = []
         key = base64.b64encode(os.urandom(16)).decode()
         lines = [
             "GET %s HTTP/1.1" % path,
@@ -75,21 +76,39 @@ class WS:
         with self.wlock:
             self.sock.sendall(bytes(hdr) + bytes(masked))
 
+    def _ensure(self, n):
+        while len(self._buf) < n:
+            self._fill()
+
     def recv_text(self):
-        chunks = []
         while True:
-            b0 = self._rd(1)[0]
-            b1 = self._rd(1)[0]
+            # 整帧收齐后再从 _buf 切片消费：若读到半帧时触发 socket.timeout，
+            # 下一轮 _read_loop 重进 recv_text 仍从帧头重新解析，绝不错位。
+            self._ensure(2)
+            b0 = self._buf[0]
+            b1 = self._buf[1]
+            pos = 2
             fin = b0 & 0x80
             opcode = b0 & 0x0f
             masked = b1 & 0x80
             plen = b1 & 0x7f
             if plen == 126:
-                plen = struct.unpack(">H", self._rd(2))[0]
+                self._ensure(pos + 2)
+                plen = struct.unpack(">H", self._buf[pos:pos + 2])[0]
+                pos += 2
             elif plen == 127:
-                plen = struct.unpack(">Q", self._rd(8))[0]
-            mask = self._rd(4) if masked else b""
-            data = self._rd(plen) if plen else b""
+                self._ensure(pos + 8)
+                plen = struct.unpack(">Q", self._buf[pos:pos + 8])[0]
+                pos += 8
+            if masked:
+                self._ensure(pos + 4)
+                mask = self._buf[pos:pos + 4]
+                pos += 4
+            else:
+                mask = b""
+            self._ensure(pos + plen)
+            data = self._buf[pos:pos + plen] if plen else b""
+            self._buf = self._buf[pos + plen:]
             if masked:
                 ba = bytearray(data)
                 for i in range(len(ba)):
@@ -102,9 +121,11 @@ class WS:
                 continue
             if opcode == 0x8:  # close
                 raise ConnectionError("ws close frame received")
-            chunks.append(data)
+            self._chunks.append(data)
             if fin:
-                return b"".join(chunks).decode(errors="replace")
+                out = b"".join(self._chunks).decode(errors="replace")
+                self._chunks.clear()
+                return out
 
     def _send_ctrl(self, opcode, payload=b""):
         mask = os.urandom(4)

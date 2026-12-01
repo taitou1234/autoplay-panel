@@ -60,7 +60,7 @@ def main():
         st, body, _ = req(port, "/ui/../notify.json")
         check("/ui/../notify.json 已拒绝", st == 404, "HTTP %s" % st)
         st, body, _ = req(port, "/ui/index.css")
-        check("/ui/index.css 仍可读", st == 200 and len(body) > 0, "HTTP %s, %d bytes" % (st, len(body)))
+        check("/ui/index.css 已移除（样式全内联）", st == 404, "HTTP %s, %d bytes" % (st, len(body)))
 
         # --- 2) Host 校验 ---
         st, body, _ = req(port, "/status.json", headers={"Host": "evil.example:%d" % port})

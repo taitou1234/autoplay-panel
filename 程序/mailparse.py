@@ -392,7 +392,8 @@ def save(d, path=None):
     tmp = p + ".%d.tmp" % os.getpid()
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, p)
+    import sysplat
+    sysplat.replace_retry(tmp, p)
     return d
 
 

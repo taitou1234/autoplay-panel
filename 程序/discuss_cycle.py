@@ -145,7 +145,7 @@ def progress_write(d):
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, PROGRESS_PATH)
+        discuss._replace_atomic(tmp, PROGRESS_PATH)
         return True
     except Exception:
         try:

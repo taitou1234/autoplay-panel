@@ -1654,7 +1654,7 @@ def learn_course_name(cdp, sig):
         tmp = os.path.join(HERE, "course_names.json.%d.tmp" % os.getpid())
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(reg, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, os.path.join(HERE, "course_names.json"))
+        sysplat.replace_retry(tmp, os.path.join(HERE, "course_names.json"))
         _LOOP["course_name"] = nm
         _upsert_course_scan(key, nm)      # 名册同步补一条，看板课程表才看得见新加的课
         log("[课名] 已从页面识别并登记:", nm, "(" + key + ")")
@@ -3423,7 +3423,15 @@ def main():
                         _hu = ""
                     _brush = (getattr(ADP, "brush_re", "") or "")
                     if _hu and _brush and not re.search(_brush, _hu, re.I):
-                        raise ConnectionError("当前标签已不是课程页(%s),重新挑标签" % _hu[:70])
+                        # 先看有没有其它更好的标签页（尤其是已进入课程页的）；
+                        # 如果全浏览器只有当前这一张首页，就不反复断连重连刷屏。
+                        _alt = None
+                        try:
+                            _alt = find_tab(platform=_LOOP.get("platform_key") or None) or find_tab()
+                        except Exception:
+                            _alt = None
+                        if _alt and _alt.get("id") != _LOOP.get("target_id"):
+                            raise ConnectionError("当前标签已不是课程页(%s),重新挑标签" % _hu[:70])
                 # —— 上下文自愈（2026-10-27）——
                 # 页面里明明挂着视频 iframe，却一个视频都认不出来 → 多半是执行上下文列表
                 # 废了（见 _resync_contexts 的注释）。每 60 秒最多重放一次。
@@ -3830,8 +3838,10 @@ def main():
                         # 每个小节只扫一次，防止「平台先认了完成但标签没点亮」时原地打转。
                         _ts_scan = None
                         try:
-                            _tsr = cdp.call("Runtime.evaluate", {"expression": NEXT_TASK_JS, "returnByValue": True})
-                            _ts_scan = _tsr and _tsr.get("result", {}).get("value")
+                            _nt_js = getattr(ADP, "NEXT_TASK_JS", "") if ADP else ""
+                            if _nt_js:
+                                _tsr = cdp.call("Runtime.evaluate", {"expression": _nt_js, "returnByValue": True})
+                                _ts_scan = _tsr and _tsr.get("result", {}).get("value")
                         except Exception:
                             _ts_scan = None
                         if _ts_scan and _ts_scan.get("x") and _LOOP.get("_adv_scan_name") != cur_name:
@@ -4070,6 +4080,8 @@ def main():
             time.sleep(4)
             try:
                 t = find_tab(platform=_LOOP.get("platform_key") or None) or find_tab()
+                if not t:
+                    log("[重连] 未找到可用课程标签页，稍后重试")
                 if t:
                     try:
                         cdp.ws.sock.close()

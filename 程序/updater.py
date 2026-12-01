@@ -35,7 +35,7 @@ except Exception:
 # 也可以在看板「检查更新」弹窗里随时配置，配置保存在用户数据目录 update.json。
 DEFAULT_REPO = "taitou1234/autoplay-panel"
 DEFAULT_MANIFEST_URL = ""
-DEFAULT_MIRROR = ""
+DEFAULT_MIRROR = "https://gh-proxy.com/"
 
 CONF_PATH = os.path.join(sysplat.app_dir(), "update.json")
 CACHE_TTL = 1800  # 30 分钟缓存
@@ -147,10 +147,12 @@ def _apply_mirror(url, mirror):
     m = str(mirror or "").strip()
     if not u or not m:
         return u
-    if not u.startswith(("https://github.com/", "https://objects.githubusercontent.com/")):
-        return u
     if not m.endswith("/"):
         m += "/"
+    if u.startswith(m):
+        return u
+    if not u.startswith(("https://github.com/", "https://objects.githubusercontent.com/", "https://raw.githubusercontent.com/")):
+        return u
     return m + u
 
 
@@ -186,6 +188,8 @@ def pick_asset(assets, is_mac=None, is_win=None, arch=None):
                 s += 25
             elif (not is_arm) and ("x64" in n or "x86_64" in n or "intel" in n):
                 s += 25
+            elif (not is_arm) and ("arm64" in n or "apple" in n) and ("universal" not in n):
+                s -= 200
             elif "universal" in n:
                 s += 15
         elif is_win:

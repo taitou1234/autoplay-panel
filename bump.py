@@ -72,6 +72,19 @@ def sync_targets(new):
         if n:
             write(p, s2)
             done.append(rel)
+    idx_rel = "程序/index.html"
+    idx_path = os.path.join(ROOT, idx_rel)
+    if os.path.isfile(idx_path):
+        s = read(idx_path)
+        s2, n = re.subn(
+            r'(/ui/[^"\']+\.(?:css|js)\?v=)[^"\']+',
+            r"\g<1>" + new,
+            s,
+        )
+        if n:
+            write(idx_path, s2)
+            if idx_rel not in done:
+                done.append(idx_rel)
     return done
 
 

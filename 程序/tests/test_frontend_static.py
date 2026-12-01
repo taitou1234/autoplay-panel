@@ -38,16 +38,29 @@ def main():
     with open(os.path.join(ROOT, "index.html"), encoding="utf-8") as f:
         html = f.read()
 
-    defined = set(re.findall(r'\bid="([^"]+)"', html))
+    # 一并读取 程序/ui/*.js，确保拆分后的脚本也纳入静态检查
+    ui_dir = os.path.join(ROOT, "ui")
+    js_files = []
+    if os.path.isdir(ui_dir):
+        for fn in sorted(os.listdir(ui_dir)):
+            if fn.endswith(".js"):
+                with open(os.path.join(ui_dir, fn), encoding="utf-8") as jf:
+                    js_files.append((fn, jf.read()))
+
+    scan_texts = [html] + [src for _, src in js_files]
+    defined = set()
     refs = set()
-    for pat in (r"\$\('#([A-Za-z][\w-]*)'\)",
-                r"getElementById\(\s*'([A-Za-z][\w-]*)'\s*\)",
-                r"querySelector\(\s*'#([A-Za-z][\w-]*)'\s*\)"):
-        refs |= set(re.findall(pat, html))
+    for src in scan_texts:
+        defined |= set(re.findall(r'\bid="([^"]+)"', src))
+        for pat in (r"\$\('#([A-Za-z][\w-]*)'\)",
+                    r"getElementById\(\s*'([A-Za-z][\w-]*)'\s*\)",
+                    r"querySelector\(\s*'#([A-Za-z][\w-]*)'\s*\)"):
+            refs |= set(re.findall(pat, src))
 
     missing = sorted(r for r in refs - defined - OPTIONAL
                      if not r.startswith(PIP_PREFIX))
-    check("JS 里用到的 id 都在 HTML 里", not missing, missing or "全部命中")
+    check("JS 里用到的 id 都在 HTML 里", not missing,
+          missing or ("全部命中（扫描 index.html + %d 个 ui/*.js）" % len(js_files)))
 
     # 版本号一致
     m = re.search(r"const VER = '([^']+)'", html)
@@ -56,21 +69,27 @@ def main():
         check("界面版本 == version.py", m.group(1) == V.VERSION,
               "界面 %s / 后端 %s" % (m.group(1), V.VERSION))
 
-    # 外链本地文件
-    lv = V.VERSION.split(".")
+    # 外链本地文件（兼容 ?v=... 查询串）
     links = re.findall(r'<(?:link|script)[^>]+(?:href|src)="([^"]+)"', html)
     bad = []
+    bad_ver = []
     for u in links:
         if u.startswith(("http://", "https://", "//", "data:")):
             continue
-        p = os.path.join(ROOT, u.lstrip("/"))
+        clean_path = u.split("?", 1)[0].split("#", 1)[0]
+        p = os.path.join(ROOT, clean_path.lstrip("/"))
         if not os.path.exists(p):
             bad.append(u)
-    check("本地外链文件都在", not bad, bad or "无外链")
+        mv = re.search(r"[?&]v=([^&#]+)", u)
+        if mv and mv.group(1) != V.VERSION:
+            bad_ver.append("%s (期望 %s)" % (u, V.VERSION))
+    check("本地外链文件都在", not bad, bad or ("全部存在 (%d)" % len(links)))
+    check("外链静态资源版本号 == version.py", not bad_ver,
+          bad_ver or "全部为 v%s" % V.VERSION)
 
     # 顺手看看有没有把调试残留塞进生产页面
-    check("没有 console.log 残留", "console.log(" not in html,
-          html.count("console.log("))
+    clog_cnt = sum(src.count("console.log(") for src in scan_texts)
+    check("没有 console.log 残留", clog_cnt == 0, clog_cnt)
 
     print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL
                          else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))

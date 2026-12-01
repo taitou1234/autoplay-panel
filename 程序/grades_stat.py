@@ -259,7 +259,8 @@ def snapshot_save(rows, path=None, cached_at=""):
     tmp = p + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, p)
+    import sysplat
+    sysplat.replace_retry(tmp, p)
     return d
 
 

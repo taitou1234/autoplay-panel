@@ -19,9 +19,19 @@
 import json
 import os
 import re
+import sys
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+_SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
+try:
+    import sysplat
+    HERE = sysplat.app_dir()
+except Exception:
+    sysplat = None
+    HERE = _SRC_DIR
 DUE_PATH = os.path.join(HERE, "hw_deadlines.json")
 TASKS_PATH = os.path.join(HERE, "tasks.json")
 UOOC_HW_URL = "https://www.uooc.net.cn/home/course/%s#/homework"
@@ -88,10 +98,14 @@ def load():
 
 
 def save(d):
+    os.makedirs(os.path.dirname(DUE_PATH), exist_ok=True)
     tmp = DUE_PATH + ".%d.tmp" % os.getpid()
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, DUE_PATH)
+    if sysplat is not None:
+        sysplat.replace_retry(tmp, DUE_PATH)
+    else:
+        os.replace(tmp, DUE_PATH)
 
 
 def due_norm(s):
