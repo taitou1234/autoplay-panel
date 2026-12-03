@@ -6,7 +6,7 @@ the video, performs TRUSTED (isTrusted=true) CDP clicks to resume playback,
 dismiss prompts, handle quiz popups and advance to the next section.
 
 Also writes status.json for the local dashboard."""
-import os, sys, time, json, random, collections, re
+import os, sys, time, json, random, collections, re, signal
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdp import connect, list_targets
 from platforms import get_adapter, all_adapters, get_by_key, key_of, detect
@@ -35,6 +35,9 @@ MEMORY_PATH = os.path.join(HERE, "progress.json")
 PERSIST_PATH = os.path.join(HERE, "memory.json")
 TASKS_PATH = os.path.join(HERE, "tasks.json")
 CONTROL_PATH = os.path.join(HERE, "control.json")
+DRIVER_PID_PATH = os.path.join(HERE, "driver.pid")
+PANEL_PID_PATH = os.path.join(HERE, "panel.pid")
+_STOP_REQ = {"v": False, "why": ""}
 # 阅读类任务（拓展阅读/文档）最多原地挂这么久，超时就放弃等待并跳过
 # （可通过环境变量 READING_MAX_MINUTES 调）。实测滚到底后平台几分钟内就会
 # 确认完成；超过 12 分钟还没确认的基本是"这节根本不会确认"，早点跳过别耗着：
@@ -2287,8 +2290,143 @@ def open_tab(url):
     return False
 
 
+_DRIVER_SCRIPT_RE = re.compile(r"(?:^|[\s/\"'\\])driver\.py(?=$|[\s\"'\\])", re.I)
+_PANEL_SCRIPT_RE = re.compile(r"(?:^|[\s/\"'\\])(?:launcher|serve)\.py(?=$|[\s\"'\\])", re.I)
+_PACKAGED_EXE_RE = re.compile(
+    r"(?:挂机助手\.app/Contents/MacOS/挂机助手|(?:^|[\s/\"'])挂机助手(?:\.exe)?)(?=$|[\s\"'])"
+)
+
+
+def _read_pid_file(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            s = f.read().strip()
+        return int(s) if s.isdigit() else 0
+    except Exception:
+        return 0
+
+
+def _cmd_looks_driver(cmd):
+    if not cmd:
+        return True
+    c = cmd.replace("\\", "/")
+    return bool(_DRIVER_SCRIPT_RE.search(c)) or ("--driver" in c.split())
+
+
+def _cmd_looks_panel(cmd):
+    if not cmd:
+        return True
+    c = cmd.replace("\\", "/")
+    if _DRIVER_SCRIPT_RE.search(c) or ("--driver" in c.split()):
+        return False
+    return bool(_PANEL_SCRIPT_RE.search(c) or _PACKAGED_EXE_RE.search(c))
+
+
+def _peek_stop_control():
+    """不消费 _CTL['seen']，只检查是否出现比已读时间戳更新的 stop 指令。"""
+    try:
+        with open(CONTROL_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        ts = float(d.get("ts", 0) or 0)
+        if ts > _CTL["seen"] and (d.get("cmd") or "").strip() == "stop":
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _init_panel_guard():
+    """初始化驱动自保状态：跟踪归属看板 PID 与孤儿宽限期。
+
+    只当由 serve.py 启动（注入了 AUTOPLAY_PANEL_PID）时启用孤儿检测，
+    开发者手动运行 `python3 driver.py` 单独调试不会被误退。
+    """
+    raw_pid = (os.environ.get("AUTOPLAY_PANEL_PID") or "").strip()
+    panel_pid = int(raw_pid) if raw_pid.isdigit() else 0
+    try:
+        grace = float(os.environ.get("AUTOPLAY_ORPHAN_GRACE", "15") or 15)
+    except Exception:
+        grace = 15.0
+    return {"panel_pid": panel_pid, "missing_since": 0.0, "grace": max(0.5, grace)}
+
+
+def _check_self_guard(guard, now=None):
+    """驱动自保检查：发现自己被新驱动取代，或归属看板已消失（孤儿化）时返回退出原因。
+
+    返回 (reason_code, message) 或 (None, "")。
+    """
+    if _STOP_REQ.get("v"):
+        return "signal", _STOP_REQ.get("why") or "收到终止信号"
+    now = time.time() if now is None else float(now)
+    me = os.getpid()
+
+    # 1) 被新驱动取代：driver.pid 已被更新为另一个存活的驱动进程
+    cur_drv = _read_pid_file(DRIVER_PID_PATH)
+    if cur_drv and cur_drv != me and sysplat.pid_alive(cur_drv):
+        if _cmd_looks_driver(sysplat.pid_cmdline(cur_drv)):
+            return "replaced", "检测到新驱动(pid %d)已接管，旧驱动自动退出" % cur_drv
+
+    # 2) 归属看板消失检测（仅当由看板拉起时启用）
+    panel_pid = int((guard or {}).get("panel_pid") or 0)
+    if panel_pid > 0:
+        # 兼容 Windows 热重载（换新 PID 但刷新了 panel.pid）：若 panel.pid 已更新为活看板则跟随
+        file_panel = _read_pid_file(PANEL_PID_PATH)
+        if file_panel and file_panel != panel_pid and sysplat.pid_alive(file_panel):
+            if _cmd_looks_panel(sysplat.pid_cmdline(file_panel)):
+                guard["panel_pid"] = file_panel
+                guard["missing_since"] = 0.0
+                return None, ""
+        if sysplat.pid_alive(panel_pid):
+            guard["missing_since"] = 0.0
+            return None, ""
+        if not guard.get("missing_since"):
+            guard["missing_since"] = now
+            return None, ""
+        if now - guard["missing_since"] >= float(guard.get("grace", 15.0)):
+            return "orphan", "归属看板(pid %d)已退出，孤儿驱动自动退出" % panel_pid
+    return None, ""
+
+
+def _install_signal_handlers():
+    """注册 SIGTERM/SIGINT 优雅退出标记，保证走 finally 释放防休眠与 driver.pid。"""
+    def _on_sig(signum, _frame):
+        _STOP_REQ["v"] = True
+        _STOP_REQ["why"] = "收到系统信号(%s)" % signum
+
+    for name in ("SIGTERM", "SIGINT"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, _on_sig)
+        except Exception:
+            pass
+
+
+def _cleanup_on_exit(cdp=None):
+    """驱动任何退出路径的统一收尾：释放防休眠、关 CDP、清自身 driver.pid。"""
+    try:
+        if cdp is not None:
+            cdp.ws.sock.close()
+    except Exception:
+        pass
+    try:
+        sysplat.allow_sleep()
+    except Exception:
+        pass
+    try:
+        if _read_pid_file(DRIVER_PID_PATH) == os.getpid():
+            os.remove(DRIVER_PID_PATH)
+    except Exception:
+        pass
+
+
 def main():
     sysplat.fix_console()
+    _STOP_REQ["v"] = False
+    _STOP_REQ["why"] = ""
+    _install_signal_handlers()
+    panel_guard = _init_panel_guard()
     log("挂机助手 v%s 启动（端口 %d）" % (APP_VERSION, PORT))
     prime_control()     # 启动瞬间先把面板留下的 select/switch 收好，别让它过期被扔
     # 防休眠：macOS 走 caffeinate 子进程，Windows 走 SetThreadExecutionState。
@@ -2296,20 +2434,38 @@ def main():
         log("[防休眠] 已持有电源断言（%s）" % sysplat.sleep_state().get("why"))
     else:
         log("[防休眠] 获取失败，机器可能休眠导致视频卡住")
-    write_status({"connected": False})
-    target = None
-    for _ in range(40):
-        try:
-            target = pick_first_target()
-        except Exception:
-            pass
-        if target:
-            break
-        time.sleep(1)
-    if not target:
-        log("ERROR: no Edge debug tab reachable on port", PORT)
-        write_status({"connected": False, "error": "no tab"})
-        return
+    try:
+        write_status({"connected": False})
+        target = None
+        for _ in range(40):
+            if _peek_stop_control():
+                log("[控制] 启动等待期间收到停止指令，驱动退出")
+                _LOOP["running"] = False
+                write_status()
+                return
+            _gr, _gm = _check_self_guard(panel_guard)
+            if _gr:
+                log("[自保]", _gm)
+                _LOOP["running"] = False
+                write_status()
+                return
+            try:
+                target = pick_first_target()
+            except Exception:
+                pass
+            if target:
+                break
+            time.sleep(1)
+        if not target:
+            log("ERROR: no Edge debug tab reachable on port", PORT)
+            write_status({"connected": False, "error": "no tab"})
+            return
+        _run_driver_loop(target, panel_guard)
+    finally:
+        _cleanup_on_exit()
+
+
+def _run_driver_loop(target, panel_guard):
     cdp = None
     contexts = {}
     on_ctx = on_destroyed = None
@@ -2555,8 +2711,16 @@ def main():
     _LOOP["videos_done"] = _LOOP.get("videos_done", 0)
     _LOOP["switched"] = _LOOP.get("switched", 0)
     viewport = None
-    while True:
+    try:
+      while True:
         _LOOP["n"] += 1
+        _gr, _gm = _check_self_guard(panel_guard)
+        if _gr:
+            emit("驱动自动退出")
+            _LOOP["running"] = False
+            write_status()
+            log("[自保]", _gm)
+            return
         try:
             # 每 8 秒看一眼标签页：被关了、或用户在地址栏换了平台，都自动跟过去
             if time.time() - _LOOP.get("_follow_ts", 0) > 8:
@@ -4077,6 +4241,19 @@ def main():
                 notify(_title(), "连续重连失败,请检查刷课 Edge 窗口是否还在")
                 emit("连续重连失败,请检查刷课 Edge 窗口")
             write_status()
+            if _peek_stop_control():
+                emit("已停止(手动)")
+                _LOOP["running"] = False
+                write_status()
+                log("[控制] 重连期间收到停止指令，驱动退出")
+                return
+            _gr2, _gm2 = _check_self_guard(panel_guard)
+            if _gr2:
+                emit("驱动自动退出")
+                _LOOP["running"] = False
+                write_status()
+                log("[自保]", _gm2)
+                return
             time.sleep(4)
             try:
                 t = find_tab(platform=_LOOP.get("platform_key") or None) or find_tab()
@@ -4121,6 +4298,12 @@ def main():
                     log("[恢复] 已重新连接页面:", _LOOP["tab_url"][:60])
             except Exception as e2:
                 log("reconnect failed:", e2)
+    finally:
+        try:
+            if cdp is not None:
+                cdp.ws.sock.close()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

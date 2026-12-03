@@ -3,6 +3,7 @@
 
 目标：纯标准库，Windows 与 macOS 都跑得起来，不引任何 pip 包。
 """
+import atexit
 import os
 import sys
 import time
@@ -148,6 +149,40 @@ def res_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
+def all_app_dirs():
+    """返回本程序可能使用过的所有数据目录（去重、仅保留实际存在的目录）。
+
+    用途：源码版（程序/）与打包版（~/Library/Application Support/挂机助手 或
+    %LOCALAPPDATA%\\挂机助手）曾混跑时，exit.py / serve.py 可跨目录找到旧的
+    .pid / panel-url.txt，不让历史进程脱管。
+
+    当显式设置了 AUTOPLAY_DATA_DIR（双实例 multi.py 或离线单元测试）时，
+    严格只返回当前隔离目录，避免跨实例或跨测试波及宿主机服务。
+    """
+    cur = app_dir()
+    if (os.environ.get("AUTOPLAY_DATA_DIR") or "").strip():
+        return [cur] if cur and os.path.isdir(cur) else []
+    cands = [
+        cur,
+        os.path.join(_user_data_root(), APP_LABEL),
+        os.path.dirname(os.path.abspath(__file__)),
+    ]
+    if getattr(sys, "frozen", False):
+        cands.append(os.path.dirname(os.path.abspath(sys.executable)))
+    out, seen = [], set()
+    for d in cands:
+        if not d or not os.path.isdir(d):
+            continue
+        try:
+            real = os.path.realpath(d)
+        except Exception:
+            real = os.path.abspath(d)
+        if real not in seen:
+            seen.add(real)
+            out.append(d)
+    return out
+
+
 # --------------------------------------------------------------------------
 # 控制台编码（Windows 下 cmd 默认 GBK，中文日志会炸 / 乱码）
 # --------------------------------------------------------------------------
@@ -165,13 +200,64 @@ def fix_console():
 _ES_CONTINUOUS = 0x80000000
 _ES_SYSTEM_REQUIRED = 0x00000001
 _ES_DISPLAY_REQUIRED = 0x00000002
-_sleep_state = {"held": False, "why": ""}
+_sleep_state = {"held": False, "why": "", "pid": 0}
+_sleep_proc = None
+_sleep_caff_file = ""
+_sleep_atexit_registered = False
+
+
+def _write_caff_pid(pid):
+    global _sleep_caff_file
+    try:
+        p = os.path.join(app_dir(), "caffeinate.pid")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(str(int(pid)))
+        _sleep_caff_file = p
+    except Exception:
+        _sleep_caff_file = ""
+
+
+def _clear_caff_pid(expected_pid=0):
+    global _sleep_caff_file
+    paths = []
+    if _sleep_caff_file:
+        paths.append(_sleep_caff_file)
+    try:
+        cur_p = os.path.join(app_dir(), "caffeinate.pid")
+        if cur_p not in paths:
+            paths.append(cur_p)
+    except Exception:
+        pass
+    for p in paths:
+        try:
+            if not os.path.isfile(p):
+                continue
+            raw = ""
+            try:
+                with open(p, "r", encoding="utf-8", errors="replace") as f:
+                    raw = f.read().strip()
+            except Exception:
+                pass
+            file_pid = int(raw) if raw.isdigit() else 0
+            # 只删自己写的或已失效的 caffeinate.pid，不碰别人活着的记录
+            if (not file_pid) or (expected_pid and file_pid == expected_pid) or (not pid_alive(file_pid)):
+                os.remove(p)
+        except Exception:
+            pass
+    _sleep_caff_file = ""
 
 
 def prevent_sleep(reason=""):
     """阻止系统进入睡眠/待机，直到 allow_sleep() 或进程退出。"""
+    global _sleep_proc, _sleep_atexit_registered
     if _sleep_state["held"]:
-        return True
+        # 子进程模式（macOS/Linux）若意外退出，允许重新拉起
+        if _sleep_proc is not None and _sleep_proc.poll() is not None:
+            _sleep_proc = None
+            _sleep_state["held"] = False
+            _sleep_state["pid"] = 0
+        else:
+            return True
     try:
         if IS_WIN:
             import ctypes
@@ -183,20 +269,36 @@ def prevent_sleep(reason=""):
                     _ES_CONTINUOUS | _ES_SYSTEM_REQUIRED)
             _sleep_state["held"] = bool(ok)
             _sleep_state["why"] = reason or "SetThreadExecutionState"
+            _sleep_state["pid"] = 0
+            if ok and not _sleep_atexit_registered:
+                atexit.register(allow_sleep)
+                _sleep_atexit_registered = True
             return bool(ok)
         if IS_MAC:
-            # caffeinate 跟着本进程生命周期走，进程没了断言自动释放
+            # caffeinate -w 跟着本进程生命周期走；同时保留句柄 + 写 caffeinate.pid + atexit，
+            # 确保 allow_sleep() / 正常退出 / exit.py 都能立即释放，绝不残留。
             p = subprocess.Popen(["caffeinate", "-dims", "-w", str(os.getpid())],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _sleep_proc = p
             _sleep_state["held"] = True
+            _sleep_state["pid"] = p.pid
             _sleep_state["why"] = "caffeinate pid %d" % p.pid
+            _write_caff_pid(p.pid)
+            if not _sleep_atexit_registered:
+                atexit.register(allow_sleep)
+                _sleep_atexit_registered = True
             return True
         # Linux 尽力而为
         if shutil.which("systemd-inhibit"):
-            subprocess.Popen(["systemd-inhibit", "--what=idle:sleep", "sleep", "infinity"],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            p = subprocess.Popen(["systemd-inhibit", "--what=idle:sleep", "sleep", "infinity"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _sleep_proc = p
             _sleep_state["held"] = True
+            _sleep_state["pid"] = p.pid
             _sleep_state["why"] = "systemd-inhibit"
+            if not _sleep_atexit_registered:
+                atexit.register(allow_sleep)
+                _sleep_atexit_registered = True
             return True
     except Exception as e:
         _sleep_state["why"] = "failed: %s" % e
@@ -204,15 +306,42 @@ def prevent_sleep(reason=""):
 
 
 def allow_sleep():
-    if not _sleep_state["held"]:
+    global _sleep_proc
+    held = _sleep_state.get("held")
+    proc = _sleep_proc
+    caff_pid = int(_sleep_state.get("pid") or 0)
+    if not held and proc is None and not caff_pid:
         return
+    _sleep_proc = None
     try:
         if IS_WIN:
             import ctypes
             ctypes.windll.kernel32.SetThreadExecutionState(_ES_CONTINUOUS)
+        else:
+            if proc is not None:
+                try:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=1.5)
+                        except Exception:
+                            proc.kill()
+                            try:
+                                proc.wait(timeout=1.0)
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+            elif caff_pid and pid_alive(caff_pid):
+                cmd = (pid_cmdline(caff_pid) or "").lower()
+                if "caffeinate" in cmd or "systemd-inhibit" in cmd:
+                    kill_pid(caff_pid, tree=False)
+            if IS_MAC:
+                _clear_caff_pid(caff_pid)
     except Exception:
         pass
     _sleep_state["held"] = False
+    _sleep_state["pid"] = 0
 
 
 def sleep_state():
@@ -796,6 +925,92 @@ def pid_cmdline(pid):
         return out.strip()
     except Exception:
         return ""
+
+
+def list_processes():
+    """跨平台枚举本机进程，返回 [(pid, ppid, cmdline), ...]。出错返回空列表。
+
+    用于 exit.py 在 .pid 文件丢失/被覆盖/跨数据目录时兜底发现历史孤儿进程。
+    """
+    out = []
+    try:
+        if IS_WIN:
+            no_win = 0x08000000  # CREATE_NO_WINDOW，防止打包版闪黑框
+            ps_cmd = (
+                "Get-CimInstance Win32_Process | ForEach-Object { "
+                "$c = if ($_.CommandLine) { $_.CommandLine -replace '[\\r\\n]+',' ' } else { '' }; "
+                "\"$($_.ProcessId)|$($_.ParentProcessId)|$c\" }"
+            )
+            raw = ""
+            try:
+                raw = subprocess.run(
+                    ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
+                    capture_output=True, text=True, timeout=12,
+                    encoding="utf-8", errors="replace",
+                    creationflags=no_win,
+                ).stdout or ""
+            except Exception:
+                raw = ""
+            if raw.strip():
+                for ln in raw.splitlines():
+                    parts = ln.split("|", 2)
+                    if len(parts) == 3 and parts[0].strip().isdigit():
+                        pid = int(parts[0].strip())
+                        ppid = int(parts[1].strip()) if parts[1].strip().isdigit() else 0
+                        out.append((pid, ppid, parts[2].strip()))
+                if out:
+                    return out
+            # 兜底 wmic（旧版 Windows）
+            try:
+                raw = subprocess.run(
+                    ["wmic", "process", "get", "ProcessId,ParentProcessId,CommandLine", "/FORMAT:LIST"],
+                    capture_output=True, text=True, timeout=12,
+                    encoding="utf-8", errors="replace",
+                    creationflags=no_win,
+                ).stdout or ""
+            except Exception:
+                raw = ""
+            cur = {}
+            for ln in raw.splitlines():
+                s = ln.strip()
+                if not s:
+                    if cur.get("ProcessId", "").isdigit():
+                        out.append((
+                            int(cur["ProcessId"]),
+                            int(cur["ParentProcessId"]) if cur.get("ParentProcessId", "").isdigit() else 0,
+                            cur.get("CommandLine", "").strip(),
+                        ))
+                    cur = {}
+                    continue
+                if "=" in s:
+                    k, v = s.split("=", 1)
+                    cur[k.strip()] = v.strip()
+            if cur.get("ProcessId", "").isdigit():
+                out.append((
+                    int(cur["ProcessId"]),
+                    int(cur["ParentProcessId"]) if cur.get("ParentProcessId", "").isdigit() else 0,
+                    cur.get("CommandLine", "").strip(),
+                ))
+            return out
+        raw = subprocess.run(
+            ["ps", "-axo", "pid=,ppid=,command="],
+            capture_output=True, text=True, timeout=8,
+            encoding="utf-8", errors="replace",
+        ).stdout or ""
+        for ln in raw.splitlines():
+            s = ln.strip()
+            if not s:
+                continue
+            parts = s.split(None, 2)
+            if len(parts) < 2 or not parts[0].isdigit():
+                continue
+            pid = int(parts[0])
+            ppid = int(parts[1]) if parts[1].isdigit() else 0
+            cmd = parts[2].strip() if len(parts) >= 3 else ""
+            out.append((pid, ppid, cmd))
+    except Exception:
+        pass
+    return out
 
 
 def kill_pid(pid, tree=True):

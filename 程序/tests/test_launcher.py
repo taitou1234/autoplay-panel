@@ -63,7 +63,29 @@ def main():
         check("占用时自动换口的路径仍能成功", ok2 is True, ok2)
         check("换口后环境变量同步 9223", os.environ.get("AUTOPLAY_CDP_PORT") == "9223",
               os.environ.get("AUTOPLAY_CDP_PORT"))
-        # ---- 「记住上次那家 + 那一页」+「另一家也开着」 ----
+        # ---- 简洁启动：传 start_url 且 open_platforms=False 时只开控制台、不开任何平台页 ----
+        opened_clean = []
+        launched_urls = []
+        real_find_edge = launcher.sysplat.find_edge
+        launcher.sysplat.find_edge = lambda: "/fake/msedge"
+        launcher.has_platform = lambda k, port=launcher.PORT: False
+        launcher.open_tab = lambda u, port=launcher.PORT: (opened_clean.append(u), True)[1]
+        launcher.debug_up = lambda port=launcher.PORT: False
+        def _fake_launch(u, port=9222, **kw):
+            launched_urls.append(u)
+            launcher.debug_up = lambda port=launcher.PORT: True
+            return None
+        launcher.sysplat.launch_browser = _fake_launch
+        os.environ.pop("AUTOPLAY_CDP_PORT", None)
+        try:
+            ok_clean = launcher.ensure_browser(None, start_url="http://127.0.0.1:8787/", open_platforms=False)
+        finally:
+            launcher.sysplat.find_edge = real_find_edge
+        check("简洁启动只打开控制台", ok_clean is True and launched_urls == ["http://127.0.0.1:8787/"],
+              (ok_clean, launched_urls))
+        check("简洁启动不自动开任何课程平台页", opened_clean == [], opened_clean)
+
+        # ---- 显式开启平台恢复（open_platforms=True）：只开所选/上次那 1 家，不再顺手补开另一家 ----
         opened = []
         launcher.has_platform = lambda k, port=launcher.PORT: False
         launcher.open_tab = lambda u, port=launcher.PORT: (opened.append(u), True)[1]
@@ -76,12 +98,13 @@ def main():
 
         os.environ.pop("AUTOPLAY_CDP_PORT", None)
         os.environ.pop("AUTOPLAY_RESTORE_KEY", None)
-        launcher.ensure_browser(None)          # 不带平台 = 按上次记录恢复
+        launcher.ensure_browser(None, open_platforms=True)
         # 记录里是深链接，恢复时必须收敛成课程入口（深链接的 enc 会过期）
         want = ("https://mooc1.chaoxing.com/visit/stucoursemiddle"
                 "?courseid=265876361&clazzid=151649446&vc=1")
         check("恢复到上次那门课（收敛成稳定入口）", want in opened, opened)
-        check("另一家首页也开着", any("uooc.net.cn" in u for u in opened), opened)
+        check("单线程策略：不再顺手补开另一家首页",
+              not any("uooc.net.cn" in u for u in opened), opened)
         check("恢复时给驱动打上 RESTORE_KEY",
               os.environ.get("AUTOPLAY_RESTORE_KEY") == "chaoxing",
               os.environ.get("AUTOPLAY_RESTORE_KEY"))
@@ -90,7 +113,7 @@ def main():
         opened2 = []
         launcher.open_tab = lambda u, port=launcher.PORT: (opened2.append(u), True)[1]
         os.environ.pop("AUTOPLAY_RESTORE_KEY", None)
-        launcher.ensure_browser("uooc")
+        launcher.ensure_browser("uooc", open_platforms=True)
         check("显式指定平台时不恢复 chaoxing",
               not any("chaoxing" in u and "studentstudy" in u for u in opened2), opened2)
         check("显式指定平台时不打 RESTORE_KEY",
@@ -103,7 +126,7 @@ def main():
         with open(os.path.join(tmp, "status.json"), "w", encoding="utf-8") as f:
             json.dump({"platform_key": "chaoxing", "tab_url_full": course,
                        "ts": time.time() - 26 * 3600}, f)
-        launcher.ensure_browser(None)
+        launcher.ensure_browser(None, open_platforms=True)
         check("旧记录不恢复（退到平台首页）",
               not any("studentstudy" in u for u in opened3), opened3)
     finally:

@@ -46,8 +46,84 @@ EXIT_LOG = os.path.join(APP, "退出记录.txt")
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
+# 精确边界匹配，避免把 not_driver.py / test_driver.py 或项目路径名误判为本程序进程
+_DRIVER_SCRIPT_RE = re.compile(r"(?:^|[\s/\"'\\])driver\.py(?=$|[\s\"'\\])", re.I)
+_PANEL_SCRIPT_RE = re.compile(r"(?:^|[\s/\"'\\])(?:launcher|serve)\.py(?=$|[\s\"'\\])", re.I)
+_EXIT_SCRIPT_RE = re.compile(r"(?:^|[\s/\"'\\])exit\.py(?=$|[\s\"'\\])", re.I)
+_DRIVER_FLAG_RE = re.compile(r"(?:^|\s)--driver(?=$|\s)")
+_PACKAGED_EXE_RE = re.compile(
+    r"(?:挂机助手\.app/Contents/MacOS/挂机助手|(?:^|[\s/\"'])挂机助手(?:\.exe)?)(?=$|[\s\"'])"
+)
+_OUR_CAFF_RE = re.compile(r"(?:^|[\s/\"'])caffeinate\b[^\n]*?-dims\b[^\n]*?-w\s+(\d+)(?=$|\s)")
+
+# 记录本轮退出已发现/清理的驱动与看板 PID，供 stop_caffeinate() 精准识别其防休眠子进程
+_SEEN_PIDS = set()
+
 
 # ---------------------------------------------------------------- 小工具
+def _norm_path(p):
+    return (p or "").replace("\\", "/").rstrip("/")
+
+
+def _app_dirs():
+    """本程序相关的数据目录列表（当前 APP 优先，普通模式兼顾源码版与打包版目录）。"""
+    out = []
+    seen = set()
+    cands = [APP] + list(sysplat.all_app_dirs())
+    for d in cands:
+        if not d or not os.path.isdir(d):
+            continue
+        try:
+            key = os.path.realpath(d)
+        except Exception:
+            key = os.path.abspath(d)
+        if key not in seen:
+            seen.add(key)
+            out.append(d)
+    if not out and APP:
+        out.append(APP)
+    return out
+
+
+def _is_isolated():
+    return bool((os.environ.get("AUTOPLAY_DATA_DIR") or "").strip())
+
+
+def _in_scan_scope(cmd_norm):
+    """进程表全机扫描兜底时的作用域判定：严防误杀无关项目或隔离测试外的宿主机进程。"""
+    if not cmd_norm:
+        return False
+    if _is_isolated():
+        roots = []
+        scan_root = (os.environ.get("AUTOPLAY_SCAN_ROOT") or "").strip()
+        if scan_root:
+            roots.append(_norm_path(scan_root))
+            try:
+                roots.append(_norm_path(os.path.realpath(scan_root)))
+            except Exception:
+                pass
+        if APP:
+            roots.append(_norm_path(APP))
+            try:
+                roots.append(_norm_path(os.path.realpath(APP)))
+            except Exception:
+                pass
+        return any(r and r in cmd_norm for r in roots)
+    if _PACKAGED_EXE_RE.search(cmd_norm):
+        return True
+    here_norms = {_norm_path(HERE)}
+    try:
+        here_norms.add(_norm_path(os.path.realpath(HERE)))
+    except Exception:
+        pass
+    for h in here_norms:
+        if h and h in cmd_norm:
+            return True
+    if "/挂机助手/程序/" in cmd_norm:
+        return True
+    return False
+
+
 def _read(path):
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
@@ -123,23 +199,52 @@ def _pid_by_port(port):
     return 0
 
 
+def _is_panel_cmd(cmd, strict=False):
+    """按命令行核对是否本程序看板/启动器（排除驱动、exit.py 和测试脚本）。"""
+    c = (cmd or "").replace("\\", "/").strip()
+    if not c:
+        return False
+    if _DRIVER_SCRIPT_RE.search(c) or _DRIVER_FLAG_RE.search(c) or _EXIT_SCRIPT_RE.search(c):
+        return False
+    matched = bool(_PANEL_SCRIPT_RE.search(c) or _PACKAGED_EXE_RE.search(c))
+    if not matched:
+        return False
+    if strict and not _in_scan_scope(c):
+        return False
+    return True
+
+
+def _is_driver_cmd(cmd, strict=False):
+    """按命令行核对是否本程序驱动。strict=False 用于已落盘的 driver.pid，strict=True 用于进程表扫描。"""
+    c = (cmd or "").replace("\\", "/").strip()
+    if not c:
+        return not strict            # pid 文件读不到命令行时信文件；全机扫描读不到绝不杀
+    if _EXIT_SCRIPT_RE.search(c):
+        return False
+    if strict:
+        if not _in_scan_scope(c):
+            return False
+        if _PACKAGED_EXE_RE.search(c):
+            return bool(_DRIVER_FLAG_RE.search(c))
+        return bool(_DRIVER_SCRIPT_RE.search(c))
+    return bool(_DRIVER_SCRIPT_RE.search(c) or _DRIVER_FLAG_RE.search(c))
+
+
+def _is_caff_cmd(cmd):
+    c = (cmd or "").replace("\\", "/").strip().lower()
+    if not c:
+        return True
+    return "caffeinate" in c or "systemd-inhibit" in c
+
+
 def _is_panel(pid):
     """核对 pid 确实是本程序的 看板/启动器，不是碰巧占用端口的别的软件。
     四种形态都要认：python launcher.py、python serve.py、Windows 挂机助手.exe、macOS 挂机助手.app。"""
-    cmd = (sysplat.pid_cmdline(pid) or "").replace("\\", "/")
-    if not cmd:
-        return False                 # 读不到命令行就宁可不杀
-    if "driver.py" in cmd or "--driver" in cmd:
-        return False
-    return ("launcher.py" in cmd or "serve.py" in cmd
-            or "挂机助手.exe" in cmd or "/挂机助手" in cmd)
+    return _is_panel_cmd(sysplat.pid_cmdline(pid), strict=False)
 
 
 def _is_driver(pid):
-    cmd = (sysplat.pid_cmdline(pid) or "").replace("\\", "/")
-    if not cmd:
-        return True                  # 读不到就按 pid 文件办（driver 自己写的）
-    return "driver.py" in cmd or "--driver" in cmd
+    return _is_driver_cmd(sysplat.pid_cmdline(pid), strict=False)
 
 
 def _wait_gone(pid, secs=8.0):
@@ -149,6 +254,180 @@ def _wait_gone(pid, secs=8.0):
             return True
         time.sleep(0.4)
     return not sysplat.pid_alive(pid)
+
+
+def _wait_all_gone(pids, secs=8.0):
+    """并发等待多个进程退出，返回到期后仍存活的 pid 列表。"""
+    alive = [int(p) for p in pids if p and sysplat.pid_alive(p)]
+    end = time.time() + secs
+    while alive and time.time() < end:
+        alive = [p for p in alive if sysplat.pid_alive(p)]
+        if not alive:
+            return []
+        time.sleep(0.35)
+    return [p for p in alive if sysplat.pid_alive(p)]
+
+
+def _all_panel_ports():
+    """收集各数据目录 panel-url.txt 里的端口及默认端口（去重）。"""
+    ports = []
+    for d in _app_dirs():
+        m = re.search(r":(\d+)", _read(os.path.join(d, "panel-url.txt")))
+        if m:
+            p = int(m.group(1))
+            if p not in ports:
+                ports.append(p)
+    p0 = _panel_port()
+    if p0 not in ports:
+        ports.append(p0)
+    return ports
+
+
+def _discover_drivers():
+    """汇总所有存活的本程序驱动：多目录 driver.pid + 进程表兜底扫描。
+
+    返回 (alive_pids, stale_pid_files, invalid_pid_files)。
+    """
+    me = os.getpid()
+    alive = []
+    seen = set()
+    stale_files = []
+    invalid_files = []
+
+    for d in _app_dirs():
+        pf = os.path.join(d, "driver.pid")
+        pid = _pid(pf)
+        if not pid:
+            if os.path.exists(pf):
+                stale_files.append(pf)
+            continue
+        if pid == me or not sysplat.pid_alive(pid):
+            stale_files.append(pf)
+            continue
+        if not _is_driver(pid):
+            invalid_files.append(pf)
+            continue
+        if pid not in seen:
+            seen.add(pid)
+            alive.append(pid)
+
+    # 进程表兜底：捕获 .pid 被覆盖、丢失或跨源码/打包目录遗留的历史孤儿驱动
+    for pid, _ppid, cmd in sysplat.list_processes():
+        if not pid or pid == me or pid in seen:
+            continue
+        if _is_driver_cmd(cmd, strict=True) and sysplat.pid_alive(pid):
+            seen.add(pid)
+            alive.append(pid)
+
+    return alive, stale_files, invalid_files
+
+
+def _discover_panels(exclude_pids=None):
+    """汇总所有存活的本程序看板/启动器：多目录 panel.pid + 端口反查 + 进程表兜底扫描。
+
+    返回 (alive_pids, foreign_ports, stale_pid_files)。
+    """
+    skip = {os.getpid()} | {int(x) for x in (exclude_pids or ()) if x}
+    alive = []
+    seen = set()
+    foreign_ports = []
+    stale_files = []
+
+    for d in _app_dirs():
+        pf = os.path.join(d, "panel.pid")
+        pid = _pid(pf)
+        if not pid:
+            if os.path.exists(pf):
+                stale_files.append(pf)
+            continue
+        if pid in skip:
+            continue
+        if not sysplat.pid_alive(pid):
+            stale_files.append(pf)
+            continue
+        # panel.pid 是本程序自己写的：能读到命令行就核对，读不到（受限沙箱/Windows）就信文件
+        cmd = (sysplat.pid_cmdline(pid) or "").replace("\\", "/")
+        trusted = (not cmd) or _is_panel_cmd(cmd, strict=False)
+        if trusted:
+            if pid not in seen:
+                seen.add(pid)
+                alive.append(pid)
+        else:
+            stale_files.append(pf)
+
+    # 端口反查（必须严格核对命令行）
+    for port in _all_panel_ports():
+        pid = _pid_by_port(port)
+        if not pid or pid in skip:
+            continue
+        if _is_panel(pid):
+            if pid not in seen and sysplat.pid_alive(pid):
+                seen.add(pid)
+                alive.append(pid)
+        else:
+            foreign_ports.append(port)
+
+    # 进程表兜底
+    for pid, _ppid, cmd in sysplat.list_processes():
+        if not pid or pid in skip or pid in seen:
+            continue
+        if _is_panel_cmd(cmd, strict=True) and sysplat.pid_alive(pid):
+            seen.add(pid)
+            alive.append(pid)
+
+    return alive, foreign_ports, stale_files
+
+
+def _discover_caffeinates():
+    """汇总本程序关联的防休眠进程：多目录 caffeinate.pid + macOS 进程表关联扫描。"""
+    me = os.getpid()
+    alive = []
+    seen = set()
+    stale_files = []
+
+    for d in _app_dirs():
+        pf = os.path.join(d, "caffeinate.pid")
+        pid = _pid(pf)
+        if not pid:
+            if os.path.exists(pf):
+                stale_files.append(pf)
+            continue
+        if pid == me or not sysplat.pid_alive(pid):
+            stale_files.append(pf)
+            continue
+        if _is_caff_cmd(sysplat.pid_cmdline(pid)):
+            if pid not in seen:
+                seen.add(pid)
+                alive.append(pid)
+        else:
+            stale_files.append(pf)
+
+    if sysplat.IS_MAC:
+        procs = sysplat.list_processes()
+        cmd_by_pid = {p: c for p, _, c in procs}
+        isolated = _is_isolated()
+        for pid, ppid, cmd in procs:
+            if not pid or pid == me or pid in seen:
+                continue
+            m = _OUR_CAFF_RE.search(cmd or "")
+            if not m:
+                continue
+            target_pid = int(m.group(1))
+            belongs = False
+            if target_pid in _SEEN_PIDS or ppid in _SEEN_PIDS:
+                belongs = True
+            else:
+                tcmd = cmd_by_pid.get(target_pid, "")
+                if tcmd and (_is_driver_cmd(tcmd, strict=True) or _is_panel_cmd(tcmd, strict=True)):
+                    belongs = True
+                elif (not isolated) and (not sysplat.pid_alive(target_pid)):
+                    # 目标进程已死的 caffeinate -dims -w <dead_pid> 孤儿
+                    belongs = True
+            if belongs and sysplat.pid_alive(pid):
+                seen.add(pid)
+                alive.append(pid)
+
+    return alive, stale_files
 
 
 def _record(done, errors):
@@ -177,23 +456,38 @@ def _run_step(fn):
 
 # ---------------------------------------------------------------- 各步骤
 def _signal_stop():
-    """让看板把驱动标记为人工停（挡住看门狗），同时驱动 3 秒内读到 stop。"""
-    url = "http://127.0.0.1:%d/control?cmd=stop" % _panel_port()
-    try:
-        with _OPENER.open(url, timeout=3) as r:
-            if r.status == 200:
-                return True, "已通知看板"
-    except Exception:
-        pass
-    # 看板不在（或已经卡住）：直接写纸条，driver 每轮自己读
-    try:
-        tmp = CONTROL + ".exit.%d" % os.getpid()
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"cmd": "stop", "ts": int(time.time())}, f)
-        sysplat.replace_retry(tmp, CONTROL)
+    """让看板把驱动标记为人工停（挡住看门狗），同时给所有数据目录写 stop 纸条。"""
+    notified = False
+    for port in _all_panel_ports():
+        url = "http://127.0.0.1:%d/control?cmd=stop" % port
+        try:
+            with _OPENER.open(url, timeout=3) as r:
+                if r.status == 200:
+                    notified = True
+        except Exception:
+            pass
+    # 无论看板在不在，也往所有相关数据目录写一份 control.json 纸条，确保跨目录旧驱动也能读到
+    wrote = 0
+    last_err = ""
+    for d in _app_dirs():
+        ctl = os.path.join(d, "control.json")
+        # 只在当前目录或已经存在过运行时文件的目录写纸条，避免在无关目录凭空造文件
+        if d != APP and not any(os.path.exists(os.path.join(d, fn))
+                                for fn in ("control.json", "driver.pid", "status.json")):
+            continue
+        try:
+            tmp = ctl + ".exit.%d" % os.getpid()
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"cmd": "stop", "ts": int(time.time())}, f)
+            sysplat.replace_retry(tmp, ctl)
+            wrote += 1
+        except Exception as e:
+            last_err = str(e)[:60]
+    if notified:
+        return True, "已通知看板"
+    if wrote:
         return True, "已写停止纸条"
-    except Exception as e:
-        return False, "停止指令没送出去：%s" % str(e)[:60]
+    return False, "停止指令没送出去：%s" % (last_err or "无可用目录")
 
 
 def stop_multi():
@@ -217,48 +511,66 @@ def stop_multi():
 
 
 def stop_driver():
-    pid = _pid(DRIVER_PID)
-    if not pid or not sysplat.pid_alive(pid):
-        _unlink(DRIVER_PID)
+    pids, stale_files, invalid_files = _discover_drivers()
+    for pf in stale_files + invalid_files:
+        _unlink(pf)
+    if not pids:
+        if invalid_files:
+            return "驱动 pid 已失效（没动那个进程）", ""
         return "驱动没在跑", ""
-    if not _is_driver(pid):
-        _unlink(DRIVER_PID)
-        return "驱动 pid 已失效（没动那个进程）", ""
-    sent, how = _signal_stop()
-    if _wait_gone(pid, 8.0):
-        _unlink(DRIVER_PID)
-        return "驱动已停（%s，进度已存）" % how, ""
-    if sysplat.kill_pid(pid):
-        _unlink(DRIVER_PID)
+    _SEEN_PIDS.update(pids)
+    _sent, how = _signal_stop()
+    left = _wait_all_gone(pids, 8.0)
+    killed, failed = [], []
+    for pid in left:
+        if sysplat.kill_pid(pid):
+            killed.append(pid)
+        else:
+            failed.append(pid)
+    # 清理所有数据目录下已退出的 driver.pid
+    for d in _app_dirs():
+        pf = os.path.join(d, "driver.pid")
+        fpid = _pid(pf)
+        if not fpid or (fpid not in failed and not sysplat.pid_alive(fpid)):
+            _unlink(pf)
+    if failed:
+        return "", "驱动停不掉（pid %s）：关掉后手动删 driver.pid" % ",".join(map(str, failed))
+    if not killed:
+        suffix = "（%d 个）" % len(pids) if len(pids) > 1 else ""
+        return "驱动已停%s（%s，进度已存）" % (suffix, how), ""
+    if len(pids) == 1:
         return "驱动没响应，已强制结束", ""
-    return "", "驱动停不掉（pid %s）：关掉后手动删 driver.pid" % pid
+    return "驱动已停（共 %d 个，其中 %d 个强制结束）" % (len(pids), len(killed)), ""
 
 
-def stop_panel():
-    pid = _pid(PANEL_PID)
-    trusted = False
-    if pid and sysplat.pid_alive(pid):
-        # panel.pid 是本程序自己写的：能读到命令行就核对，读不到（有些受限
-        # Windows / 沙箱里 ps 会被拒）就信这个文件。按端口反查来的 pid 必须核对。
-        cmd = (sysplat.pid_cmdline(pid) or "").replace("\\", "/")
-        trusted = (not cmd or (("launcher.py" in cmd or "serve.py" in cmd
-                                or "挂机助手.exe" in cmd or "/挂机助手" in cmd)
-                               and "driver.py" not in cmd and "--driver" not in cmd))
-    if not trusted:
-        pid = _pid_by_port(_panel_port())
-        if pid and not _is_panel(pid):
-            return "端口 %d 被别的程序占着，没动它" % _panel_port(), ""
-    if not pid or not sysplat.pid_alive(pid):
-        _unlink(PANEL_PID)
+def stop_panel(exclude_pids=None):
+    pids, foreign_ports, stale_files = _discover_panels(exclude_pids=exclude_pids)
+    for pf in stale_files:
+        _unlink(pf)
+    if not pids:
+        if foreign_ports:
+            return "端口 %d 被别的程序占着，没动它" % foreign_ports[0], ""
         return "看板没在跑", ""
-    if not sysplat.kill_pid(pid):
-        return "", "看板停不掉（pid %s）：手动关掉那个黑窗口再试" % pid
-    _unlink(PANEL_PID)
+    _SEEN_PIDS.update(pids)
+    stopped, failed = [], []
+    for pid in pids:
+        if sysplat.kill_pid(pid):
+            stopped.append(pid)
+        else:
+            failed.append(pid)
+    for d in _app_dirs():
+        pf = os.path.join(d, "panel.pid")
+        fpid = _pid(pf)
+        if not fpid or (fpid in stopped) or (not sysplat.pid_alive(fpid)):
+            _unlink(pf)
+    if failed:
+        return "", "看板停不掉（pid %s）：手动关掉那个黑窗口再试" % ",".join(map(str, failed))
+    own_ports = [p for p in _all_panel_ports() if p not in foreign_ports]
     for _ in range(15):
-        if not _port_busy(_panel_port()):
+        if not any(_port_busy(p) for p in own_ports):
             break
         time.sleep(0.4)
-    return "看板和启动器已停（pid %s）" % pid, ""
+    return "看板和启动器已停（pid %s）" % ",".join(map(str, stopped)), ""
 
 
 def stop_browser():
@@ -295,14 +607,31 @@ def stop_browser():
 
 
 def stop_caffeinate():
-    pid = _pid(CAFF_PID)
-    if not pid or not sysplat.pid_alive(pid):
-        _unlink(CAFF_PID)
+    try:
+        sysplat.allow_sleep()
+    except Exception:
+        pass
+    pids, stale_files = _discover_caffeinates()
+    for pf in stale_files:
+        _unlink(pf)
+    if not pids:
         return "防休眠没在开", ""
-    if sysplat.kill_pid(pid):
-        _unlink(CAFF_PID)
+    stopped, failed = [], []
+    for pid in pids:
+        if sysplat.kill_pid(pid, tree=False):
+            stopped.append(pid)
+        else:
+            failed.append(pid)
+    for d in _app_dirs():
+        pf = os.path.join(d, "caffeinate.pid")
+        fpid = _pid(pf)
+        if not fpid or (fpid in stopped) or (not sysplat.pid_alive(fpid)):
+            _unlink(pf)
+    if failed:
+        return "", "防休眠停不掉（pid %s）" % ",".join(map(str, failed))
+    if len(stopped) == 1:
         return "防休眠已结束", ""
-    return "", "防休眠停不掉（pid %s）" % pid
+    return "防休眠已结束（%d 个）" % len(stopped), ""
 
 
 STEPS = [
@@ -317,14 +646,16 @@ STEPS = [
 def status_lines():
     """--check：只看状态，不动任何东西。"""
     out = []
-    pid = _pid(DRIVER_PID)
-    out.append("驱动：%s" % ("在跑（pid %s）" % pid if pid and sysplat.pid_alive(pid)
-                            and _is_driver(pid) else "没在跑"))
-    pid = _pid(PANEL_PID)
-    panel_on = (pid and sysplat.pid_alive(pid) and _is_panel(pid)) or _port_busy(_panel_port())
-    out.append("看板：%s（端口 %d）" % ("在跑" if panel_on else "没在跑", _panel_port()))
+    dpids, _, _ = _discover_drivers()
+    out.append("驱动：%s" % ("在跑（pid %s）" % ",".join(map(str, dpids)) if dpids else "没在跑"))
+    ppids, _, _ = _discover_panels()
+    panel_on = bool(ppids) or _port_busy(_panel_port())
+    pdetail = ("，pid %s" % ",".join(map(str, ppids))) if ppids else ""
+    out.append("看板：%s（端口 %d%s）" % ("在跑" if panel_on else "没在跑", _panel_port(), pdetail))
     out.append("调试浏览器：%s（端口 %d）" %
                ("在跑" if _port_busy(_cdp_port()) else "没在跑", _cdp_port()))
+    cpids, _ = _discover_caffeinates()
+    out.append("防休眠：%s" % ("在跑（pid %s）" % ",".join(map(str, cpids)) if cpids else "没在开"))
     out.append("看板地址：%s" % (_read(PANEL_URL) or "—"))
     return out
 

@@ -255,35 +255,47 @@ def last_session():
     return "", ""
 
 
-def ensure_browser(platform=None, restore=True):
-    """把调试实例拉起来，保证你点的那家平台首页开着。
+_ENSURE_BROWSER_LOCK = threading.Lock()
 
-    2026-10-24 起不再自动补开另一家的首页：以前"缺哪个补哪个"，
-    每次开机都会多一个用不上的标签页，还干扰驱动开机挑页。
-    另一家要用时在面板点一下切换 —— 驱动找不到标签页会自己开首页
-    （driver.do_switch 里已有这个兜底），行为不缺。
 
-    2026-10-24 通用化：调试口默认 9222，被电脑上其他软件占用时自动往后
-    挑空闲端口（9223、9224…），并在选中后：
-      1) 写进环境变量 AUTOPLAY_CDP_PORT —— 看板、驱动、看门狗全部跟着用；
-      2) 写进「程序」目录的 cdp-port.txt —— 一键刷课脚本和诊断脚本读它。
+def ensure_browser(platform=None, restore=True, start_url=None, open_platforms=None):
+    """把调试实例拉起来（线程安全，防止启动回调与前端切平台并发双拉 Edge）。
+
+    2026-12-02 简洁启动：默认只打开控制台（start_url），不自动打开任何课程平台标签页；
+    等用户在控制台点击优课或学习通后再按需新开对应标签（单线程策略）。
+    仅当显式指定 --platform 或调用方传 open_platforms=True 时才顺手开平台页。
     """
+    with _ENSURE_BROWSER_LOCK:
+        return _ensure_browser_unlocked(
+            platform=platform,
+            restore=restore,
+            start_url=start_url,
+            open_platforms=open_platforms,
+        )
+
+
+def _ensure_browser_unlocked(platform=None, restore=True, start_url=None, open_platforms=None):
+    if open_platforms is None:
+        open_platforms = (start_url is None)
     # 优先级：命令行显式点过的平台 > 上次刷的那家（含那一页）> 优课首页
     restored = ""
-    if restore and platform not in HOME_URL:
+    if open_platforms and restore and platform not in HOME_URL:
         _k, _u = last_session()
         if _k:
             platform, restored = _k, _u
-    platform = platform if platform in HOME_URL else "uooc"
-    if not restored:
+    if platform in HOME_URL:
+        os.environ["AUTOPLAY_PLATFORM"] = platform
+    elif open_platforms:
+        platform = "uooc"
+        os.environ["AUTOPLAY_PLATFORM"] = platform
+    if open_platforms and not restored and platform in HOME_URL:
         restored = HOME_URL[platform]
-    os.environ["AUTOPLAY_PLATFORM"] = platform
-    if restored != HOME_URL[platform]:
+    if open_platforms and platform in HOME_URL and restored != HOME_URL[platform]:
         # 驱动开机挑页时按这个加分：恢复的那家必须优先，别又去打分猜
         os.environ["AUTOPLAY_RESTORE_KEY"] = platform
     else:
         os.environ.pop("AUTOPLAY_RESTORE_KEY", None)
-    first = restored
+    first = start_url or restored or HOME_URL.get(platform or "uooc", HOME_URL["uooc"])
 
     # 优先级：环境变量 > 上次记录的 cdp-port.txt > 默认 9222。
     # “补开浏览器”这类二次调用（.command 的已运行分支/诊断脚本）多半不带
@@ -323,15 +335,13 @@ def ensure_browser(platform=None, restore=True):
         os.environ["AUTOPLAY_CDP_PORT"] = str(port)
         print("[浏览器] 端口 %d 被其他程序占用，调试浏览器改用 %d" % (PORT, port), flush=True)
     # 最终选中的端口必须写进环境变量 —— 看板(serve)和驱动的调试端口都是从这里读的。
-    # 以前只有"9222 被占用、当场换口"那个分支才写；如果端口是从 cdp-port.txt
-    # 读回来的（上次就换过口），这里不写，serve/驱动就会退回默认 9222，
-    # 于是"浏览器明明开着、看板却说连不上/驱动一直找不到标签页"
-    # （诊断为调试端口没传给子进程，2026-10-25 修复）。
     os.environ["AUTOPLAY_CDP_PORT"] = str(port)
     _write_port_file(port)          # 复用别人的 9222 也要记录，诊断脚本才找得到
 
     if debug_up(port):
         print("[浏览器] 调试端口 %d 已就绪，复用当前窗口" % port, flush=True)
+        if start_url:
+            sysplat.open_url(start_url, cdp_port=port)
     else:
         exe = sysplat.find_edge() or sysplat.find_chrome()
         if not exe:
@@ -367,22 +377,17 @@ def ensure_browser(platform=None, restore=True):
             if getattr(sys, "frozen", False):
                 sysplat.show_error_dialog("专用浏览器未能就绪", msg)
             return False
-    # 端口就绪后：先把"上次那一页"开出来（打不开就退到那家首页），
-    # 另一家也顺手开个首页备用 —— 临时换家点一下就能用，不用自己找
-    # （用户 2026-10-25 要求：1 两家都开 2 记住上次那家 3 恢复到那节课）。
-    if not has_platform(platform, port):
-        opened = False
-        if restored != HOME_URL[platform] and _url_is_platform(restored, platform):
-            opened = open_tab(restored, port)
-            if opened:
-                print("[浏览器] 已恢复到上次那一页", flush=True)
-            else:
-                print("[浏览器] 上次那一页打不开，退回平台首页", flush=True)
-        if not opened:
-            open_tab(HOME_URL[platform], port)
-    for _k in HOME_URL:
-        if _k != platform and not has_platform(_k, port):
-            open_tab(HOME_URL[_k], port)
+    if open_platforms and platform in HOME_URL:
+        if not has_platform(platform, port):
+            opened = False
+            if restored != HOME_URL[platform] and _url_is_platform(restored, platform):
+                opened = open_tab(restored, port)
+                if opened:
+                    print("[浏览器] 已恢复到上次那一页", flush=True)
+                else:
+                    print("[浏览器] 上次那一页打不开，退回平台首页", flush=True)
+            if not opened:
+                open_tab(HOME_URL[platform], port)
     return True
 
 
@@ -459,7 +464,9 @@ def main():
         if "--no-browser" not in args:
             cdp_p = _current_cdp_port()
             if not debug_up(cdp_p):
-                ensure_browser(platform if explicit else None)
+                ensure_browser(platform if explicit else None,
+                               start_url=living, open_platforms=explicit)
+                return 0
         sysplat.open_url(living, cdp_port=_current_cdp_port())
         return 0
 
@@ -468,20 +475,24 @@ def main():
 
     def _boot_services():
         try:
-            if not no_browser:
-                # 显式给了 --platform 就听用户的；没给就让启动器按"上次那家"来
-                ok = ensure_browser(platform if explicit else None)
+            def _on_panel_ready(panel_url):
+                if no_browser:
+                    return
+                ok = ensure_browser(platform if explicit else None,
+                                    start_url=panel_url,
+                                    open_platforms=explicit)
                 if not ok and frozen:
                     try:
                         import tray as _tray
                         _tray.stop_tray()
                     except Exception:
                         pass
-                    return 1
+
             if (not frozen) and os.environ.get("AUTOPLAY_AUTORELOAD", "1") != "0":
                 threading.Thread(target=_autoreload_loop, args=(args,), daemon=True,
                                  name="autoreload").start()
-            rc = serve.main()
+            rc = serve.main(on_ready=None if no_browser else _on_panel_ready,
+                            auto_start_driver=explicit)
             if rc and frozen:
                 try:
                     import tray as _tray
@@ -512,9 +523,11 @@ def main():
             import tray as _tray
             if _tray.available():
                 def _open_panel():
+                    panel_u = serve.current_panel_url()
                     if not no_browser and not debug_up(_current_cdp_port()):
-                        ensure_browser(platform if explicit else None)
-                    sysplat.open_url(serve.current_panel_url(), cdp_port=_current_cdp_port())
+                        ensure_browser(None, start_url=panel_u, open_platforms=False)
+                        return
+                    sysplat.open_url(panel_u, cdp_port=_current_cdp_port())
 
                 _tray.run_tray(
                     version=APP_VERSION,

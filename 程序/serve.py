@@ -46,6 +46,10 @@ UI_CTYPES = {".css": "text/css; charset=utf-8",
 # POST 请求体上限（本地看板用不着大包；超过就当坏请求拒掉，别裸 read 一个任意长度）
 BODY_MAX = 1 << 20
 STOPPED = {"v": False}
+# 待机态：启动时只开控制台、不自动开课程页也不拉驱动，等用户点选平台后再启动。
+STANDBY = {"v": False}
+_SWITCH_LOCK = threading.Lock()
+_BOOTING_STATUS = {"until": 0.0, "plat": ""}
 FROZEN = bool(getattr(sys, "frozen", False))
 # 每次拉起驱动都把 Popen 记下来;看门狗定期 poll() 收尸。
 # 没有这一步,驱动退出后会变成僵尸进程,POSIX 上 os.kill(pid,0) 对僵尸也算活,
@@ -116,7 +120,9 @@ def pid_is_driver(pid):
     if not cmd:
         # 读不到命令行（Windows 上 wmic 偶尔读空）就退回“查活着”的旧标准。
         return True
-    return "driver.py" in cmd.replace(".\\", "") or "--driver" in cmd
+    import re as _re
+    c = cmd.replace("\\", "/")
+    return bool(_re.search(r"(?:^|[\s/\"'])driver\.py(?=$|[\s\"'])", c, _re.I)) or ("--driver" in c.split())
 
 
 def spawn_driver(resume_key=""):
@@ -131,7 +137,13 @@ def spawn_driver(resume_key=""):
     else:
         args = [sys.executable, os.path.join(RES_DIR, "driver.py")]
     try:
-        env_extra = {"AUTOPLAY_RESUME_KEY": resume_key} if resume_key else None
+        # 把当前看板 PID 和端口传给驱动：看板崩溃/被强杀时驱动可自保退出，不再变孤儿挂防休眠。
+        env_extra = {
+            "AUTOPLAY_PANEL_PID": str(os.getpid()),
+            "AUTOPLAY_PANEL_PORT": str(PORT),
+        }
+        if resume_key:
+            env_extra["AUTOPLAY_RESUME_KEY"] = resume_key
         p = sysplat.popen_detached(args, cwd=APP_DIR, log_path=os.path.join(APP_DIR, "driver.log"),
                                    env_extra=env_extra)
         with _DRIVER_LOCK:
@@ -330,9 +342,9 @@ def _save_notify(conf, mod):
 
 
 def _browser_port_up():
-    """调试浏览器是否开着（调试端口有没有人听，默认 9222）。"""
+    """调试浏览器是否开着（调试端口有没有人听，统一走 _cdp_port()）。"""
     try:
-        _cdp = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
+        _cdp = _cdp_port()
         with socket.create_connection(("127.0.0.1", _cdp), timeout=1):
             return True
     except Exception:
@@ -429,11 +441,19 @@ _PROGRESS_JS = r"""
 
 
 def _cdp_port():
+    env_p = (os.environ.get("AUTOPLAY_CDP_PORT") or "").strip()
+    if env_p.isdigit():
+        p = int(env_p)
+        if 1024 <= p <= 65535:
+            return p
     try:
         with open(os.path.join(APP_DIR, "cdp-port.txt"), "r", encoding="utf-8") as f:
-            return int((f.read() or "").strip() or 9222)
+            p = int((f.read() or "").strip() or 9222)
+        if 1024 <= p <= 65535:
+            return p
     except Exception:
-        return 9222
+        pass
+    return 9222
 
 
 def fit_board_window(want_w, want_h):
@@ -756,8 +776,11 @@ def uooc_progress_tick(force=False):
     stale = (not items) or (now - updated > UOOC_PROGRESS_TTL)
     note = ""
     with _UOOC_LOCK:
+        # 待机态下不偷偷拉起后台标签页（仅用户手动点刷新 force=True 时执行）
+        if (STANDBY["v"] or STOPPED["v"] or not _browser_port_up()) and not force:
+            note = "待机中 · 选择平台后自动同步"
         # 独占任务（成绩/作业/讨论）占用浏览器时不抢开后台标签，避免并发干扰 CDP。
-        if LEASE.is_busy() and not force:
+        elif LEASE.is_busy() and not force:
             note = "浏览器正被「%s」占用，稍后自动统计" % LEASE.status().get("label", "其他任务")
         # 优课统计是开一个后台标签页调接口、读完就关，不碰正在播放的那个标签页，
         # 所以刷课中也可以扫；学习通那套要读课程列表页，仍然等暂停后再扫。
@@ -817,7 +840,9 @@ def course_progress_tick(force=False):
     stale = (not items) or (now - updated > COURSE_PROGRESS_TTL)
     note = ""
     with _PROGRESS_LOCK:
-        if _driver_running():
+        if (STANDBY["v"] or STOPPED["v"] or not _browser_port_up()) and not force:
+            note = "待机中 · 选择平台后自动同步"
+        elif _driver_running():
             note = "刷课中不刷新统计（暂停后自动统计）"
         elif LEASE.is_busy() and not force:
             note = "浏览器正被「%s」占用，稍后自动统计" % LEASE.status().get("label", "其他任务")
@@ -1876,7 +1901,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(got[1], got[0])
             return self._send("not found", "text/plain; charset=utf-8", 404)
         if p == "/status.json":
-            return self._send(read("status.json") or "{}", "application/json; charset=utf-8")
+            if STANDBY["v"] and not driver_alive():
+                return self._json(_standby_status())
+            raw_st = read("status.json") or "{}"
+            if _BOOTING_STATUS["until"] > time.time():
+                try:
+                    st_obj = json.loads(raw_st)
+                except Exception:
+                    st_obj = {}
+                ts_v = float((st_obj or {}).get("ts", 0) or 0)
+                if not st_obj or (time.time() - ts_v > 15):
+                    boot = _standby_status()
+                    boot["standby"] = False
+                    boot["running"] = True
+                    boot["platform_key"] = _BOOTING_STATUS.get("plat") or ""
+                    boot["last_action"] = "正在启动驱动…"
+                    return self._json(boot)
+            return self._send(raw_st, "application/json; charset=utf-8")
         if p == "/tasks.json":
             return self._send(read("tasks.json") or "{}", "application/json; charset=utf-8")
         if p in ("/hw/list", "/hw/deadlines"):
@@ -2021,7 +2062,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             cmd = (qs.get("cmd", [""])[0] or "").strip()
             if cmd == "start":
+                if not driver_alive() and not _live_platform_tabs():
+                    return self._json({"ok": False, "msg": "请先在下方选择一个课程平台"})
                 STOPPED["v"] = False
+                STANDBY["v"] = False
                 if driver_alive():
                     return self._json({"ok": True, "msg": "已在运行", "pid": driver_pid()})
                 pid = spawn_driver()
@@ -2037,22 +2081,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not tid:
                     return self._json({"ok": False, "msg": "缺 target 参数"}, 400)
                 STOPPED["v"] = False
+                STANDBY["v"] = False
                 if not driver_alive():
                     spawn_driver()
                     time.sleep(0.6)
                 ok = write_control("select:" + tid)
                 return self._json({"ok": ok, "msg": "选中 " + tid[:8], "target": tid})
             if cmd == "switch":
-                # 看板上点平台：让驱动连到那家的标签页接着刷（驱动没活就先拉起来）
-                plat = (qs.get("platform", [""])[0] or "").strip()
+                # 单线程平台选择/切换：同窗按需打开所选平台标签（保留旧平台标签不关），
+                # 再启动或切换驱动接管该平台。
+                plat = (qs.get("platform", [""])[0] or "").strip().lower()
                 if not plat:
                     return self._json({"ok": False, "msg": "缺 platform 参数"}, 400)
+                opened_ok, opened_msg = _ensure_platform_tab(plat)
+                if not opened_ok:
+                    return self._json({"ok": False, "msg": opened_msg or ("无法打开平台 " + plat)})
                 STOPPED["v"] = False
-                if not driver_alive():
-                    spawn_driver()
-                    time.sleep(0.6)
+                STANDBY["v"] = False
                 ok = write_control("switch:" + plat)
-                return self._json({"ok": ok, "msg": "切换到 " + plat, "platform": plat})
+                if not driver_alive():
+                    _BOOTING_STATUS["plat"] = plat
+                    _BOOTING_STATUS["until"] = time.time() + 5.0
+                    spawn_driver(resume_key=plat)
+                return self._json({"ok": ok, "msg": opened_msg or ("已切换到 " + plat), "platform": plat})
             return self._json({"ok": False, "msg": "未知命令"}, 400)
         if p == "/clipboard":
             # 答题助手：读系统剪贴板（「粘贴剪贴板」按钮用）。剪贴板是敏感数据，
@@ -2615,41 +2666,120 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def _panel_url_candidates():
-    """看板可能所在的地址：panel-url.txt 里记录的 + 默认/环境给的端口。"""
-    cands = []
+def _tcp_listening(port, timeout=0.25):
     try:
-        with open(os.path.join(APP_DIR, "panel-url.txt"), "r", encoding="utf-8") as f:
-            _u = f.read().strip()
-        if _u.startswith("http://127.0.0.1:"):
-            cands.append(_u)
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=timeout):
+            return True
     except Exception:
-        pass
-    try:
-        _p = int(os.environ.get("AUTOPLAY_PORT", "8787"))
-    except Exception:
-        _p = 8787
-    _u2 = "http://127.0.0.1:%d/" % _p
-    if _u2 not in cands:
-        cands.append(_u2)
-    return cands
+        return False
 
 
-def _living_panel():
-    """已经活着的看板地址（都不活着返回空串）。判据：/status.json 能 200。"""
+def _probe_own_panel(url, timeout=1.5):
+    """核对指定地址是否真的是本程序的看板服务（200 且 status.json 含 running 字段）。"""
     try:
         import urllib.request as _ur
         _op = _ur.build_opener(_ur.ProxyHandler({}))
-        for u in _panel_url_candidates():
-            try:
-                with _op.open(u + "status.json", timeout=1.5) as r:
-                    if r.status == 200:
-                        return u
-            except Exception:
-                continue
+        base = url.rstrip("/") + "/"
+        with _op.open(base + "status.json", timeout=timeout) as r:
+            if r.status != 200:
+                return False
+            data = json.loads(r.read().decode("utf-8", "replace") or "{}")
+            return isinstance(data, dict) and ("running" in data or "standby" in data)
+    except Exception:
+        return False
+
+
+def _panel_url_candidates(base_port=None):
+    """看板可能所在的地址：各数据目录的 panel-url.txt + 目标端口（非隔离模式兼顾顺延端口段）。"""
+    cands = []
+    dirs = [APP_DIR]
+    for d in sysplat.all_app_dirs():
+        if d not in dirs:
+            dirs.append(d)
+    for d in dirs:
+        try:
+            with open(os.path.join(d, "panel-url.txt"), "r", encoding="utf-8") as f:
+                _u = f.read().strip()
+            if _u.startswith("http://127.0.0.1:"):
+                _u = _u.rstrip("/") + "/"
+                if _u not in cands:
+                    cands.append(_u)
+        except Exception:
+            pass
+    if base_port is not None:
+        _p = int(base_port)
+    else:
+        try:
+            _p = int(os.environ.get("AUTOPLAY_PORT", "8787"))
+        except Exception:
+            _p = 8787
+    _u2 = "http://127.0.0.1:%d/" % _p
+    if _u2 not in cands:
+        cands.append(_u2)
+    # 普通单实例模式下，把顺延端口段里正在监听的端口也纳入探测，防止 panel-url.txt 丢失后起双看板
+    isolated = bool((os.environ.get("AUTOPLAY_DATA_DIR") or "").strip()) or sysplat.multi_mode()
+    if not isolated:
+        for _cand_p in range(_p + 1, _p + 13):
+            _uc = "http://127.0.0.1:%d/" % _cand_p
+            if _uc not in cands and _tcp_listening(_cand_p, timeout=0.18):
+                cands.append(_uc)
+    return cands
+
+
+def _living_panel(base_port=None):
+    """已经活着的本程序看板地址（都不活着返回空串）。"""
+    try:
+        for u in _panel_url_candidates(base_port=base_port):
+            if _probe_own_panel(u):
+                return u
     except Exception:
         pass
     return ""
+
+
+def _bind_or_reuse_panel(srv_cls, base_port):
+    """绑定看板端口：优先复用已存在的本程序看板，绝不盲目顺延掩盖旧实例。
+
+    返回 (status, value):
+      - ("bound", (srv, port))      → 成功绑定端口
+      - ("reuse", url)              → 目标/顺延端口上已有本程序看板，直接唤起复用
+      - ("error", message)          → 端口全部不可用或旧实例无法清理
+    """
+    isolated = bool((os.environ.get("AUTOPLAY_DATA_DIR") or "").strip()) or sysplat.multi_mode()
+    for _p in range(base_port, base_port + 13):
+        try:
+            srv = srv_cls(("127.0.0.1", _p), Handler)
+            return "bound", (srv, _p)
+        except OSError:
+            url = "http://127.0.0.1:%d/" % _p
+            # 1) 端口被占用时，先确认是不是本程序自己的看板（避免竞态或跨数据目录掩盖旧实例）
+            if _probe_own_panel(url, timeout=1.2):
+                return "reuse", url
+            # 2) HTTP 无响应：非隔离模式下再查占用进程是不是卡死的旧看板
+            if not isolated:
+                try:
+                    import exit as _exit_mod
+                    occ_pid = _exit_mod._pid_by_port(_p)
+                    if occ_pid and occ_pid != os.getpid() and _exit_mod._is_panel(occ_pid):
+                        if sysplat.kill_pid(occ_pid):
+                            for _ in range(15):
+                                if not _tcp_listening(_p, timeout=0.2):
+                                    break
+                                time.sleep(0.25)
+                            try:
+                                srv = srv_cls(("127.0.0.1", _p), Handler)
+                                return "bound", (srv, _p)
+                            except OSError:
+                                pass
+                        return "error", (
+                            "检测到端口 %d 上存在无响应的旧挂机助手进程（pid %d）且无法自动关闭，"
+                            "请先执行「彻底退出」或结束该进程后再启动。" % (_p, occ_pid)
+                        )
+                except Exception:
+                    pass
+            # 3) 确认不是本程序（是其他软件占了该端口），才顺延尝试下一个端口
+            continue
+    return "error", "看板起不来：%d~%d 端口全被其他软件占用，请先关掉占用端口的软件再重试。" % (base_port, base_port + 12)
 
 
 def current_panel_url():
@@ -2660,7 +2790,11 @@ def current_panel_url():
 
 def restart_driver():
     """供托盘菜单调用：安全停掉旧驱动并拉起新驱动，不中断看板与浏览器。"""
+    if not driver_alive() and not _live_platform_tabs():
+        # 待机态且尚未打开任何课程平台页时，不拉空转驱动、不解除待机态
+        return 0
     STOPPED["v"] = False
+    STANDBY["v"] = False
     try:
         import exit as _exit_mod
         _exit_mod._run_step(_exit_mod.stop_driver)
@@ -2672,15 +2806,17 @@ def restart_driver():
 
 def graceful_quit():
     """统一安全退出（网页按钮 & 系统托盘共用）：
-    先存进度停驱动 → 关专用调试浏览器 → 停防休眠 → 清托盘图标 → 结束当前进程。
+    先存进度停驱动 → 清可能残留的历史旧看板 → 关专用调试浏览器 → 停防休眠 → 清托盘图标 → 结束当前进程。
     """
     STOPPED["v"] = True
     done, errs = [], []
+    me = os.getpid()
     try:
         import exit as _exit_mod
         for label, fn in (
             ("双实例", _exit_mod.stop_multi),
             ("驱动", _exit_mod.stop_driver),
+            ("历史看板", lambda: _exit_mod.stop_panel(exclude_pids={me})),
             ("调试浏览器", _exit_mod.stop_browser),
             ("防休眠", _exit_mod.stop_caffeinate),
         ):
@@ -2689,13 +2825,24 @@ def graceful_quit():
                 errs.append(label)
             elif ok_m:
                 done.append(label)
-        try:
-            if os.path.exists(PANEL_PID_PATH):
-                os.remove(PANEL_PID_PATH)
-        except Exception:
-            pass
+        # 清理所有数据目录中属于本进程（或已失效）的 panel.pid
+        for d in ([APP_DIR] + [x for x in sysplat.all_app_dirs() if x != APP_DIR]):
+            pp = os.path.join(d, "panel.pid")
+            try:
+                if os.path.exists(pp):
+                    with open(pp, "r", encoding="utf-8", errors="replace") as _f:
+                        raw = _f.read().strip()
+                    fpid = int(raw) if raw.isdigit() else 0
+                    if (not fpid) or fpid == me or (not sysplat.pid_alive(fpid)):
+                        os.remove(pp)
+            except Exception:
+                pass
         done.append("看板/启动器")
         _exit_mod._record(done, errs)
+    except Exception:
+        pass
+    try:
+        sysplat.allow_sleep()
     except Exception:
         pass
     try:
@@ -2706,7 +2853,93 @@ def graceful_quit():
     os._exit(0)
 
 
-def main():
+def _live_platform_tabs():
+    """快速探测当前调试浏览器里已打开的平台标签页（不阻塞、不新开标签）。"""
+    out = {}
+    try:
+        import urllib.request as _ur
+        import platforms as _plats
+        port = _cdp_port()
+        op = _ur.build_opener(_ur.ProxyHandler({}))
+        with op.open("http://127.0.0.1:%d/json/list" % port, timeout=1.0) as r:
+            tabs = json.loads(r.read().decode("utf-8", "replace") or "[]")
+        for t in (tabs if isinstance(tabs, list) else []):
+            if t.get("type") != "page":
+                continue
+            u = t.get("url") or ""
+            if u.lower().startswith(("http://127.0.0.1", "http://localhost")):
+                continue
+            k = _plats.detect(u)
+            if k:
+                out.setdefault(k, u[:90])
+    except Exception:
+        pass
+    return out
+
+
+def _standby_status():
+    """待机态状态快照：只开控制台、尚未选择平台时返回给前端，避免误报断连。"""
+    risk = {"total": 0, "note": "", "trend": "", "records": []}
+    try:
+        raw = json.loads(read("risk.json") or "{}")
+        recs = raw.get("records") or []
+        if isinstance(recs, list) and recs:
+            risk = {"total": len(recs), "last": recs[-1], "records": recs[-30:]}
+    except Exception:
+        pass
+    return {
+        "running": False,
+        "standby": True,
+        "paused": False,
+        "connected": False,
+        "ts": time.time(),
+        "ts_str": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "platform_key": "",
+        "platform": "",
+        "tabs": _live_platform_tabs(),
+        "tab_list": [],
+        "os": ("windows" if sysplat.IS_WIN else ("macos" if sysplat.IS_MAC else "linux")),
+        "video": {"exists": False},
+        "quiz": {"active": False, "kind": None},
+        "needs_login": False,
+        "course": None,
+        "session": {"elapsed_sec": 0, "videos_done": 0, "switched": 0},
+        "events": [],
+        "risk": risk,
+        "last_action": "待机中 · 请选择课程平台",
+    }
+
+
+def _ensure_platform_tab(plat):
+    """按需在同一个调试浏览器窗口里打开（或复用）所选平台标签，保留其他已开平台标签。"""
+    import launcher as _launcher
+    plat_names = {"uooc": "优课", "chaoxing": "学习通"}
+    if plat not in _launcher.HOME_URL:
+        return False, "暂不支持平台：%s" % plat
+    with _SWITCH_LOCK:
+        port = _cdp_port()
+        if not _launcher.debug_up(port):
+            ok = _launcher.ensure_browser(None, start_url=current_panel_url(), open_platforms=False)
+            if not ok:
+                return False, "调试浏览器未就绪，请检查 Edge 是否被拦截"
+            port = _cdp_port()
+        if _launcher.has_platform(plat, port):
+            return True, "已切换到「%s」" % plat_names.get(plat, plat)
+        # 优先恢复 24 小时内该平台对应的课程入口，否则打开该平台首页
+        target_url = _launcher.HOME_URL[plat]
+        try:
+            lk, lu = _launcher.last_session()
+            if lk == plat and lu and _launcher._url_is_platform(lu, plat):
+                target_url = lu
+        except Exception:
+            pass
+        if _launcher.open_tab(target_url, port=port):
+            return True, "已打开「%s」标签页" % plat_names.get(plat, plat)
+        return False, "打开「%s」标签页失败，请手动在浏览器里打开" % plat_names.get(plat, plat)
+
+
+def main(on_ready=None, auto_start_driver=False):
+    global PORT
     port = PORT
     for a in sys.argv[1:]:
         if a.isdigit():
@@ -2717,7 +2950,7 @@ def main():
     # 防止第二个看板：重复双击/再开窗口会再跑一次 launcher，以前会在别的
     # 端口再绑一个看板，两个看板各自拉驱动互相打架（10-24 实测出过这种
     # “影子看板”，日志里多进程抢刷一节课）。已经有活着的看板就直接唤起它并退出。
-    _up = _living_panel()
+    _up = _living_panel(base_port=port)
     if _up:
         print("看板已在运行：%s（唤起已有看板，不重复起）" % _up, flush=True)
         if os.environ.get("AUTOPLAY_OPEN_PANEL", "1") != "0":
@@ -2725,31 +2958,47 @@ def main():
             sysplat.open_url(_up, cdp_port=_cdp)
         return 0
 
-    if not driver_alive():
-        spawn_driver()
-    threading.Thread(target=watchdog, daemon=True).start()
-
     # 多线程版：面板接口偶尔会阻塞好几秒（测试推送 4 通道 × 6 秒超时），
     # 单线程版会让整个看板跟着卡住（诊断为面板整体冻结，2026-10-24 修复）。
     socketserver.TCPServer.allow_reuse_address = True
     srv_cls = socketserver.ThreadingTCPServer
     srv_cls.daemon_threads = True
-    # 8787 被别的软件占用时自动往后换空端口（最多试 12 个），换完把最终
-    # 地址写进 panel-url.txt——一键启动脚本靠它开对网页。
-    srv = None
-    for _p in range(port, port + 13):
-        try:
-            srv = srv_cls(("127.0.0.1", _p), Handler)
-            port = _p
-            break
-        except OSError:
-            continue
-    if srv is None:
-        msg = "看板起不来：%d~%d 端口全被其他软件占用，请先关掉占用端口的软件再重试。" % (port, port + 12)
+    # 仅在端口被外部无关软件占用时才顺延；若被本程序旧看板占用则复用或清理，绝不掩盖旧实例。
+    bind_st, bind_val = _bind_or_reuse_panel(srv_cls, port)
+    if bind_st == "reuse":
+        print("看板已在运行：%s（唤起已有看板，不重复起）" % bind_val, flush=True)
+        if os.environ.get("AUTOPLAY_OPEN_PANEL", "1") != "0":
+            _cdp = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
+            sysplat.open_url(bind_val, cdp_port=_cdp)
+        return 0
+    if bind_st != "bound":
+        msg = str(bind_val)
         print(msg, flush=True)
         if FROZEN:
             sysplat.show_error_dialog("挂机助手启动失败", msg)
         return 1
+    srv, port = bind_val
+    PORT = port
+
+    # 确认端口归自己后再启动驱动和看门狗，避免复用已有看板时多拉一个驱动
+    # 简洁启动：默认进入待机态，不自动拉起刷课驱动，等用户在前端选平台后再启动；
+    # 若驱动原本已在运行（例如代码热重载重启看板），则保持运行态不打断。
+    defer_driver = False
+    if driver_alive():
+        STOPPED["v"] = False
+        STANDBY["v"] = False
+    elif auto_start_driver:
+        STOPPED["v"] = False
+        STANDBY["v"] = False
+        if on_ready is not None:
+            # 等 on_ready 里的 ensure_browser 确定并写入最终 CDP 端口后再拉起驱动，避免换口竞态
+            defer_driver = True
+        else:
+            spawn_driver()
+    else:
+        STOPPED["v"] = True
+        STANDBY["v"] = True
+    threading.Thread(target=watchdog, daemon=True).start()
     with srv:
         url = "http://127.0.0.1:%d/" % port
         try:
@@ -2765,8 +3014,16 @@ def main():
         except Exception:
             pass
         print("看板: %s" % url, flush=True)
-        if os.environ.get("AUTOPLAY_OPEN_PANEL", "1") != "0":
-            _cdp = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
+        if on_ready is not None:
+            def _run_ready(u=url):
+                res = on_ready(u)
+                if res is False:
+                    return
+                if defer_driver and not STOPPED["v"] and not driver_alive() and _browser_port_up():
+                    spawn_driver()
+            threading.Thread(target=_run_ready, daemon=True, name="open-browser").start()
+        elif os.environ.get("AUTOPLAY_OPEN_PANEL", "1") != "0":
+            _cdp = _cdp_port()
             threading.Timer(1.2, lambda: sysplat.open_url(url, cdp_port=_cdp)).start()
         try:
             srv.serve_forever()

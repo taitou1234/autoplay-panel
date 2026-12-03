@@ -126,6 +126,44 @@ def main():
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 
+    # ---- list_processes / all_app_dirs / 防休眠生命周期（2026-12-02 防孤儿修复） ----
+    procs = sysplat.list_processes()
+    me = os.getpid()
+    check("list_processes 返回当前进程", any(p == me for p, _, _ in procs), len(procs))
+
+    tmp_iso = tempfile.mkdtemp(prefix="ap_iso_test_")
+    old_data_env = os.environ.get("AUTOPLAY_DATA_DIR")
+    try:
+        os.environ["AUTOPLAY_DATA_DIR"] = tmp_iso
+        dirs_iso = sysplat.all_app_dirs()
+        check("隔离模式下 all_app_dirs 仅返回隔离目录",
+              len(dirs_iso) == 1 and os.path.realpath(dirs_iso[0]) == os.path.realpath(tmp_iso),
+              dirs_iso)
+        if sysplat.IS_MAC and sysplat.shutil.which("caffeinate"):
+            ok_sleep = sysplat.prevent_sleep("unit_test")
+            st_sleep = sysplat.sleep_state()
+            caff_pid = st_sleep.get("pid", 0)
+            caff_file = os.path.join(tmp_iso, "caffeinate.pid")
+            check("macOS prevent_sleep 启动 caffeinate 并写入 pid 文件",
+                  ok_sleep and caff_pid > 0 and sysplat.pid_alive(caff_pid)
+                  and os.path.isfile(caff_file)
+                  and open(caff_file, encoding="utf-8").read().strip() == str(caff_pid),
+                  (ok_sleep, st_sleep, os.path.isfile(caff_file)))
+            sysplat.allow_sleep()
+            time.sleep(0.2)
+            check("macOS allow_sleep 终止 caffeinate 并清理 pid 文件",
+                  (not sysplat.sleep_state().get("held"))
+                  and (not sysplat.pid_alive(caff_pid))
+                  and (not os.path.exists(caff_file)),
+                  (sysplat.sleep_state(), sysplat.pid_alive(caff_pid), os.path.exists(caff_file)))
+    finally:
+        sysplat.allow_sleep()
+        if old_data_env is None:
+            os.environ.pop("AUTOPLAY_DATA_DIR", None)
+        else:
+            os.environ["AUTOPLAY_DATA_DIR"] = old_data_env
+        shutil.rmtree(tmp_iso, ignore_errors=True)
+
     print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL
                          else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))
     return 0 if not FAIL else 1

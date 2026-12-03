@@ -285,20 +285,19 @@ document.addEventListener('keydown', e=>{
 });
 function renderPills(cur){
   const row = $('#pills');
-  /* 实盘：驱动会告诉我们哪几家平台开着标签页（V.s.tabs） */
+  /* 实盘：驱动或待机状态会告诉我们哪几家平台开着标签页（V.s.tabs） */
   const tabs = (MODE === 'live' && V && V.s && V.s.tabs) || {};
   /* 被拦截状态也要进签名，否则缓存命中、灯不会从绿转红 */
   const pal = (MODE === 'live' && V && V.s && V.s.alert) || null;
   /* 驱动不上报也要进签名，否则平台灯一直绿着"运行中"，跟底下"已停止"打架 */
   const dead = liveDead(), stopped = liveStopped();
-  /* 暂停 / 等登录也要进签名和灯色：以前只看 running，暂停了灯还绿着写"运行中"，
-     跟旁边的"已暂停"自相矛盾（2026-11-14 修） */
   const _vs = (V && V.s) || {};
+  const standby = MODE === 'live' && !!_vs.standby;
   const holdWarn = !!(_vs.needs_login ||
     (_vs.paused && _vs.pause_reason && _vs.pause_reason !== '手动暂停'));
   const hold = holdWarn || !!_vs.paused;
   /* 内容没变就不重建：按钮每秒被拆装会让你点击落空 */
-  const sig = 'pills|' + MODE + '|' + cur + '|' + (pal ? 'AL' : '')
+  const sig = 'pills2|' + MODE + '|' + cur + '|' + (standby ? 'SB' : '') + '|' + (pal ? 'AL' : '')
     + '|' + (dead ? (stopped ? 'S' : 'D') : '') + '|' + (holdWarn ? 'W' : (hold ? 'P' : '')) + '|' + Object.keys(PLATS).map(k=>{
     const P = PLATS[k];
     return (k===cur ? '*' : '') + k + P.name + (P.planned ? 'x' : '') + (tabs[k] ? 't' : '');
@@ -310,17 +309,15 @@ function renderPills(cur){
     const P = PLATS[k];
     /* 实盘里还没接入的平台（智慧树/雨课堂）不占位置，纯噪音 */
     if (MODE === 'live' && P.planned) return;
-    const running = k === cur;
+    const running = !standby && k === cur;
     const opened = !!tabs[k];
-    /* 纯状态灯：不可点、不做跳转。切平台靠浏览器里切标签页，驱动会自己跟过去；
-       双实例并行之后这两个灯就是"谁在跑"的唯一指示，点它没有任何意义。
-       被平台拦住时灯必须转红 —— 绿色"运行中"配一张停手截图是自相矛盾的。 */
     const al = pal;
     const blocked = running && al;
-    const b = document.createElement('span');
-    b.className = 'pill' + (running
+    const b = document.createElement(P.planned ? 'span' : 'button');
+    if (!P.planned) b.type = 'button';
+    b.className = 'pill' + (P.planned ? ' nix' : ' plat-btn') + (running
         ? (blocked ? ' err' : (dead ? ' off' : (holdWarn ? ' warn' : (hold ? ' off' : ' on'))))
-        : '') + (P.planned?' nix':'')
+        : '')
       + (!running && !P.planned && MODE === 'live' && !opened ? ' off' : '');
     b.innerHTML = '<i></i>' + P.name + '<small></small>';
     b.querySelector('small').textContent =
@@ -330,23 +327,46 @@ function renderPills(cur){
                 : _vs.paused ? '已暂停'
                 : '运行中')
       : P.planned ? '规划中'
-      : MODE === 'live' ? (opened ? '已打开' : '未打开')
-      : '未开启';
+      : MODE === 'live' ? (standby ? (opened ? '已打开 · 点此开始' : '点此打开')
+                                   : (opened ? '已打开 · 切换' : '打开并切换'))
+      : '点此切换';
+    if (!P.planned){
+      b.title = running
+        ? (dead ? '点击重新启动「' + P.name + '」' : '当前正在接管「' + P.name + '」')
+        : ('点击' + (opened ? '切换到「' : '在当前窗口打开「') + P.name + '」（单线程运行，旧平台标签保留不关）');
+      b.onclick = ()=>{
+        if (MODE === 'live'){
+          if (running && !dead && !standby){
+            toast('当前已选中「' + P.name + '」');
+            return;
+          }
+          switchTo(k);
+        } else {
+          if (k !== cur) applyDemo(k, scene);
+        }
+      };
+    }
     row.appendChild(b);
   });
 }
 
-/* 实盘切平台：不重启程序，驱动自己去接管那家的标签页 */
+/* 实盘选择/切平台：按需同窗打开所选平台标签并接管（旧平台标签保留不关） */
+let _switching = false;
 async function switchTo(k){
+  if (_switching) return;
+  _switching = true;
   const P = PLATS[k] || {name:k};
-  toast('正在切到「'+P.name+'」…');
+  toast('正在打开「'+P.name+'」…');
   try{
-    const r = await fetch('/control?cmd=switch&platform=' + encodeURIComponent(k),
+    const r = await fetch('/control?cmd=switch&platform=' + encodeURIComponent(k) + '&t=' + Date.now(),
                           {cache:'no-store'});
     const d = await r.json();
-    if (!d || !d.ok) toast('切换失败：' + ((d && d.msg) || '驱动没响应'));
+    if (!d || !d.ok) toast('打开失败：' + ((d && d.msg) || '驱动没响应'));
+    else toast(d.msg || ('已切到「' + P.name + '」'));
   }catch(e){
-    toast('切换失败：连不上本机驱动');
+    toast('打开失败：连不上本机服务');
+  }finally{
+    _switching = false;
   }
 }
 
@@ -440,15 +460,18 @@ function markTask(who, what, detail){
 function clearTask(){ window.TASK_EXTRA = null; }
 function currentTask(S){
   const s = (S && S.s) || {}, v = s.video || {}, c = s.course || {}, se = s.session || {};
-  const pn = ({chaoxing:'学习通', uooc:'优课', zhihuishu:'智慧树'})[S && S.plat] || (S && S.plat) || '—';
+  const pn = ({chaoxing:'学习通', uooc:'优课', zhihuishu:'智慧树'})[S && S.plat] || (S && S.plat) || '挂机台';
   const rest = s.rest_until ? Math.max(0, s.rest_until - Date.now()/1000) : 0;
   const disc = window.DISC_STATE || {};
   const ex = window.TASK_EXTRA;
   const exOk = ex && ex.until > Date.now();
   let who = pn, what = '', tone = 'off', detail = '', pct = -1;
 
-  /* 顺序按「谁更该被看见」：要人动手的 > 正在跑的任务 > 没在跑的空档 */
-  if (s.alert){
+  /* 顺序按「谁更该被看见」：要人动手的 > 正在跑的任务 > 待机/空档 */
+  if (s.standby){
+    who = '挂机台'; what = '待机中'; tone = 'off';
+    detail = '请选择课程平台';
+  } else if (s.alert){
     what = '被拦截'; tone = 'warn';
     detail = (s.alert.code ? s.alert.code + ' · ' : '') + '要你输验证码';
   } else if (liveDead()){
@@ -486,7 +509,8 @@ function currentTask(S){
 
 function renderHero(S){
   const s = S.s, c = s.course || {}, v = s.video || {}, se = s.session || {};
-  const P = PLATS[S.plat];
+  const standby = MODE === 'live' && !!s.standby;
+  const P = PLATS[S.plat] || {name:'挂机台', color:'#2f81f7', rate:1};
   document.documentElement.style.setProperty('--plat', P.color);
 
   /* 状态行：只认驱动实测的 play_state（paused/倍速都会骗人，currentTime 不会）
@@ -495,7 +519,8 @@ function renderHero(S){
   const xs = +s.x_speed || 0;
   const st = $('#hState');
   let word='已停止', cls='off', restNote='';
-  if (s.alert){ word='被平台拦住了'; cls='warn'; }
+  if (standby){ word='待机中'; cls='off'; }
+  else if (s.alert){ word='被平台拦住了'; cls='warn'; }
   else if (liveStopped()){ word='已停止'; cls='off'; }
   else if (liveDead()){ word='连接中断'; cls='off'; }
   else if (s.needs_login){ word='已停手'; cls='paused'; }
@@ -523,25 +548,33 @@ function renderHero(S){
 
   /* 倍速只在真的在播时才报；报的是实测速度，不是设定值 */
   const note = [];
-  if (restNote) note.push(restNote);
-  if (s.alert) note.push('已停手 · 弄好会自动继续');
-  if (PS === 'playing' && s.rate_target){
-    note.push(Math.abs(xs - s.rate_target) > 0.35 && xs > 0
-      ? '实测 ' + xs.toFixed(1) + 'x'
-      : s.rate_target + 'x 倍速');
-  } else if (PS === 'stalled'){
-    note.push('时间轴没走');
+  if (standby){
+    note.push('单线程模式 · 点击下方平台打开课程页');
+  } else {
+    if (restNote) note.push(restNote);
+    if (s.alert) note.push('已停手 · 弄好会自动继续');
+    if (PS === 'playing' && s.rate_target){
+      note.push(Math.abs(xs - s.rate_target) > 0.35 && xs > 0
+        ? '实测 ' + xs.toFixed(1) + 'x'
+        : s.rate_target + 'x 倍速');
+    } else if (PS === 'stalled'){
+      note.push('时间轴没走');
+    }
+    note.push(P.name);
   }
-  note.push(P.name);
   $('#hNote').textContent = note.filter(Boolean).join(' · ');
 
   /* 课程行 + 大标题。拦截时大标题直接换成"要你干什么" ——
      hero 中间那块平时写"暂无正在播放的小节"，出事时看着像没事发生。 */
   /* 驱动没认出课名时兜底词是「当前课程」，和栏目名重复：这时只显示章号 */
   const _cn0 = RUNNING_COURSE[S.plat] || '';
-  $('#hCourse').textContent = (_cn0 && _cn0 !== '当前课程' ? _cn0 : '') + (c.chapters_total ?
-    (' · 第 '+c.current_chapter+' / '+c.chapters_total+' 章') : '');
-  $('#hTask').textContent = s.alert
+  $('#hCourse').textContent = standby
+    ? '未选择平台'
+    : ((_cn0 && _cn0 !== '当前课程' ? _cn0 : '') + (c.chapters_total ?
+      (' · 第 '+c.current_chapter+' / '+c.chapters_total+' 章') : ''));
+  $('#hTask').textContent = standby
+    ? '请选择要开始的课程平台'
+    : s.alert
     ? ((s.alert.code ? s.alert.code + ' ' : '') + '去刷课浏览器里输验证码')
     : s.needs_login ? '等你登录'
     : (useful(c.current_section) || '暂无正在播放的小节');
@@ -566,7 +599,7 @@ function renderHero(S){
   const _rem = d>0 ? (d - t)/Math.max(0.5, _sp) : 0;
   const vtEl = $('#vtime');
   if (!v.exists){
-    vtEl.textContent = '没有正在播的视频';
+    vtEl.textContent = standby ? '未打开课程页 · 点击下方「优课」或「学习通」即可开始' : '没有正在播的视频';
   } else if (d>0){
     vtEl.textContent = (v.ended || t>=d) ? '本节到头了' : ('还剩 ' + fmt(_rem));
     vtEl.title = fmt(t) + ' / ' + fmt(d) + '（按 ' + _sp.toFixed(1) + 'x 实测折算）';
@@ -708,8 +741,9 @@ function renderHero(S){
      做成一个点不动又占着按钮位的假胶囊，只会和下面的停止/小窗挤成一坨。 */
   const primary = $('#btnPrimary');
   let tw, mk, act;
+  if (standby){ tw = '请先选择平台'; mk = 'ghost'; act = ''; }
   /* 停了就让人能再开始：/control?cmd=start 自己会把驱动拉起来 */
-  if (liveStopped()){ tw = '开始刷课'; mk = 'start'; act = 'start'; }
+  else if (liveStopped()){ tw = '开始刷课'; mk = 'start'; act = 'start'; }
   /* 真掉线：也让按钮能点 —— /control?cmd=start 会自己判断"已在运行"还是重新拉起 */
   else if (liveDead()){ tw = '重启刷课程序'; mk = 'warn'; act = 'start'; }
   else if (s.alert){ tw = '等待人工处理'; mk = 'err'; act = ''; }
@@ -719,7 +753,7 @@ function renderHero(S){
   else { tw = '开始刷课'; mk = 'start'; act = 'start'; }
   primary.disabled = !act;
   primary.className = 'cta ' + mk;
-  const pH = (mk === 'pause' ? '<span class="pi"></span>' : '<span class="d"></span>')
+  const pH = (mk === 'pause' ? '<span class="pi"></span>' : (mk === 'ghost' ? '' : '<span class="d"></span>'))
     + '<span class="tw">' + tw + '</span>';
   if (primary.innerHTML !== pH) primary.innerHTML = pH;
   if (MODE === 'live'){
@@ -774,12 +808,14 @@ function renderHero(S){
      暂停时仍然是「已连接」（进程还连着），但点要转灰 —— 绿点会让人以为在跑 */
   const OSNAME = {macos:'macOS', windows:'Windows', linux:'Linux'};
   const _mPaused = !!s.paused;
-  const mconn = liveDead() ? (liveStopped() ? ['已停止', 'off'] : ['断连', 'warn'])
+  const mconn = standby ? ['待机', 'off']
+    : liveDead() ? (liveStopped() ? ['已停止', 'off'] : ['断连', 'warn'])
     : s.needs_login ? ['等登录', 'warn']
     : s.running ? ['已连接', (_mPaused ? 'off' : 'live')] : ['未连接', 'off'];
-  const mastHtml = '<i class="mdot ' + mconn[1] + '"></i><span class="mk ' + mconn[1] + '">' + mconn[0] + '</span> · ' + P.name + ' · 运行在' + (OSNAME[s.os] || '本机');
+  const mastPlat = standby ? '未选择平台' : P.name;
+  const mastHtml = '<i class="mdot ' + mconn[1] + '"></i><span class="mk ' + mconn[1] + '">' + mconn[0] + '</span> · ' + mastPlat + ' · 运行在' + (OSNAME[s.os] || '本机');
   if ($('#mastLink').innerHTML !== mastHtml) $('#mastLink').innerHTML = mastHtml;
-  document.title = P.name + '挂机 · 挂机台';
+  document.title = standby ? '挂机台' : (P.name + '挂机 · 挂机台');
   renderTabs(S);
   renderCourseNav();
 }
@@ -2856,7 +2892,7 @@ function pipTick(){
   const C = palette();
   /* course / video 都可能还没送来（status.json 里 course 为 null 是常态），
      判空兜底，否则小窗一开始的半分钟什么都不显示就冻了 */
-  const P = PLATS[cur], S = V;
+  const P = PLATS[cur] || {name:'挂机台', rate:1}, S = V;
   const v = S.s.video || {t: 0, d: 0, exists: false, rate: 1};
   const c = S.s.course || {};
   /* 和左侧状态卡读同一个函数：谁在干就显示谁。以前小窗只认刷课，
@@ -3138,7 +3174,7 @@ async function liveLoop(){
   if (!st && !_staleCount) _staleCount = Date.now();      /* 首次失败打个点 */
   if (st && _staleCount) _staleCount = 0;
   LIVE_STALE = st
-    ? (!st.ts || (Date.now()/1000 - st.ts > 15))
+    ? (!st.standby && (!st.ts || (Date.now()/1000 - st.ts > 15)))
     : (_staleCount && Date.now() - _staleCount > 1800);   /* 连 2 秒没拿到才算真断 */
   if (st) LIVE_LAST = st;
 
@@ -3146,9 +3182,7 @@ async function liveLoop(){
      以前这些只在「驱动活着」时才更新，一停就把 hero 刷成空壳、课程表也空了。 */
   if (st){
     /* 任务表 80KB 上下，3 秒拉一次就够了（状态还是 1 秒一次，秒表不受影响）；
-       拉回来放本地缓存，中间那两轮直接复用，别让 hero 闪成空壳。
-       2026-10-25：以前每秒都整份重拉一遍，加上 status.json 里的重复字段，
-       每秒要过 190KB JSON。 */
+       拉回来放本地缓存，中间那两轮直接复用，别让 hero 闪成空壳。 */
     if (Date.now() - (liveData.tasksAt || 0) > 3000){
       liveData.tasksAt = Date.now();
       try{ const td = await (await fetch('/tasks.json?t=' + Date.now(), {cache:'no-store'})).json();
@@ -3157,14 +3191,18 @@ async function liveLoop(){
     const td = liveData.tasks;
     if (td && td.tasks && td.tasks.length) st.tasks = td.tasks;
     if (td && td.groups && td.groups.length) st.task_groups = td.groups;
-    const hit = matchCourse(st);
-    /* 当前刷的是哪家：驱动直接给 platform_key；老版本没有这个字段时才退回按域名猜 */
-    const key = st.platform_key
-              || ADAPTER[(st.adapter || '').toLowerCase()]
-              || 'chaoxing';
-    if (!PLATS[key]) PLATS[key] = {name: st.platform || key, color:'#8b919c', rate: st.rate_target || 1};
-    RUNNING_COURSE[key] = hit ? hit.name : '当前课程';
-    cur = key;
+    if (st.standby){
+      cur = '';
+    } else {
+      const hit = matchCourse(st);
+      /* 当前刷的是哪家：驱动直接给 platform_key；老版本没有这个字段时才退回按域名猜 */
+      const key = st.platform_key
+                || ADAPTER[(st.adapter || '').toLowerCase()]
+                || 'chaoxing';
+      if (!PLATS[key]) PLATS[key] = {name: st.platform || key, color:'#8b919c', rate: st.rate_target || 1};
+      RUNNING_COURSE[key] = hit ? hit.name : '当前课程';
+      cur = key;
+    }
   }
   await loadSide();
   /* 读不到状态就别清列表：留着上一次的，比给一片空白强 */

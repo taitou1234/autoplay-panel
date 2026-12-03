@@ -291,6 +291,10 @@ svg{display:block;flex:none}
 .pill.warn i{background:var(--warn);box-shadow:0 0 0 3px rgba(210,153,34,.14)}
 .pill.warn small{color:var(--warn)}
 .pill.nix{opacity:.55}
+button.pill.plat-btn{cursor:pointer}
+button.pill.plat-btn:hover{color:var(--fg);border-color:var(--line-hover);background:var(--row)}
+button.pill.plat-btn:active{transform:scale(.98)}
+button.pill.plat-btn.on:hover{border-color:rgba(63,185,80,.55)}
 .pill.scn b{font-weight:500}
 .pill.scn.on{color:var(--fg);background:var(--row2);border-color:var(--line2)}
 .pill .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}

@@ -164,6 +164,65 @@ def main():
             serve.CONTROL_PATH = old_ctl
             import shutil
             shutil.rmtree(tmpd, ignore_errors=True)
+
+        # --- 7) 端口顺延不掩盖旧看板：同端口是本程序看板时直接复用，外人占用才顺延 ---
+        srv_cls = socketserver.ThreadingTCPServer
+        st_reuse, val_reuse = serve._bind_or_reuse_panel(srv_cls, port)
+        check("目标端口已是本程序看板时返回 reuse 不顺延",
+              st_reuse == "reuse" and val_reuse == ("http://127.0.0.1:%d/" % port),
+              (st_reuse, val_reuse))
+
+        import socket as _sock
+        foreign = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
+        foreign.setsockopt(_sock.SOL_SOCKET, _sock.SO_REUSEADDR, 1)
+        foreign.bind(("127.0.0.1", 0))
+        foreign.listen(1)
+        fport = foreign.getsockname()[1]
+        # 设为隔离模式，避免去查真实端口进程或扫描宿主机端口
+        old_iso = os.environ.get("AUTOPLAY_DATA_DIR")
+        os.environ["AUTOPLAY_DATA_DIR"] = serve.APP_DIR
+        try:
+            st_shift, val_shift = serve._bind_or_reuse_panel(srv_cls, fport)
+            if st_shift == "bound":
+                srv2, p2 = val_shift
+                srv2.server_close()
+                check("外部软件占端口时才顺延到下一个空端口", p2 > fport, (fport, p2))
+            else:
+                check("外部软件占端口时才顺延到下一个空端口", False, (st_shift, val_shift))
+        finally:
+            if old_iso is None:
+                os.environ.pop("AUTOPLAY_DATA_DIR", None)
+            else:
+                os.environ["AUTOPLAY_DATA_DIR"] = old_iso
+            foreign.close()
+
+        # --- 8) 待机态 restart_driver 不误拉空转驱动；_cdp_port 环境变量优先 ---
+        old_standby, old_stopped = serve.STANDBY["v"], serve.STOPPED["v"]
+        old_alive, old_tabs, old_spawn = serve.driver_alive, serve._live_platform_tabs, serve.spawn_driver
+        spawned_cnt = [0]
+        try:
+            serve.STANDBY["v"] = True
+            serve.STOPPED["v"] = True
+            serve.driver_alive = lambda: False
+            serve._live_platform_tabs = lambda: {}
+            serve.spawn_driver = lambda *a, **kw: (spawned_cnt.__setitem__(0, spawned_cnt[0] + 1) or 12345)
+            r_sb = serve.restart_driver()
+            check("待机无平台页时 restart_driver 不拉驱动且保持待机",
+                  r_sb == 0 and spawned_cnt[0] == 0 and serve.STANDBY["v"] and serve.STOPPED["v"],
+                  (r_sb, spawned_cnt[0], serve.STANDBY["v"], serve.STOPPED["v"]))
+        finally:
+            serve.STANDBY["v"], serve.STOPPED["v"] = old_standby, old_stopped
+            serve.driver_alive, serve._live_platform_tabs, serve.spawn_driver = old_alive, old_tabs, old_spawn
+
+        old_env_cdp = os.environ.get("AUTOPLAY_CDP_PORT")
+        try:
+            os.environ["AUTOPLAY_CDP_PORT"] = "9333"
+            check("_cdp_port 优先读取 AUTOPLAY_CDP_PORT 环境变量", serve._cdp_port() == 9333, serve._cdp_port())
+        finally:
+            if old_env_cdp is None:
+                os.environ.pop("AUTOPLAY_CDP_PORT", None)
+            else:
+                os.environ["AUTOPLAY_CDP_PORT"] = old_env_cdp
     finally:
         srv.shutdown()
 
