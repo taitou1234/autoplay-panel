@@ -1,7 +1,10 @@
 @echo off
 chcp 65001 >nul
 setlocal enabledelayedexpansion
-for %%I in ("%ROOT%..") do set "ROOT=%%~fI\"
+set "ROOT=%~dp0"
+if not exist "%ROOT%程序\launcher.py" if exist "%ROOT%..\程序\launcher.py" (
+  for %%I in ("%ROOT%..") do set "ROOT=%%~fI\"
+)
 cd /d "%ROOT%"
 title 挂机助手
 set "LOG=%ROOT%启动日志.txt"

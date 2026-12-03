@@ -151,7 +151,13 @@ def spawn_driver(resume_key=""):
             with open(PID_PATH, "w") as f:
                 f.write(str(p.pid))
         return p.pid
-    except Exception:
+    except Exception as e:
+        try:
+            with open(os.path.join(APP_DIR, "driver.log"), "a", encoding="utf-8") as _lf:
+                _lf.write("[%s] [serve] spawn_driver 失败: %r (args=%r, cwd=%r)\n"
+                          % (time.strftime("%Y-%m-%d %H:%M:%S"), e, args, APP_DIR))
+        except Exception:
+            pass
         return 0
 
 

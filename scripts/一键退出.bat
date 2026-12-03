@@ -1,7 +1,10 @@
 @echo off
 chcp 65001 >nul
 setlocal enabledelayedexpansion
-for %%I in ("%ROOT%..") do set "ROOT=%%~fI\"
+set "ROOT=%~dp0"
+if not exist "%ROOT%程序\exit.py" if exist "%ROOT%..\程序\exit.py" (
+  for %%I in ("%ROOT%..") do set "ROOT=%%~fI\"
+)
 cd /d "%ROOT%"
 title 挂机助手 · 一键退出
 echo ========== 挂机助手 · Windows 一键退出 ==========

@@ -9,7 +9,12 @@
 #   - 调试浏览器配置: ~/Library/Application Support/autoplay-debug-profile
 #     (与 Windows 完全一致;第一次要在这个新窗口里登一次,之后记住)
 # ============================================================
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"   # 脚本在哪个文件夹,程序就在旁边的「程序」里(换电脑/改名都能跑)
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -d "$SCRIPT_DIR/程序" ]; then
+  ROOT="$SCRIPT_DIR"
+else
+  ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+fi
 cd "$ROOT/程序" || { echo "找不到「程序」文件夹: $ROOT/程序"; read -r _; exit 1; }
 EPORT=9222
 # 注意：本机地址一律加 --noproxy '*' —— 开了系统代理时 curl 会走代理，

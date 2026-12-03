@@ -1,6 +1,10 @@
 @echo off
 chcp 65001 >nul
 setlocal
+set "ROOT=%~dp0"
+if not exist "%ROOT%程序\doctor.py" if exist "%ROOT%..\程序\doctor.py" (
+  for %%I in ("%ROOT%..") do set "ROOT=%%~fI\"
+)
 cd /d "%ROOT%程序"
 set "OUT=诊断_%DATE:~0,4%%DATE:~5,2%%DATE:~8,2%_%TIME:~0,2%%TIME:~3,2%.txt"
 set "OUT=%OUT: =0%"
