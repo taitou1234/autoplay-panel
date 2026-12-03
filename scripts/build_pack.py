@@ -11,7 +11,6 @@ SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_ROOT = os.path.join(SRC, "dist")
 os.makedirs(OUT_ROOT, exist_ok=True)
 DEST = os.path.join(OUT_ROOT, "挂机助手-微信版")
-ZIP_PATH = os.path.join(OUT_ROOT, "挂机助手-微信版.zip")
 
 
 def to_trash(p):
@@ -42,8 +41,9 @@ os.makedirs(DEST)
 # serve.py 读 version 拿版本号，缺任何一个，打出来的包双击就没反应
 # （2026-10-27 审计：原来少了 netnotify / version / cleanup 三个，包是坏的）。
 # 末尾还有一道齐全性自检，缺文件直接报错退出，不会默默生成坏包。
-ROOT_FILES = ["一键刷课.command", "一键刷课.bat", "一键退出.command", "一键退出.bat",
-              "出问题点这个.bat", "CHANGELOG.md"]
+SCRIPT_FILES = ["一键刷课.command", "一键刷课.bat", "一键退出.command", "一键退出.bat",
+                "出问题点这个.bat"]
+ROOT_FILES = ["CHANGELOG.md"]
 PROG_FILES = [
     # 运行必需的 .py（driver.py 顶层 import 了 sysplat / netnotify / platforms）
     "launcher.py", "driver.py", "serve.py", "sysplat.py", "cdp.py", "doctor.py",
@@ -69,8 +69,6 @@ PROG_FILES = [
     "discuss_targeted.py",
     # 双实例（命令行可选功能，双击流程不走它；带上是为了包和仓库一致）
     "multi.py",
-    # 初始数据
-    "course_names.json",
 ]
 # ui/ 存放前端静态样式与脚本（index.html 通过 /ui/*.css 与 /ui/*.js 引入）
 PROG_DIRS = ["platforms", "fonts", "ui"]
@@ -83,6 +81,8 @@ REQUIRED = PROG_FILES + [
     "ui/hw.js", "ui/overview.js", "ui/boot.js",
 ]
 
+for f in SCRIPT_FILES:
+    shutil.copy2(os.path.join(SRC, "scripts", f), os.path.join(DEST, f))
 for f in ROOT_FILES:
     shutil.copy2(os.path.join(SRC, f), os.path.join(DEST, f))
 
@@ -125,11 +125,7 @@ if os.path.isdir(py_src):
             n_py += 1
     print("  已带上免安装 Python:", n_py, "个文件")
 
-# 文档里只带 Windows 说明
-doc_dst = os.path.join(DEST, "文档")
-os.makedirs(doc_dst)
-shutil.copy2(os.path.join(SRC, "文档", "README-Windows.md"),
-             os.path.join(doc_dst, "README-Windows.md"))
+# 产物不夹带开发文档目录（用户看根目录 使用说明.txt 即可）
 
 # ---------- 1.5 齐全性自检：缺文件就当场中止 ----------
 _missing = [r for r in REQUIRED
@@ -218,7 +214,6 @@ README = """挂机助手 · 使用说明
   使用说明.txt       -> 就是你正在看的这个
   「程序」文件夹     -> 干活的代码，平时不用打开，更不要挪动里面任何文件的位置
   「python」文件夹   -> Windows 用的免安装 Python，删了就打不开了，别动它
-  「文档」文件夹     -> 更详细的技术说明，想深究再看
 
   两条规矩：
   1. 「程序」「python」文件夹里的东西别挪、别删；
