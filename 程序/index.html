@@ -130,7 +130,6 @@
           <div class="focus-meta" id="hStats">
             <span id="stSectWrap" hidden title="已确认完成的小节 / 这门课的小节总数">小节 <b id="stSect">—</b></span>
             <span id="stSessWrap" hidden>本次 <b id="stElapsed">—</b> · 完成 <b id="stSessDone">0</b> 节</span>
-            <button class="stat-jump" id="stManual" hidden title="点开看哪些要人工">待人工 <b id="stManualN">0</b></button>
             <span id="stEtaWrap" hidden title="按平均一节约 15 分钟、除以当前倍速估算，仅供参考">还需 <b id="stEta">—</b></span>
           </div>
           <div class="prow" id="pills"><span class="cap">平台</span></div>
@@ -139,12 +138,12 @@
         </div>
         <div class="alert-help" id="alertHelp" hidden>
           <div class="help-set" id="helpBlock">
-            <div class="step"><i class="n">1</i><span>切到<b>刷课用的那个浏览器窗口</b>，找到地址栏是 chaoxing.com 的标签</span></div>
+            <div class="step"><i class="n">1</i><span>切到<b>刷课用的那个浏览器窗口</b>，找到正在刷课的平台标签</span></div>
             <div class="step"><i class="n">2</i><span>照着页面上的图输<b>验证码</b>，点「提交」</span></div>
             <div class="step"><i class="n">3</i><span>回到这里，最多 5 秒会自动变绿接着刷，<b>不用重启</b></span></div>
           </div>
           <div class="help-set" id="helpLogin" hidden>
-            <div class="step"><i class="n">1</i><span>切到刷课浏览器，<b>重新登录</b>学习通</span></div>
+            <div class="step"><i class="n">1</i><span>切到刷课浏览器，<b>重新登录</b>当前课程平台</span></div>
             <div class="step"><i class="n">2</i><span>回到这里点右上角<b>「登录好了 · 继续」</b></span></div>
             <div class="step"><i class="n">3</i><span>进度已记住，<b>不用重启</b>，会自动接着刷</span></div>
           </div>
@@ -174,7 +173,7 @@
     <section class="panel" id="p-discuss" hidden>
       <header class="main-hd">
         <h1>讨论</h1>
-        <span class="sub">按课程差额自动发表 · 不碰提交</span>
+        <span class="sub">按课程差额自动发表 · 可选仅填框或直接提交</span>
       </header>
 
       <div class="panelview" id="discussPane" hidden>
@@ -259,6 +258,7 @@
             <label title="勾选则填完直接点发表；不勾则只填进输入框停手等你检查"><input id="dtSubmit" type="checkbox"> 填完直接发表</label>
             <label><input id="dtIgnore" type="checkbox"> 允许重发已回帖</label>
             <button class="qbtn" id="dtRun" type="button">定向执行（已选 0 条）</button>
+            <button class="qbtn qbtn-stop" id="dtStop" type="button" hidden>停止</button>
           </div>
           <div class="dt-msg" id="dtMsg" aria-live="polite"></div>
         </div>
@@ -456,7 +456,7 @@
       </div>
     </section>
 
-    <!-- ---- 板块 4：成绩统计 ---- -->
+    <!-- ---- 板块 5：成绩统计 ---- -->
     <section class="panel" id="p-grades" hidden>
       <header class="main-hd">
         <h1>成绩统计</h1>

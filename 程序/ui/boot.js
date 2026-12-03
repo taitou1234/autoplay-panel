@@ -84,6 +84,7 @@ syncEllipsisTitles();
   const setCompact = on => sec.classList.toggle('compact', on);
   list.addEventListener('wheel', e=>{
     if (!e.deltaY) return;
+    if (e.deltaY > 0 && list.scrollHeight <= list.clientHeight + 8) return;
     userScrolling = true;
     clearTimeout(idleTimer);
     idleTimer = setTimeout(()=>{ userScrolling = false; }, 500);

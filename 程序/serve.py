@@ -1560,7 +1560,7 @@ def quiz_fill(answers):
 # 前端点一下立刻返回，进度写 discuss_state.json，看板轮询它。
 _DISCUSS = {"busy": False, "started": 0.0, "round": 0, "last": {}, "loop": False,
             "fetching": False,
-            "targeted": {"stage": "", "index": 0, "total": 0, "results": []}}
+            "targeted": {"stage": "", "course_id": "", "index": 0, "total": 0, "results": []}}
 _DISCUSS_LOCK = threading.Lock()
 
 
@@ -1683,13 +1683,14 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
             # worker 这里绝不再暂停（双重暂停会让失败后刷课卡死）。
             import discuss_targeted
             with _DISCUSS_LOCK:
-                _DISCUSS["targeted"] = {"stage": "running", "index": 0,
-                                        "total": len(targets or []), "results": []}
+                _DISCUSS["targeted"] = {"stage": "running", "course_id": str(course_id or ""),
+                                        "index": 0, "total": len(targets or []), "results": []}
 
             def _on_targeted(snap):
                 with _DISCUSS_LOCK:
                     _DISCUSS["targeted"].update({
                         "stage": snap.get("targeted_stage") or "",
+                        "course_id": str(course_id or ""),
                         "index": int(snap.get("targeted_index") or 0),
                         "total": int(snap.get("targeted_total") or 0),
                         "results": list(snap.get("targeted_results") or []),

@@ -26,7 +26,7 @@
         dtToggle = $id('dtToggle'), dtList = $id('dtList'), dtFilter = $id('dtFilter'),
         dtCount = $id('dtCount'), dtClear = $id('dtClear'), dtHint = $id('dtHint'),
         dtIgnore = $id('dtIgnore'), dtSubmit = $id('dtSubmit'), dtRun = $id('dtRun'),
-        dtMsg = $id('dtMsg'), dtProgress = $id('dtProgress');
+        dtStop = $id('dtStop'), dtMsg = $id('dtMsg'), dtProgress = $id('dtProgress');
   const dtSetOpen = (open)=>{
     if (!dtBox) return;
     dtBox.classList.toggle('folded', !open);
@@ -38,7 +38,7 @@
   if (dtToggle) dtToggle.onclick = ()=> dtSetOpen(dtBox.classList.contains('folded'));
   if (!cycleBtn || !runBtn) return;
 
-  let auto = false, busy = false, srvBusy = false, prevSrv = false;
+  let auto = false, busy = false, srvBusy = false, srvFetching = false, prevSrv = false;
   let lastProgress = null, lastState = null, confLoaded = false, gBusy = false;
   let gradeRows = [];      // /discuss/grades 的结果（可能是缓存里复用的）
   let gradeTs = '';        // 这份成绩抓到的时间串
@@ -46,7 +46,7 @@
   let courseSig = '';      // 各课列表的重绘签名，避免每 2 秒重建一次 DOM
   /* 定向精准讨论的本地状态：话题列表只从 /discuss/topics 来，勾选不落盘 */
   let topicRows = [], picked = new Set(), dtHints = {};
-  let targetedSnap = null, targetedSig = '', dtBusy = false;
+  let targetedSnap = null, targetedSig = '', dtBusy = false, dtLocalBusy = false;
 
   /* ---------- 选课（2026-11-16） ----------
      courseSel='' = 全部课程，行为和以前完全一样。
@@ -286,12 +286,16 @@
     if (gBox) gBox.scrollTop = 0;
     if (rBox) rBox.scrollTop = 0;
     /* 切课后清空上一门课拉取的定向话题，防止把 A 课的 href 带到 B 课去执行 */
-    if (topicRows.length || picked.size){
+    if (topicRows.length || picked.size || targetedSnap){
       topicRows = []; picked.clear(); dtHints = {};
       targetedSnap = null; targetedSig = '';
-      if (dtProgress) dtProgress.textContent = '';
       if (typeof dtRenderTopics === 'function') dtRenderTopics();
       if (typeof dtSetMsg === 'function') dtSetMsg('');
+    }
+    if (dtProgress){
+      dtProgress.textContent = cid
+        ? ('已选「' + courseNameOf(cid) + '」，点「拉取话题」开始')
+        : '选定一门课后可按话题单独作答';
     }
     renderCourseSelect(mergedRows());
     syncCourseUi();
@@ -469,7 +473,8 @@
       if (!r.ok){
         gMeta.textContent = prevMeta;
         /* 失败别清空已有列表（清空后签名没变，会一直空着）。
-           在顶部插一条红字说明，下一次成功重绘会自然带走它。 */
+           先清掉旧的红字提示再插入新的，避免连点失败无限叠加。 */
+        gBox.querySelectorAll('.dbox-hint.err').forEach(n=>n.remove());
         const tip = el('div', 'dbox-hint err', r.msg || '读不到成绩');
         gBox.insertBefore(tip, gBox.firstChild);
         setStat(r.msg || '读不到成绩', 'err');
@@ -662,16 +667,21 @@
     dtMsg.textContent = text || '';
     dtMsg.className = 'dt-msg' + (cls ? ' ' + cls : '');
   };
-  const dtSetBusy = (on)=>{
-    dtBusy = !!on;
+  const dtSyncBusy = ()=>{
+    dtBusy = !!(dtLocalBusy || srvBusy || srvFetching);
     if (dtPull) dtPull.disabled = dtBusy;
     if (dtRun) dtRun.disabled = dtBusy || picked.size === 0;
+    if (dtStop) dtStop.hidden = !srvBusy;
+  };
+  const dtSetBusy = (on)=>{
+    dtLocalBusy = !!on;
+    dtSyncBusy();
   };
   const dtSyncTargets = ()=>{
     const n = picked.size;
     if (dtCount) dtCount.textContent = '已选 ' + n + ' 条';
     if (dtRun) dtRun.textContent = '定向执行（已选 ' + n + ' 条）';
-    if (dtRun) dtRun.disabled = dtBusy || n === 0;
+    dtSyncBusy();
   };
   const dtSaveHints = ()=>{
     if (!dtList) return;
@@ -695,8 +705,24 @@
     }
     return x.closed ? {t:'已关闭', c:''} : {t:'未执行', c:''};
   };
+  const dtPatchBadges = ()=>{
+    if (!dtList) return;
+    const byHref = new Map(topicRows.map((x)=>[x.href || '', x]));
+    dtList.querySelectorAll('.dt-row[data-href]').forEach((row)=>{
+      const x = byHref.get(row.dataset.href || '');
+      if (!x) return;
+      const info = dtBadgeFor(x);
+      const badge = row.querySelector('.dt-badge');
+      if (badge){
+        badge.textContent = info.t;
+        badge.className = 'dt-badge' + (info.c ? ' ' + info.c : '');
+        badge.title = info.t;
+      }
+    });
+  };
   const dtRenderTopics = ()=>{
     if (!dtList) return;
+    const keepTop = dtList.scrollTop;
     dtSaveHints();
     const kw = ((dtFilter && dtFilter.value) || '').trim().toLowerCase();
     const rows = topicRows.filter((x)=>!kw ||
@@ -714,6 +740,7 @@
       const h = x.href || '';
       const row = el('div', 'dt-row' + (x.closed ? ' closed' : '') +
                             (picked.has(h) ? ' on' : ''));
+      row.dataset.href = h;
       const main = el('div', 'dt-main');
       const cb = document.createElement('input');
       cb.type = 'checkbox';
@@ -721,7 +748,23 @@
       cb.disabled = !!x.closed;
       cb.onchange = ()=>{
         if (cb.checked) picked.add(h); else picked.delete(h);
-        dtRenderTopics();
+        row.classList.toggle('on', cb.checked);
+        let inp = row.querySelector('.dt-hint');
+        if (cb.checked && !x.closed){
+          if (!inp){
+            inp = document.createElement('input');
+            inp.className = 'dt-hint';
+            inp.type = 'text';
+            inp.dataset.href = h;
+            inp.placeholder = '单条补充要求，留空则用全局要求';
+            inp.value = dtHints[h] || '';
+            row.appendChild(inp);
+          }
+        } else if (inp){
+          dtHints[h] = inp.value || '';
+          inp.remove();
+        }
+        dtSyncTargets();
       };
       const title = el('span', 'dt-title', x.title || '(无标题)');
       title.title = x.txt || '';
@@ -745,6 +788,7 @@
       }
       dtList.appendChild(row);
     });
+    dtList.scrollTop = keepTop;
     dtSyncTargets();
   };
   const pullTopics = async ()=>{
@@ -778,6 +822,14 @@
     const targets = topicRows.filter((x)=>picked.has(x.href) && !x.closed)
       .map((x)=>({href:x.href, hint:dtHints[x.href] || ''}));
     if (!targets.length){ dtSetMsg('没有可执行的勾选话题', 'warn'); return; }
+    if (dtSubmit && dtSubmit.checked){
+      const ok = await askConfirm({
+        title: '确认直接发表？',
+        desc: '已勾选「填完直接发表」，将对选中的 ' + targets.length + ' 条话题自动生成并直接提交发帖。确定开始？',
+        ok: '开始发表'
+      });
+      if (!ok) return;
+    }
     dtSetBusy(true);
     dtSetMsg('定向执行中…', 'warn');
     try{
@@ -791,25 +843,30 @@
           ignore_dup: !!(dtIgnore && dtIgnore.checked)})
       }, 8000).then((x)=>x.json());
       dtSetMsg(r.msg || (r.ok ? '已开始' : '没能开始'), r.ok ? 'warn' : 'err');
-      if (!r.ok) dtSetBusy(false);
+      if (r.ok){ dtLocalBusy = false; setRun(true); dtSyncBusy(); }
+      else dtSetBusy(false);
     }catch(e){
       dtSetMsg(errText(e), 'err');
       dtSetBusy(false);
     }
-    /* 成功启动后不立即解禁，交给 tick 读 /discuss/state 里的 busy 决定，避免抢跑第二轮 */
   };
   const applyTargeted = (snap)=>{
     if (!snap) return;
+    if (snap.course_id && String(snap.course_id) !== String(courseSel || '')) return;
     targetedSnap = snap;
-    if (dtProgress){
-      dtProgress.textContent = snap.total ? ('执行 ' + (snap.index || 0) +
-                                             '/' + snap.total) : '';
+    if (dtProgress && snap.total){
+      dtProgress.textContent = '执行 ' + (snap.index || 0) + '/' + snap.total;
     }
     const sig = JSON.stringify(snap);
-    if (sig !== targetedSig){ targetedSig = sig; dtRenderTopics(); }
+    if (sig !== targetedSig){
+      targetedSig = sig;
+      if (dtList && dtList.querySelector('.dt-row[data-href]')) dtPatchBadges();
+      else dtRenderTopics();
+    }
   };
   if (dtPull) dtPull.onclick = pullTopics;
   if (dtRun) dtRun.onclick = runTargeted;
+  if (dtStop) dtStop.onclick = ()=>{ if (stopBtn && stopBtn.onclick) stopBtn.onclick(); };
   if (dtClear) dtClear.onclick = ()=>{
     picked.clear(); dtHints = {}; dtRenderTopics();
   };
@@ -839,11 +896,12 @@
         renderHead();
         renderCourses();
       }
+      srvFetching = !!s.fetching;
       setRun(s.busy);
-      /* 定向讨论：拉取话题和真正执行共用同一把后端锁，前端一起禁按钮；
-         逐条结果由 /discuss/state 的 targeted 快照驱动，不另开轮询。 */
+      /* 定向讨论：本地请求态与服务端锁取并集，避免 2 秒轮询抢解按钮；
+         逐条结果由 /discuss/state 的 targeted 快照就地更新徽标。 */
       if (dtBox){
-        dtSetBusy(!!(s.busy || s.fetching));
+        dtSyncBusy();
         if (s.targeted) applyTargeted(s.targeted);
       }
       /* 只把「在不在发帖」交给状态卡；卡片和小窗都由 renderHero / pipTick 统一画，

@@ -93,7 +93,7 @@
       const p = platOf(r.platform || '');
       return {id:id, name:r.name || '', course:r.course || '',
               platform:r.platform || '', color:p.color, platKey:p.key,
-              status:r.status || '', src:r.src || '', courseId:r.course_id || '',
+              status:r.status || '', score:r.score || '', src:r.src || '', courseId:r.course_id || '',
               due:parseDue(r.due), dueRaw:r.due || ''};
     }).filter(x=>x.name);
   }
@@ -392,7 +392,7 @@
       putDue(it, '').then(r=>{
         if (r.ok || r.local){
           lsPut(it, '');
-          it.dueRaw = ''; it.due = 0; it.src = 'auto';
+          it.dueRaw = ''; it.due = 0; it.src = it.src === 'task' ? 'task' : 'auto';
           paintAll();
           toast('已清除；如果平台上有截止时间，会回到平台那个值');
           if (r.ok) load(true);

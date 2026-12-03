@@ -124,10 +124,11 @@ DEFAULT_CONF = {
     # 同一帖两次回复之间至少隔多久（秒）。0 = 不管（2026-11-12 用户明确：
     # 「不用两次之间隔多少，不管的」），只按次数上限控制。
     "ds_same_post_gap": 0,
-    # 提问前把 DeepSeek 标签切到前台。后台标签会被浏览器节流，点了发送
-    # 页面却不处理，表现成「点了发送但输入框没清空」（2026-11-12 连挂 3 轮）。
-    # 讨论期间刷课已暂停，切前台不影响抓视频；真嫌抢焦点可以设成 False。
-    "focus_ds": True,
+    # 后台静默模拟聚焦，避免窗口最小化时被浏览器节流导致「点了发送但输入框没清空」。
+    # 旧版调用 Page.bringToFront 会在 Windows 上把已最小化的窗口反复强行弹到前台；
+    # 现已改为 Emulation.setFocusEmulationEnabled（只让页面以为自己有焦点，不弹窗口）。
+    # 默认 False；只有显式设为 "force" 时才会真的把窗口切到前台。
+    "focus_ds": False,
     # 整批（按成绩刷满）跑完把「涨了多少分」推到手机（走 netnotify.py）。
     # 没配手机通道时静默跳过；只有真发了帖才推，不发空通知。
     "notify_batch": True,
@@ -876,9 +877,15 @@ def ds_ask(port, question, conf, course_key="", course_name=""):
 
         # 后台标签会被浏览器节流：点了发送，页面却不处理输入框和 DOM，
         # 表现就是「点了一次发送但输入框没清空」。2026-11-12 下午连挂 3 轮
-        # 全因这个（32 次失败全挤在 17:51~17:58 那一段，之后自己好了）。
-        # 讨论期间刷课已暂停，把 DeepSeek 切到前台不碍事。
-        if conf.get("focus_ds", True):
+        # 全因这个。但旧版用 Page.bringToFront 会在 Windows 上把已最小化的
+        # 浏览器窗口反复强行还原并弹到最前抢焦点。
+        # 改为 Emulation.setFocusEmulationEnabled：只在 CDP 会话内让页面
+        # 以为自己处于聚焦状态（随 w.close() 自动恢复），完全不还原/前置窗口。
+        try:
+            w.c.call("Emulation.setFocusEmulationEnabled", {"enabled": True}, timeout=5)
+        except Exception as e:
+            log("[DS] 后台聚焦模拟失败（继续跑）：%s" % str(e)[:80])
+        if conf.get("focus_ds") == "force":
             try:
                 w.c.call("Page.bringToFront", {}, timeout=5)
                 time.sleep(0.4)

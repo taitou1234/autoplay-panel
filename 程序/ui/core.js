@@ -1436,7 +1436,7 @@ function chapToggle(ownerKey, ch, defOpen){
 /* 键盘可达：li 行原本只能鼠标点。给可点行补 tabindex + Enter/Space 触发，
    监听随节点销毁（每次重画都是新建节点），不会堆积。 */
 function kbdRow(el){
-  if (!el || el.tagName !== 'LI') return el;
+  if (!el || (el.tagName !== 'LI' && el.tagName !== 'DIV')) return el;
   el.tabIndex = 0;
   el.setAttribute('role', 'button');
   el.addEventListener('keydown', ev=>{
@@ -1826,7 +1826,8 @@ function renderDetail(){
       bits.push(r.handling_min != null ? ('你 '+r.handling_min+' 分搞定') : '还没处理完');
       const d = new Date(r.ts*1000);
       const today = S.s.ts && new Date(S.s.ts*1000).toDateString() === d.toDateString();
-      evs.push({ts: r.ts, t: (today?'':'') + ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'+('0'+d.getSeconds()).slice(-2),
+      const md = ('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2)+' ';
+      evs.push({ts: r.ts, t: (today ? '' : md) + ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'+('0'+d.getSeconds()).slice(-2),
                 a: '被平台拦截（9010 验证）· ' + bits.join(' · ')});
     });
     evs.sort((x,y)=>y.ts-x.ts);
@@ -2725,21 +2726,15 @@ function closeWhatsNew(markSeen){
   });
 })();
 
-/* ---------- 网页端一键退出（打包版优雅收工） ---------- */
+/* ---------- 网页端一键退出（统一复用 #quitDlg 确认弹窗，不再弹原生 confirm） ---------- */
 (function bindQuitBtn(){
   const btn = $('#quitBtn');
   if (!btn) return;
-  btn.onclick = async ()=>{
-    if (!window.confirm('确定退出挂机助手？\n\n会先保存当前进度，再依次停止驱动、看板和专用调试浏览器。')) return;
-    btn.disabled = true;
-    try{
-      const r = await fetch('/app/quit', {method:'POST'}).then(x=>x.json());
-      toast((r && r.msg) || '正在保存进度并退出…');
-      setTimeout(()=>{ try{ window.close(); }catch(e){} }, 1200);
-    }catch(e){
-      toast('退出请求发送失败，请重试');
-      btn.disabled = false;
-    }
+  btn.onclick = ()=>{
+    const sideBtn = $('#btnQuitApp');
+    if (sideBtn){ sideBtn.click(); return; }
+    const dlg = $('#quitDlg');
+    if (dlg) dlg.hidden = false;
   };
 })();
 setTimeout(()=>checkOnlineUpdate(false), 3500);
@@ -2772,9 +2767,11 @@ $('#btnLog').onclick = ()=>{
 $('#alertJump').onclick = ()=>{ tFilter='manual'; setDT('courses'); };
 $('#qzGo').onclick = ()=>{ tFilter='manual'; setDT('courses'); };
 
-/* ---------- 键盘：空格 = 暂停 / 继续 ---------- */
+/* ---------- 键盘：空格 = 暂停 / 继续（仅在刷课主视图且无弹窗时生效，避免下拉框误触） ---------- */
 addEventListener('keydown',e=>{
-  if (e.code!=='Space' || (e.target instanceof Element && e.target.closest('input,textarea,button'))) return;
+  if (e.code!=='Space' || dTab!=='courses') return;
+  if (document.querySelector('.dlg:not([hidden]), .ndlg:not([hidden]), #quietDrawer.open')) return;
+  if (e.target instanceof Element && e.target.closest('input,textarea,button,select,[contenteditable]')) return;
   e.preventDefault();
   if (MODE === 'live'){
     if (!V || !V.s) return;

@@ -9,7 +9,13 @@ import zipfile
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_ROOT = os.path.join(SRC, "dist")
 DEST = os.path.join(OUT_ROOT, "挂机助手-微信版")
-ZIP_PATH = os.path.join(OUT_ROOT, "挂机助手-微信版.zip")
+try:
+    with open(os.path.join(SRC, "VERSION"), "r", encoding="utf-8") as _vf:
+        VER = _vf.read().strip() or "1.0.0"
+except Exception:
+    VER = "1.0.0"
+ZIP_NAME = "挂机助手-v%s-微信版" % VER
+ZIP_PATH = os.path.join(OUT_ROOT, ZIP_NAME + ".zip")
 
 
 def to_trash(p):
@@ -44,7 +50,7 @@ with zipfile.ZipFile(ZIP_PATH, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             if f == ".DS_Store" or f.endswith(".pyc"):
                 continue
             full = os.path.join(root, f)
-            arc = os.path.join("挂机助手-微信版", os.path.relpath(full, DEST))
+            arc = os.path.join(ZIP_NAME, os.path.relpath(full, DEST))
             zi = zipfile.ZipInfo.from_file(full, arc)
             zi.compress_type = zipfile.ZIP_DEFLATED
             zi.flag_bits |= 0x800  # UTF-8 文件名

@@ -855,6 +855,8 @@ html[data-theme="light"] #p-quiz{
 .dbox-hint{font-size:12px;color:var(--fg3);padding:14px 4px;line-height:var(--lh-2)}
 .dbox-hint.err{color:var(--err)}
 /* 定向精准讨论：讨论面板内的可折叠区块，默认收起不挤压下方两栏，选课或点展开后再展示。 */
+#p-discuss #discussPane{overflow-y:auto;padding-right:2px}
+#p-discuss .content{min-height:280px}
 .dtbox{flex:none;margin:0 0 12px;border:1px solid var(--line);border-radius:12px;
   background:var(--card);padding:10px 13px 11px;display:flex;flex-direction:column;
   gap:8px;min-width:0}

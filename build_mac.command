@@ -33,7 +33,7 @@ echo "[3/4] 构建 挂机助手.app..."
 echo "[4/4] 封装便携版 .dmg..."
 OUT_DIR="$ROOT/dist"
 STAGE="$ROOT/程序/build/dmg_stage"
-DMG="$OUT_DIR/autoplay-panel-v${VER}-mac-${ARCH_TAG}.dmg"
+DMG="$OUT_DIR/挂机助手-v${VER}-mac-${ARCH_TAG}.dmg"
 
 mkdir -p "$OUT_DIR"
 rm -rf "$STAGE" "$OUT_DIR/挂机助手.app"
