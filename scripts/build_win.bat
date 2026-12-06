@@ -24,9 +24,15 @@ popd
 
 echo [4/4] 打包便携 zip（内含顶层「挂机助手」文件夹）...
 if not exist dist mkdir dist
-powershell -NoProfile -Command "Compress-Archive -Path '程序\dist\挂机助手' -DestinationPath 'dist\autoplay-panel-v%VER%-win-x64.zip' -Force"
+set "ZIP_PATH=dist\挂机助手-v%VER%-win-x64.zip"
+python scripts\pack_win_zip.py --out-dir dist --version "%VER%"
+if errorlevel 1 (
+  echo ❌ 打包 zip 失败，请检查上方报错。
+  pause
+  exit /b 1
+)
 
 echo.
-echo ✅ 打包完成：dist\autoplay-panel-v%VER%-win-x64.zip
+echo ✅ 打包完成：%ZIP_PATH%
 echo    解压后直接双击「挂机助手\挂机助手.exe」即可使用。
 pause

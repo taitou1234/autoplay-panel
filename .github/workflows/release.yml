@@ -23,10 +23,7 @@ jobs:
       - name: Build Windows portable directory
         run: cd 程序 && python -m PyInstaller -y uooc_win.spec
       - name: Pack Windows zip (with root folder)
-        shell: pwsh
-        run: |
-          $ver = (Get-Content VERSION -Raw).Trim()
-          Compress-Archive -Path "程序/dist/挂机助手" -DestinationPath "挂机助手-v$ver-win-x64.zip" -Force
+        run: python scripts/pack_win_zip.py
       - uses: actions/upload-artifact@v4
         with:
           name: autoplay-win-x64

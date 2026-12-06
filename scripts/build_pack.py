@@ -48,6 +48,7 @@ PROG_FILES = [
     # 运行必需的 .py（driver.py 顶层 import 了 sysplat / netnotify / platforms）
     "launcher.py", "driver.py", "serve.py", "sysplat.py", "cdp.py", "doctor.py",
     "exit.py", "netnotify.py", "version.py", "cleanup.py", "browser_lease.py", "updater.py",
+    "tray.py",
     # 注入脚本与前端（样式和业务脚本拆在 程序/ui/，需一并打包）
     "inject.js", "inject_chx.js", "index.html",
     # 答题助手（serve.py 里 _quiz_js() 读它）+ 讨论自动回复（discuss.py 读两份）
@@ -71,7 +72,7 @@ PROG_FILES = [
     "multi.py",
 ]
 # ui/ 存放前端静态样式与脚本（index.html 通过 /ui/*.css 与 /ui/*.js 引入）
-PROG_DIRS = ["platforms", "fonts", "ui"]
+PROG_DIRS = ["platforms", "fonts", "ui", "assets"]
 # 打包后必须存在的文件，少一个就中止
 REQUIRED = PROG_FILES + [
     "platforms/__init__.py", "platforms/base.py",
@@ -229,11 +230,10 @@ README = """挂机助手 · 使用说明
 
 三、启动
 
-  启动后会自动做四件事：
-  - 开一个独立配置的 Edge 窗口（调试端口 9222，跟你平时用的 Edge 互不影响）
-  - 在里面把「优课」和「学习通」两个页面都开好
-  - 起本地看板 http://127.0.0.1:8787/ （自动打开）
-  - 后台自动起驱动，不用管
+  启动后会自动做三件事：
+  - 起本地看板 http://127.0.0.1:8787/ （并开一个独立配置的 Edge 窗口打开它）
+  - 在看板上点选「优课」或「学习通」后，自动打开对应页面并拉起驱动
+  - 以后想换平台直接在看板顶部点切换，不用重启
 
 四、刷课
 

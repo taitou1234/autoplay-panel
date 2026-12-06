@@ -43,14 +43,15 @@ if os.path.exists(ZIP_PATH):
     to_trash(ZIP_PATH)
 
 count = 0
+SKIP_DIRS = {"__pycache__", ".git"}
 with zipfile.ZipFile(ZIP_PATH, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for root, dirs, files in os.walk(DEST):
-        dirs.sort()
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         for f in sorted(files):
             if f == ".DS_Store" or f.endswith(".pyc"):
                 continue
             full = os.path.join(root, f)
-            arc = os.path.join(ZIP_NAME, os.path.relpath(full, DEST))
+            arc = os.path.join(ZIP_NAME, os.path.relpath(full, DEST)).replace("\\", "/")
             zi = zipfile.ZipInfo.from_file(full, arc)
             zi.compress_type = zipfile.ZIP_DEFLATED
             zi.flag_bits |= 0x800  # UTF-8 文件名
