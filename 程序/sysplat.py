@@ -61,7 +61,7 @@ LEGACY_DATA_FILES = (
     "course_progress.json", "uooc_progress.json", "hw_deadlines.json",
     "grades_hist.json", "grades_snapshot.json", "grades_platforms.json",
     "mail_items.json", "academic_overrides.json", "platform_courses.json",
-    "risk.json", "update.json",
+    "risk.json", "update.json", "feedback.json",
     "discuss.json", "discuss_convs.json", "discuss_history.json",
     "discuss_progress.json", "discuss_rate.json", "discuss_runs.jsonl",
     "discuss_state.json",

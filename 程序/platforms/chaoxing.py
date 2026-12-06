@@ -551,16 +551,19 @@ __HELPER__
   }
   if (idx < 0) for (var j = 0; j < nodes.length; j++) { if (cActive(nodes[j])) { idx = j; break; } }
   var QUIZ = new RegExp(__SKIP_WORDS__);
+  var SKIP = (typeof window !== 'undefined' && Array.isArray(window.__cxSkipNames)) ? window.__cxSkipNames : [];
   // 起点：正常是当前节点之后。定位不到当前节点时**绝不从目录头往后找**——
   // 只有真在课程首页（URL 里没有 chapterId）才允许从头开始；
   // 在 studentstudy 页却对不上节点，说明目录状态异常，直接落到官方按钮兜底。
   var _start = idx >= 0 ? idx + 1 : (_cid ? -1 : 0);
   for (var k = _start; k >= 0 && k < nodes.length; k++) {
     if (cDone(nodes[k])) continue;
-    if (QUIZ.test(cName(nodes[k]))) continue;      // 测验/作业不自动进，交给按钮跳过
+    var _knm = cName(nodes[k]);
+    if (SKIP.indexOf(_knm) >= 0) continue;         // 本轮已确认无法完成/已跳过的小节，绝不再跳进去
+    if (QUIZ.test(_knm)) continue;                 // 测验/作业不自动进，交给按钮跳过
     var tgt = nodes[k].querySelector('.posCatalog_name, .catalog_name')
               || nodes[k].querySelector('a[href*="getTeacherAjax"]') || nodes[k];
-    var p0 = c(tgt); p0.info = 'next-node:' + cName(nodes[k]);
+    var p0 = c(tgt); p0.info = 'next-node:' + _knm;
     // sel 是给 driver 的兜底：坐标万一还落在视口外，直接按 id 在页内 .click()
     p0.sel = nodes[k].id ? '#' + nodes[k].id : '';
     return p0;
@@ -708,27 +711,42 @@ __HELPER__
   }
   var nodes = cNodes();
   if (!nodes.length) return null;
-  // 当前节已经在页面里时，别再点它自己。以前"无视频兜底"每 5 秒点一次当前节，
-  // 等于把正在加载/正在挂时长的页面反复重载，表现成原地打转。
+  // 当前节已经在页面里时，绝不往回跳到前面章节未完成的坏节（如第 4 章某任务点刷不了时，
+  // 第 5 章加载慢过 5 秒，以前从 i=0 扫会直接把页面拉回第 4 章，表现成“一直往回跳”）。
+  // 规则与 NEXT_JS 一致：URL 带 chapterId 时只允许从当前节点之后往后找；对不上节点就返回 null。
+  // 只有真在课程目录首页（无 chapterId）才从头找第一个未完成且非测验的小节。
   var _hm = (location.href || '').match(/chapterId=(\d+)/i);
   var _cur = _hm ? 'cur' + _hm[1] : '';
-  // 本轮已经确认刷不了的节（视频 404、要人工的测验等）别再点回去。
-  // 驱动调用前会把名单塞进 window.__cxSkipNames；测试里没设就是空表，行为不变。
-  // 2026-10-29 现场：不排除的话，兜底会把驱动拖回刚判失败的节，
-  // 16.4.1 / 22.11.1 / 22.11.2 三个坏视频之间来回跳。
-  var SKIP = (typeof window !== 'undefined' && window.__cxSkipNames) ? window.__cxSkipNames : [];
-  for (var i = 0; i < nodes.length; i++) {
+  var _curIdx = -1;
+  if (_cur) {
+    for (var q = 0; q < nodes.length; q++) {
+      if ((nodes[q].id || '') === _cur) { _curIdx = q; break; }
+    }
+  }
+  if (_curIdx < 0) {
+    for (var q2 = 0; q2 < nodes.length; q2++) {
+      if (cActive(nodes[q2])) { _curIdx = q2; break; }
+    }
+  }
+  var _start = _curIdx >= 0 ? _curIdx + 1 : (_cur ? -1 : 0);
+  if (_start < 0) return null;
+  var QUIZ = new RegExp(__SKIP_WORDS__);
+  // 本轮已经确认刷不了的节（视频 404、任务点未确认、要人工的测验等）别再点进去。
+  var SKIP = (typeof window !== 'undefined' && Array.isArray(window.__cxSkipNames)) ? window.__cxSkipNames : [];
+  for (var i = _start; i < nodes.length; i++) {
     if (_cur && (nodes[i].id || '') === _cur) continue;
     if (!cDone(nodes[i])) {
       var _nm = cName(nodes[i]);
       if (SKIP.indexOf(_nm) >= 0) continue;
+      if (QUIZ.test(_nm)) continue;
       var _t = nodes[i].querySelector('a[href*="getTeacherAjax"]') || nodes[i];
-      var p = c(_t); p.info = cName(nodes[i]); return p;
+      var p = c(_t); p.info = _nm; return p;
     }
   }
   return null;
 })()
-""".replace("__HELPER__", CATALOG_HELPER)
+""".replace("__HELPER__", CATALOG_HELPER) \
+   .replace("__SKIP_WORDS__", json.dumps(NEXT_SKIP_PATTERN, ensure_ascii=False))
 
 PROMPT_JS = r"""
 (function(){

@@ -106,14 +106,22 @@ NEXT_JS = r"""
     var cl=el.classList; return !!(cl&&(cl.contains('complete')||cl.contains('uncomplete')));
   }
   var QUIZ=new RegExp(__QUIZ_WORDS__);
+  var SKIP=(typeof window!=='undefined' && Array.isArray(window.__cxSkipNames)) ? window.__cxSkipNames : [];
+  function isSkipped(txt){
+    if(!txt || !SKIP.length) return false;
+    var s24 = txt.replace(/\s+/g,' ').trim().slice(0,24);
+    return SKIP.indexOf(txt) >= 0 || SKIP.indexOf(s24) >= 0;
+  }
   var rows=[].slice.call(document.querySelectorAll('.basic'));
   var ai=-1; for(var i=0;i<rows.length;i++){ if(/active/.test((rows[i].className||'').toString())){ai=i;break;} }
+  if(ai < 0 && document.querySelector('video')) return null;
   for(var j=ai+1;j<rows.length;j++){
     var cl=rows[j].classList; if(!cl) continue;
     if(cl.contains('ng-scope')) continue;
-    if(cl.contains('chapter')){ var p=c(rows[j]); p.info='next-chapter:'+(rows[j].textContent||'').trim().slice(0,14); return p; }
-    if(isTask(rows[j]) && !cl.contains('complete') && !QUIZ.test((rows[j].textContent||'').trim())){
-      var q=c(rows[j]); q.info='next-section:'+(rows[j].textContent||'').trim().slice(0,16); return q;
+    var tx=(rows[j].textContent||'').trim();
+    if(cl.contains('chapter')){ var p=c(rows[j]); p.info='next-chapter:'+tx.slice(0,14); return p; }
+    if(isTask(rows[j]) && !cl.contains('complete') && !QUIZ.test(tx) && !isSkipped(tx)){
+      var q=c(rows[j]); q.info='next-section:'+tx.slice(0,16); return q;
     }
   }
   return null;
@@ -146,6 +154,12 @@ CLICK_FIRST_SECTION_JS = r"""
     var cl=el.classList; return !!(cl&&(cl.contains('complete')||cl.contains('uncomplete')));
   }
   var QUIZ=new RegExp(__QUIZ_WORDS__);
+  var SKIP=(typeof window!=='undefined' && Array.isArray(window.__cxSkipNames)) ? window.__cxSkipNames : [];
+  function isSkipped(txt){
+    if(!txt || !SKIP.length) return false;
+    var s24 = txt.replace(/\s+/g,' ').trim().slice(0,24);
+    return SKIP.indexOf(txt) >= 0 || SKIP.indexOf(s24) >= 0;
+  }
   var rows=[].slice.call(document.querySelectorAll('.basic'));
   var ci=-1;
   for(var i=0;i<rows.length;i++){ var cl=rows[i].classList; if(cl&&cl.contains('chapter')&&/active/.test((rows[i].className||'').toString())){ci=i;} }
@@ -154,10 +168,12 @@ CLICK_FIRST_SECTION_JS = r"""
     var c2=rows[j].classList; if(!c2) continue;
     if(c2.contains('chapter')) break;
     if(c2.contains('ng-scope')) continue;
-    if(isTask(rows[j]) && !c2.contains('complete') && !QUIZ.test((rows[j].textContent||'').trim())){
+    if(/active/.test((rows[j].className||'').toString())) continue;
+    var tx=(rows[j].textContent||'').trim();
+    if(isTask(rows[j]) && !c2.contains('complete') && !QUIZ.test(tx) && !isSkipped(tx)){
       rows[j].scrollIntoView({block:'center'});
       var r=rows[j].getBoundingClientRect();
-      return {x:r.left+r.width/2,y:r.top+r.height/2,info:(rows[j].textContent||'').trim().slice(0,16)};
+      return {x:r.left+r.width/2,y:r.top+r.height/2,info:tx.slice(0,16)};
     }
   }
   return null;

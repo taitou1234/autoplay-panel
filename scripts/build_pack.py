@@ -48,7 +48,7 @@ PROG_FILES = [
     # 运行必需的 .py（driver.py 顶层 import 了 sysplat / netnotify / platforms）
     "launcher.py", "driver.py", "serve.py", "sysplat.py", "cdp.py", "doctor.py",
     "exit.py", "netnotify.py", "version.py", "cleanup.py", "browser_lease.py", "updater.py",
-    "tray.py",
+    "feedback.py", "tray.py",
     # 注入脚本与前端（样式和业务脚本拆在 程序/ui/，需一并打包）
     "inject.js", "inject_chx.js", "index.html",
     # 答题助手（serve.py 里 _quiz_js() 读它）+ 讨论自动回复（discuss.py 读两份）

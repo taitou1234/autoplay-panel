@@ -234,6 +234,44 @@ function runAll(top_, mid, vid) {
     check("目录定位用例执行", false, String(e));
   }
 
+  // 11b 防回跳回归（生物第 4 章某任务点刷不了时，在第 5 章加载慢过 5 秒绝不拉回第 4 章）
+  try {
+    var catBack = top_.document.createElement('div');
+    catBack.id = 'catBack';
+    catBack.innerHTML =
+      '<div class="posCatalog_select" id="cur401"><span class="posCatalog_name">4.1 生物坏任务点</span>' +
+        '<input type="hidden" class="jobUnfinishCount" value="1"></div>' +
+      '<div class="posCatalog_select posCatalog_active" id="cur501"><span class="posCatalog_name">5.1 当前第5章</span>' +
+        '<input type="hidden" class="jobUnfinishCount" value="1"></div>' +
+      '<div class="posCatalog_select" id="cur502"><span class="posCatalog_name">5.2 后面未刷节</span>' +
+        '<input type="hidden" class="jobUnfinishCount" value="1"></div>';
+    top_.document.body.insertBefore(catBack, top_.document.body.firstChild);
+    var _oldUrlB = top_.location.href;
+    top_.history.replaceState(null, '', '?chapterId=501');
+
+    // 在第 5 章时调 CLICK_FIRST_SECTION_JS：只允许往后找 5.2，绝不能往回点 4.1
+    var cb1 = r(top_, JS.CLICK_FIRST_SECTION_JS);
+    check("播放页无视频兜底绝不往回跳到前面未完成的第4章",
+          cb1 && cb1.info === "5.2 后面未刷节", cb1 && cb1.info);
+
+    // 如果 5.2 已在 __cxSkipNames 跳过名单里，NEXT_JS 必须跳过它而不重复点
+    top_.window.__cxSkipNames = ["5.2 后面未刷节"];
+    var cb2 = r(top_, JS.NEXT_JS);
+    check("NEXT_JS 尊重 __cxSkipNames 跳过已失败小节",
+          !(cb2 && cb2.info === "next-node:5.2 后面未刷节"), cb2 && cb2.info);
+    top_.window.__cxSkipNames = [];
+
+    // 已经到最后一节（5.2）且第 4 章 4.1 未完成：CLICK_FIRST_SECTION_JS 必须返回 null，绝不拉回 4.1
+    top_.history.replaceState(null, '', '?chapterId=502');
+    var cb3 = r(top_, JS.CLICK_FIRST_SECTION_JS);
+    check("到末节时无视频兜底返回 null（绝不往回拉到第4章）", cb3 === null, cb3);
+
+    top_.history.replaceState(null, '', _oldUrlB);
+    catBack.parentNode.removeChild(catBack);
+  } catch (e) {
+    check("防回跳回归用例执行", false, String(e));
+  }
+
   // 12 目录翻页的跳过词表（2026-10-25 修复点）：
   //    名字带「实验」的多数是实验课视频，按测验跳过等于整章弃刷
   //    （实测 13.3~13.7 全是"(实验)"被跳过，直接窜到 14.6）。

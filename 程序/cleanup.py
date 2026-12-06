@@ -64,23 +64,55 @@ def _dir_size(p):
     return total
 
 
-def scan():
-    """扫一遍，返回 {'cur': 版本, 'items': [...]}。items 里没有绝对路径。"""
+def _read_dir_version(d):
+    """尝试从同级旧目录的 程序/version.py 或 VERSION 里读版本号。"""
+    for rel in (os.path.join("程序", "version.py"), "VERSION"):
+        vp = os.path.join(d, rel)
+        if not os.path.isfile(vp):
+            continue
+        try:
+            with open(vp, "r", encoding="utf-8", errors="replace") as fh:
+                txt = fh.read(512)
+            t = _tuple(txt)
+            if t is not None:
+                return t
+        except OSError:
+            pass
+    return None
+
+
+def _looks_like_install_dir(d):
+    """判断一个同级目录是不是挂机助手解压目录（防误伤用户普通文件夹）。"""
+    markers = ("一键刷课.bat", "一键刷课.command", os.path.join("程序", "serve.py"), os.path.join("程序", "launcher.py"))
+    return any(os.path.isfile(os.path.join(d, m)) for m in markers)
+
+
+def scan(here=None, root=None, cur_ver=None):
+    """扫一遍，返回 {'cur': 版本, 'items': [...]}。items 里没有绝对路径。
+
+    扫描三类（只盘点不动手）：
+      1) 程序/ 内部的历史产物：.backup-*/ 与 archive/（kind='folder'）
+      2) 同级目录里的旧版安装压缩包 .zip（kind='zip'）
+      3) 同级目录里遗留的旧版已解压文件夹（kind='old_dir'，绝不包含当前运行目录）
+    """
     global _LAST_SCAN
-    cur = _current_version()
+    here_dir = os.path.abspath(here or HERE)
+    root_dir = os.path.abspath(root or ROOT)
+    root_real = os.path.realpath(root_dir)
+    cur = _current_version() if cur_ver is None else str(cur_ver or "")
     cur_t = _tuple(cur)
     now = time.time()
     items, ledger = [], []
 
     # 1) 程序/ 内部：.backup-*/ 与 archive/
     try:
-        names = os.listdir(HERE)
+        names = os.listdir(here_dir)
     except OSError:
         names = []
     for name in sorted(names):
         if not (name.startswith(".backup-") or name == "archive"):
             continue
-        p = os.path.join(HERE, name)
+        p = os.path.join(here_dir, name)
         if not os.path.isdir(p):
             continue
         try:
@@ -91,31 +123,51 @@ def scan():
                       "size": _dir_size(p), "ts": st.st_mtime})
         ledger.append({"path": p, "name": name, "kind": "folder"})
 
-    # 2) 同级目录（程序文件夹的上一层）里的安装/交付 zip
-    parent = os.path.dirname(ROOT) or os.path.expanduser("~")
+    # 2) 同级目录（程序文件夹的上一层）里的旧版安装/交付 zip 及旧版已解压文件夹
+    parent = os.path.dirname(root_dir) or os.path.expanduser("~")
     try:
         names = os.listdir(parent)
     except OSError:
         names = []
     for name in sorted(names):
-        if not name.lower().endswith(".zip") or not ZIP_PAT.search(name):
+        if not ZIP_PAT.search(name):
             continue
         p = os.path.join(parent, name)
-        if not os.path.isfile(p):
-            continue
-        try:
-            st = os.stat(p)
-        except OSError:
-            continue
-        v = _tuple(name)
-        if v is not None:
-            if cur_t is None or not (v < cur_t):
-                continue          # 版本 >= 当前（或当前版本读不到）→ 不算旧版
-        elif now - st.st_mtime < FRESH_WINDOW_SEC:
-            continue              # 没版本号但很新：可能是刚打的包，别烦人
-        items.append({"kind": "zip", "name": name, "size": st.st_size,
-                      "ts": st.st_mtime})
-        ledger.append({"path": p, "name": name, "kind": "zip"})
+        if os.path.isfile(p) and name.lower().endswith(".zip"):
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            v = _tuple(name)
+            if v is not None:
+                if cur_t is None or not (v < cur_t):
+                    continue          # 版本 >= 当前（或当前版本读不到）→ 不算旧版
+            elif now - st.st_mtime < FRESH_WINDOW_SEC:
+                continue              # 没版本号但很新：可能是刚打的包，别烦人
+            items.append({"kind": "zip", "name": name, "size": st.st_size,
+                          "ts": st.st_mtime})
+            ledger.append({"path": p, "name": name, "kind": "zip"})
+        elif os.path.isdir(p):
+            # 绝不扫自己、绝不扫软链指向自己的目录、绝不扫带 .git 的开发仓库
+            try:
+                if os.path.realpath(p) == root_real:
+                    continue
+                if os.path.exists(os.path.join(p, ".git")):
+                    continue
+                st = os.stat(p)
+            except OSError:
+                continue
+            if not _looks_like_install_dir(p):
+                continue
+            v = _tuple(name) or _read_dir_version(p)
+            if v is not None:
+                if cur_t is None or not (v < cur_t):
+                    continue
+            elif now - st.st_mtime < FRESH_WINDOW_SEC:
+                continue
+            items.append({"kind": "old_dir", "name": name,
+                          "size": _dir_size(p), "ts": st.st_mtime})
+            ledger.append({"path": p, "name": name, "kind": "old_dir"})
 
     _LAST_SCAN = {"items": ledger, "ts": now}
     return {"cur": cur, "items": items}
@@ -172,6 +224,11 @@ def _trash(p):
     return True
 
 
+def move_to_trash(p):
+    """公开入口：把指定文件或目录安全移入系统回收站/废纸篓（不硬删）。"""
+    return _trash(p)
+
+
 def delete(names):
     """按名字把最近一次 scan() 记账里的条目移进废纸篓。返回 (个数, 字节, 失败列表)。"""
     ledger = {i["name"]: i for i in _LAST_SCAN.get("items", [])}
@@ -183,7 +240,7 @@ def delete(names):
             continue
         p = it["path"]
         try:
-            if it["kind"] == "folder" and os.path.isdir(p):
+            if it["kind"] in ("folder", "old_dir") and os.path.isdir(p):
                 size = _dir_size(p)
                 _trash(p)
                 freed += size

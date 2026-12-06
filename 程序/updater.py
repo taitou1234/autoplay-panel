@@ -13,11 +13,16 @@ import json
 import os
 import platform
 import re
+import shutil
 import ssl
+import stat
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -384,3 +389,845 @@ def get_notes(max_versions=5, path=None):
         "current": current,
         "recent": recent,
     }
+
+
+# ==============================================================================
+# 安全原地更新（只留一个最新版 + 旧版移入回收站 + 同步桌面/开始菜单快捷方式）
+# ==============================================================================
+ROOT_MANAGED_FILES = (
+    "一键刷课.bat",
+    "一键退出.bat",
+    "出问题点这个.bat",
+    "一键刷课.command",
+    "一键退出.command",
+    "CHANGELOG.md",
+    "使用说明.txt",
+)
+WIN_SHORTCUT_TARGETS = ("一键刷课.bat", "一键退出.bat", "出问题点这个.bat", "挂机助手.exe")
+MAC_LINK_TARGETS = ("一键刷课.command", "一键退出.command", "挂机助手.app")
+REQUIRED_ZIP_FILES = (
+    "程序/serve.py",
+    "程序/driver.py",
+    "程序/launcher.py",
+    "程序/index.html",
+    "程序/version.py",
+)
+_BRAND_PAT = re.compile(r"挂机助手|一键刷课|一键退出|出问题点这个|autoplay|uooc", re.I)
+
+_UPGRADE_LOCK = threading.Lock()
+_UPGRADE_STATE = {
+    "phase": "idle",       # idle / downloading / verifying / staging / restarting / error
+    "progress": 0,
+    "msg": "",
+    "error": "",
+    "target_version": "",
+    "asset_name": "",
+    "started_at": 0.0,
+}
+
+
+def _set_upgrade_state(**kw):
+    with _UPGRADE_LOCK:
+        _UPGRADE_STATE.update(kw)
+
+
+def detect_install_info(install_root=None):
+    """检测当前程序的安装形态与是否支持原地升级。"""
+    frozen = bool(getattr(sys, "frozen", False))
+    exe = os.path.abspath(sys.executable if frozen else __file__)
+    if install_root:
+        root = os.path.abspath(install_root)
+    elif frozen and sysplat.IS_MAC and ".app/Contents/" in exe:
+        root = exe.split(".app/Contents/", 1)[0] + ".app"
+    elif frozen:
+        root = os.path.dirname(exe)
+    else:
+        root = os.path.dirname(HERE)
+
+    is_mac_app = bool(sysplat.IS_MAC and root.endswith(".app"))
+    is_git = os.path.exists(os.path.join(root, ".git"))
+    data_dir = sysplat.app_dir()
+    app_bundle = root if is_mac_app else "/Applications/挂机助手.app"
+
+    if is_git:
+        return {
+            "install_root": root,
+            "data_dir": data_dir,
+            "mode": "git_repo",
+            "can_inplace": False,
+            "app_bundle": app_bundle,
+            "reason": "当前在 Git 源码开发目录中，为保护源码不会直接原地覆盖（请用 git pull 或发布包测试）",
+        }
+    if is_mac_app:
+        return {
+            "install_root": root,
+            "data_dir": data_dir,
+            "mode": "mac_app",
+            "can_inplace": True,
+            "app_bundle": root,
+            "reason": "macOS 应用模式（替换 %s，程序坞图标自动保持有效）" % root,
+        }
+    return {
+        "install_root": root,
+        "data_dir": data_dir,
+        "mode": "portable_dir",
+        "can_inplace": True,
+        "app_bundle": app_bundle,
+        "reason": "绿色便携目录模式（旧版移入回收站，新版放回原位并保留全部进度与设置）",
+    }
+
+
+def get_upgrade_status(install_root=None):
+    with _UPGRADE_LOCK:
+        st = dict(_UPGRADE_STATE)
+    info = detect_install_info(install_root=install_root)
+    st.update({
+        "ok": True,
+        "current_version": CURRENT_VERSION,
+        "install_root": info["install_root"],
+        "mode": info["mode"],
+        "can_inplace": info["can_inplace"],
+        "mode_reason": info["reason"],
+    })
+    return st
+
+
+def download_file(url, dest_path, timeout=90, progress_cb=None):
+    """流式下载安装包到本地临时文件，返回写入字节数。"""
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "autoplay-panel/%s" % CURRENT_VERSION},
+    )
+    total = 0
+    written = 0
+    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
+        try:
+            total = int(resp.headers.get("Content-Length") or 0)
+        except Exception:
+            total = 0
+        with open(dest_path, "wb") as fh:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                written += len(chunk)
+                if progress_cb:
+                    pct = int(min(99, written * 100 / total)) if total > 0 else 0
+                    progress_cb(written, total, pct)
+    if written <= 0:
+        raise ValueError("下载到的文件为空")
+    return written
+
+
+def _read_version_py(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            txt = fh.read(512)
+        m = re.search(r'VERSION\s*=\s*["\']([^"\']+)["\']', txt)
+        if m:
+            return m.group(1).strip()
+    except Exception:
+        pass
+    return ""
+
+
+def verify_zip_package(zip_path, extract_dir):
+    """校验新版 zip 完整性、防路径穿越，并解压自检必需文件与版本号。"""
+    if not zip_path or not os.path.isfile(zip_path):
+        raise ValueError("找不到下载的安装包文件")
+    if not zipfile.is_zipfile(zip_path):
+        raise ValueError("安装包不是合法的 zip 文件（可能下载不完整或被网络拦截）")
+
+    os.makedirs(extract_dir, exist_ok=True)
+    extract_real = os.path.realpath(extract_dir)
+    files_count = 0
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        bad = zf.testzip()
+        if bad is not None:
+            raise ValueError("压缩包完整性校验失败（损坏文件：%s）" % bad)
+        infos = zf.infolist()
+        if not infos:
+            raise ValueError("压缩包为空")
+        for info in infos:
+            name = info.filename.replace("\\", "/")
+            if name.startswith("/") or ".." in name.split("/") or re.match(r"^[A-Za-z]:", name):
+                raise ValueError("压缩包包含不安全路径：%s" % name)
+            target = os.path.realpath(os.path.join(extract_dir, name))
+            if not (target == extract_real or target.startswith(extract_real + os.sep)):
+                raise ValueError("压缩包路径越界：%s" % name)
+            if info.is_dir():
+                os.makedirs(target, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with zf.open(info, "r") as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            # 保留 Unix 可执行权限位（.command 脚本）
+            perm = (info.external_attr >> 16) & 0o777
+            if perm and not sysplat.IS_WIN:
+                try:
+                    os.chmod(target, perm)
+                except OSError:
+                    pass
+            files_count += 1
+
+    # 定位真实程序根目录（支持顶层单文件夹如 挂机助手-v1.31.0-微信版/）
+    payload_root = extract_dir
+    top_entries = [x for x in os.listdir(extract_dir) if x not in ("__MACOSX", ".DS_Store")]
+    if len(top_entries) == 1 and os.path.isdir(os.path.join(extract_dir, top_entries[0])):
+        cand = os.path.join(extract_dir, top_entries[0])
+        if os.path.isdir(os.path.join(cand, "程序")) or any(
+            os.path.isfile(os.path.join(cand, f)) for f in ("一键刷课.bat", "一键刷课.command")
+        ):
+            payload_root = cand
+
+    missing = [rel for rel in REQUIRED_ZIP_FILES
+               if not os.path.isfile(os.path.join(payload_root, *rel.split("/")))]
+    if missing:
+        raise ValueError("新版压缩包内容不完整，缺少关键文件：%s" % ", ".join(missing[:3]))
+
+    pkg_ver = _read_version_py(os.path.join(payload_root, "程序", "version.py"))
+    return {
+        "ok": True,
+        "kind": "zip",
+        "payload_root": payload_root,
+        "version": pkg_ver,
+        "files_count": files_count,
+    }
+
+
+def verify_dmg_package(dmg_path):
+    """校验 macOS .dmg 安装包基础完整性。"""
+    if not dmg_path or not os.path.isfile(dmg_path):
+        raise ValueError("找不到下载的 DMG 安装包")
+    size = os.path.getsize(dmg_path)
+    if size < 1024 * 64:
+        raise ValueError("DMG 文件过小（%d 字节），可能下载失败" % size)
+    return {"ok": True, "kind": "dmg", "dmg_path": dmg_path, "size": size}
+
+
+# ---------- 快捷方式与启动器/关闭器同步 ----------
+def _default_win_shortcut_dirs():
+    home = os.path.expanduser("~")
+    cands = [
+        os.path.join(home, "Desktop"),
+        os.path.join(home, "OneDrive", "Desktop"),
+        os.path.join(os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming"),
+                     "Microsoft", "Windows", "Start Menu", "Programs"),
+    ]
+    out, seen = [], set()
+    for d in cands:
+        nd = os.path.normcase(os.path.abspath(d))
+        if nd not in seen and os.path.isdir(d):
+            seen.add(nd)
+            out.append(d)
+    return out
+
+
+def _build_win_shortcut_ps_script():
+    """返回一段只通过环境变量传参的 PowerShell 脚本，安全扫描并刷新 .lnk 快捷方式。"""
+    return r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$newRoot = $env:AP_NEW_ROOT
+$scanDirs = @($env:AP_SCAN_DIRS -split [IO.Path]::PathSeparator | Where-Object { $_ -and (Test-Path $_) })
+$oldRoots = @($env:AP_OLD_ROOTS -split [IO.Path]::PathSeparator | Where-Object { $_ })
+$targets = @('一键刷课.bat','一键退出.bat','出问题点这个.bat','挂机助手.exe')
+$brandRe = '挂机助手|一键刷课|一键退出|出问题点这个|autoplay|uooc'
+$ws = New-Object -ComObject WScript.Shell
+$updated = New-Object System.Collections.ArrayList
+$unchanged = New-Object System.Collections.ArrayList
+$errors = New-Object System.Collections.ArrayList
+
+foreach ($dir in $scanDirs) {
+  Get-ChildItem -Path $dir -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+    try {
+      $lnk = $ws.CreateShortcut($_.FullName)
+      $tp = [string]$lnk.TargetPath
+      if (-not $tp) { return }
+      $leaf = Split-Path -Leaf $tp
+      if ($targets -notcontains $leaf) { return }
+      $matchOld = $false
+      foreach ($oroot in $oldRoots) {
+        if ($tp.StartsWith($oroot, [System.StringComparison]::OrdinalIgnoreCase)) { $matchOld = $true; break }
+      }
+      if (-not $matchOld) {
+        if ($tp -match $brandRe -or $_.BaseName -match $brandRe) { $matchOld = $true }
+      }
+      if (-not $matchOld) { return }
+      $newTarget = Join-Path $newRoot $leaf
+      if (-not (Test-Path $newTarget)) { return }
+      $samePath = [string]::Equals([IO.Path]::GetFullPath($tp), [IO.Path]::GetFullPath($newTarget), [System.StringComparison]::OrdinalIgnoreCase)
+      $sameWd = [string]::Equals(([string]$lnk.WorkingDirectory).TrimEnd('\'), $newRoot.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)
+      if ($samePath -and $sameWd) {
+        [void]$unchanged.Add($_.FullName)
+        return
+      }
+      $lnk.TargetPath = $newTarget
+      $lnk.WorkingDirectory = $newRoot
+      $lnk.Save()
+      [void]$updated.Add(@{shortcut=$_.FullName; old_target=$tp; new_target=$newTarget})
+    } catch {
+      [void]$errors.Add(($_.FullName + ': ' + $_.Exception.Message))
+    }
+  }
+}
+@{ok=$true; updated=$updated; unchanged=$unchanged; errors=$errors} | ConvertTo-Json -Depth 4 -Compress
+""".strip()
+
+
+def sync_windows_shortcuts(new_root, old_roots=None, scan_dirs=None, runner=None):
+    """Windows：扫描桌面与开始菜单 .lnk，将指向旧版启动器/关闭器的快捷方式刷新到新位置。"""
+    new_root = os.path.abspath(new_root)
+    dirs = list(scan_dirs) if scan_dirs is not None else _default_win_shortcut_dirs()
+    old_list = [os.path.abspath(x) for x in (old_roots or []) if x]
+    if not dirs:
+        return {"ok": True, "platform": "windows", "updated": [], "unchanged": [], "errors": [],
+                "msg": "未找到可扫描的桌面或开始菜单目录"}
+
+    env = dict(os.environ)
+    env["AP_NEW_ROOT"] = new_root
+    env["AP_SCAN_DIRS"] = os.pathsep.join(dirs)
+    env["AP_OLD_ROOTS"] = os.pathsep.join(old_list)
+    cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", _build_win_shortcut_ps_script()]
+
+    try:
+        if runner is not None:
+            r = runner(cmd, env=env)
+        else:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                               env=env, encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            err = (r.stderr or r.stdout or "PowerShell 执行失败").strip()[:160]
+            return {"ok": False, "platform": "windows", "updated": [], "unchanged": [],
+                    "errors": [err], "msg": "刷新快捷方式失败：%s" % err}
+        raw = (r.stdout or "").strip()
+        parsed = json.loads(raw) if raw else {}
+        upd = parsed.get("updated") or []
+        if isinstance(upd, dict):
+            upd = [upd]
+        unc = parsed.get("unchanged") or []
+        if isinstance(unc, str):
+            unc = [unc]
+        errs = parsed.get("errors") or []
+        if isinstance(errs, str):
+            errs = [errs]
+        return {
+            "ok": True,
+            "platform": "windows",
+            "updated": upd,
+            "unchanged": unc,
+            "errors": errs,
+            "msg": ("已同步更新 %d 个快捷方式" % len(upd)) if upd else "桌面和开始菜单快捷方式均已是最新",
+        }
+    except Exception as e:
+        return {"ok": False, "platform": "windows", "updated": [], "unchanged": [],
+                "errors": [str(e)], "msg": "刷新快捷方式异常：%s" % e}
+
+
+def _resolve_mac_alias(path):
+    """检测并读取 macOS Finder 替身（Alias）指向的原路径；非替身或失败返回空串。"""
+    if not sysplat.IS_MAC or os.path.islink(path):
+        return ""
+    try:
+        script = (
+            'on run argv\n'
+            '  set p to POSIX file (item 1 of argv)\n'
+            '  tell application "Finder"\n'
+            '    if class of item p is alias file then\n'
+            '      return POSIX path of (original item of item p as alias)\n'
+            '    end if\n'
+            '  end tell\n'
+            '  return ""\n'
+            'end run'
+        )
+        r = subprocess.run(["osascript", "-e", script, path],
+                           capture_output=True, text=True, timeout=4,
+                           encoding="utf-8", errors="replace")
+        if r.returncode == 0:
+            return (r.stdout or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _replace_symlink(link_path, new_target):
+    tmp = link_path + ".ap-link.%d" % os.getpid()
+    try:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        os.symlink(new_target, tmp)
+        os.replace(tmp, link_path)
+    finally:
+        if os.path.lexists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def sync_macos_links(new_root, old_roots=None, scan_dirs=None, app_dst="/Applications/挂机助手.app",
+                     check_alias=True):
+    """macOS：扫描桌面/常用位置的 .command 或 .app 软链与替身，将旧指向同步更新到新版。"""
+    new_root = os.path.abspath(new_root)
+    old_norm = [os.path.abspath(x) for x in (old_roots or []) if x]
+    if scan_dirs is None:
+        home = os.path.expanduser("~")
+        scan_dirs = [d for d in (os.path.join(home, "Desktop"), home) if os.path.isdir(d)]
+
+    updated, unchanged, errors = [], [], []
+    new_root_real = os.path.realpath(new_root)
+
+    for d in scan_dirs:
+        if not os.path.isdir(d):
+            continue
+        try:
+            entries = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for name in entries:
+            full = os.path.join(d, name)
+            is_link = os.path.islink(full)
+            old_target = ""
+            kind = "symlink"
+            if is_link:
+                try:
+                    raw_t = os.readlink(full)
+                    old_target = raw_t if os.path.isabs(raw_t) else os.path.normpath(os.path.join(d, raw_t))
+                except OSError:
+                    continue
+            elif check_alias and sysplat.IS_MAC and _BRAND_PAT.search(name):
+                old_target = _resolve_mac_alias(full)
+                kind = "alias"
+                if not old_target:
+                    continue
+            else:
+                continue
+
+            leaf = os.path.basename(old_target.rstrip("/"))
+            if leaf not in MAC_LINK_TARGETS:
+                continue
+            matched = any(old_target.startswith(o.rstrip("/") + "/") or os.path.normpath(old_target) == o
+                          for o in old_norm)
+            if not matched and not (_BRAND_PAT.search(old_target) or _BRAND_PAT.search(name)):
+                continue
+
+            if leaf.endswith(".app"):
+                cand = new_root if new_root.endswith(".app") else app_dst
+                if not os.path.isdir(cand):
+                    continue
+                new_target = cand
+            else:
+                cand = os.path.join(new_root, leaf)
+                if not os.path.isfile(cand):
+                    continue
+                new_target = cand
+
+            if os.path.realpath(old_target) == os.path.realpath(new_target):
+                unchanged.append(full)
+                continue
+            # 防止把指向当前安装目录内部的有效链接误改
+            if os.path.realpath(os.path.dirname(full)) == new_root_real:
+                continue
+            try:
+                if kind == "symlink":
+                    _replace_symlink(full, new_target)
+                else:
+                    # Finder 替身：移到废纸篓后在原位建指向新版的替身/软链
+                    import cleanup as _cl
+                    _cl.move_to_trash(full)
+                    os.symlink(new_target, full)
+                updated.append({"link": full, "kind": kind, "old_target": old_target, "new_target": new_target})
+            except Exception as e:
+                errors.append("%s: %s" % (full, e))
+
+    return {
+        "ok": True,
+        "platform": "macos",
+        "updated": updated,
+        "unchanged": unchanged,
+        "errors": errors,
+        "msg": ("已同步更新 %d 个桌面/快捷入口" % len(updated)) if updated else "桌面启动器与关闭器指向均已是最新",
+    }
+
+
+def sync_shortcuts(new_root=None, old_roots=None, scan_dirs=None, runner=None):
+    """按当前系统同步桌面/开始菜单中的启动器与关闭器快捷方式。"""
+    info = detect_install_info(install_root=new_root)
+    target_root = info["install_root"]
+    if sysplat.IS_WIN:
+        return sync_windows_shortcuts(target_root, old_roots=old_roots, scan_dirs=scan_dirs, runner=runner)
+    return sync_macos_links(target_root, old_roots=old_roots, scan_dirs=scan_dirs,
+                            app_dst=info.get("app_bundle") or "/Applications/挂机助手.app")
+
+
+# ---------- 独立原地升级脚本生成 ----------
+def _sh_q(s):
+    return "'" + str(s).replace("'", "'\"'\"'") + "'"
+
+
+def _ps_q(s):
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+def generate_upgrade_script(stage_root, install_root, current_pid, current_version="",
+                            new_version="", platform_name=None, data_files=None,
+                            dmg_path="", app_bundle_dst="/Applications/挂机助手.app",
+                            script_dir=None, auto_restart=True):
+    """生成独立接管的升级脚本（与主进程解耦），返回 (script_path, launch_cmd)。
+
+    核心保障：
+      1. 等待旧主进程退出后再动文件，绝不在进程运行时原地裸覆盖；
+      2. 旧版 程序/ 与旧版启动器/关闭器全部移入系统回收站/废纸篓（反悔可捞回）；
+      3. 绝不触碰系统用户数据目录；便携模式则自动保留 程序/ 里的用户数据文件；
+      4. 同步刷新桌面/开始菜单快捷方式或软链，最后自动重启新版。
+    """
+    plat = (platform_name or ("windows" if sysplat.IS_WIN else "macos")).lower()
+    sdir = script_dir or tempfile.mkdtemp(prefix="autoplay-upg-script-")
+    os.makedirs(sdir, exist_ok=True)
+    preserve_list = list(data_files if data_files is not None else sysplat.LEGACY_DATA_FILES)
+    managed_list = list(ROOT_MANAGED_FILES)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    ver_tag = (current_version or CURRENT_VERSION or "old").replace("/", "_")
+
+    if plat == "windows":
+        ps_path = os.path.join(sdir, "apply_upgrade.ps1")
+        bat_path = os.path.join(sdir, "run_upgrade.bat")
+        preserve_arr = ",".join(_ps_q(x) for x in preserve_list)
+        managed_arr = ",".join(_ps_q(x) for x in managed_list)
+        restart_block = ""
+        if auto_restart:
+            restart_block = (
+                "$starter = Join-Path $installRoot '一键刷课.bat'\n"
+                "if (Test-Path $starter) {\n"
+                "  Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', \"`\"$starter`\"\" -WorkingDirectory $installRoot\n"
+                "}\n"
+            )
+        ps_code = "\n".join([
+            "$ErrorActionPreference = 'Stop'",
+            "Add-Type -AssemblyName Microsoft.VisualBasic",
+            "$oldPid = %d" % int(current_pid or 0),
+            "$stageRoot = %s" % _ps_q(os.path.abspath(stage_root)),
+            "$installRoot = %s" % _ps_q(os.path.abspath(install_root)),
+            "$preserveDir = Join-Path %s 'preserve-data'" % _ps_q(os.path.abspath(sdir)),
+            "$preserveFiles = @(%s)" % preserve_arr,
+            "$managedFiles = @(%s)" % managed_arr,
+            "",
+            "# 1. 等待旧主进程优雅退出（最多 25 秒）",
+            "for ($i = 0; $i -lt 50; $i++) {",
+            "  if ($oldPid -le 0 -or -not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }",
+            "  Start-Sleep -Milliseconds 500",
+            "}",
+            "Start-Sleep -Milliseconds 600",
+            "",
+            "# 2. 便携模式保护：先备份原 程序/ 内的用户进度与配置（系统用户数据目录本来就独立不碰）",
+            "$oldProg = Join-Path $installRoot '程序'",
+            "New-Item -ItemType Directory -Force -Path $preserveDir | Out-Null",
+            "foreach ($fn in $preserveFiles) {",
+            "  $fp = Join-Path $oldProg $fn",
+            "  if (Test-Path $fp) { Copy-Item -Path $fp -Destination (Join-Path $preserveDir $fn) -Force }",
+            "}",
+            "",
+            "# 3. 旧版 程序/ 与旧版启动器/关闭器移入系统回收站（不硬删）",
+            "if (Test-Path $oldProg) {",
+            "  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($oldProg, 'OnlyErrorDialogs', 'SendToRecycleBin')",
+            "}",
+            "foreach ($mf in $managedFiles) {",
+            "  $mp = Join-Path $installRoot $mf",
+            "  if (Test-Path $mp) {",
+            "    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($mp, 'OnlyErrorDialogs', 'SendToRecycleBin')",
+            "  }",
+            "}",
+            "",
+            "# 4. 放置新版程序目录与启动器/关闭器到原位",
+            "$newProg = Join-Path $stageRoot '程序'",
+            "Copy-Item -Path $newProg -Destination $oldProg -Recurse -Force",
+            "foreach ($mf in $managedFiles) {",
+            "  $srcF = Join-Path $stageRoot $mf",
+            "  if (Test-Path $srcF) { Copy-Item -Path $srcF -Destination (Join-Path $installRoot $mf) -Force }",
+            "}",
+            "$newPy = Join-Path $stageRoot 'python'",
+            "$oldPy = Join-Path $installRoot 'python'",
+            "if ((Test-Path $newPy) -and (-not (Test-Path $oldPy))) {",
+            "  Copy-Item -Path $newPy -Destination $oldPy -Recurse -Force",
+            "}",
+            "",
+            "# 5. 无损还原便携模式用户数据文件",
+            "foreach ($fn in $preserveFiles) {",
+            "  $bp = Join-Path $preserveDir $fn",
+            "  if (Test-Path $bp) { Copy-Item -Path $bp -Destination (Join-Path $oldProg $fn) -Force }",
+            "}",
+            "",
+            "# 6. 同步刷新桌面与开始菜单中的旧版启动器/关闭器 .lnk 快捷方式",
+            "try {",
+            "  $env:AP_NEW_ROOT = $installRoot",
+            "  $env:AP_OLD_ROOTS = $installRoot",
+            "  $dirs = @((Join-Path $env:USERPROFILE 'Desktop'), (Join-Path $env:USERPROFILE 'OneDrive\\Desktop'), (Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs')) | Where-Object { $_ -and (Test-Path $_) }",
+            "  $env:AP_SCAN_DIRS = ($dirs -join [IO.Path]::PathSeparator)",
+            "  " + _build_win_shortcut_ps_script().replace("\n", "\n  "),
+            "} catch {}",
+            "",
+            "# 7. 自动启动新版看板",
+            restart_block,
+        ])
+        with open(ps_path, "w", encoding="utf-8-sig", newline="\r\n") as fh:
+            fh.write(ps_code)
+        bat_code = (
+            "@echo off\r\n"
+            "chcp 65001 >nul\r\n"
+            "powershell -NoProfile -ExecutionPolicy Bypass -File \"%s\"\r\n" % ps_path
+        )
+        with open(bat_path, "w", encoding="utf-8", newline="\r\n") as fh:
+            fh.write(bat_code)
+        return ps_path, ["cmd", "/c", bat_path]
+
+    # macOS / Unix
+    sh_path = os.path.join(sdir, "apply_upgrade.sh")
+    trash_default = os.environ.get("AUTOPLAY_TRASH_DIR") or os.path.join(os.path.expanduser("~"), ".Trash")
+
+    if dmg_path:
+        # macOS .app 替换模式（覆盖 /Applications/挂机助手.app，保持程序坞 Dock 图标有效）
+        app_dst = os.path.abspath(app_bundle_dst or "/Applications/挂机助手.app")
+        app_base = os.path.basename(app_dst)
+        restart_cmd = ("open -a %s >/dev/null 2>&1 &" % _sh_q(app_dst)) if auto_restart else ""
+        sh_code = "\n".join([
+            "#!/bin/bash",
+            "set -e",
+            "OLD_PID=%d" % int(current_pid or 0),
+            "DMG_PATH=%s" % _sh_q(os.path.abspath(dmg_path)),
+            "APP_DST=%s" % _sh_q(app_dst),
+            "TRASH_DIR=%s" % _sh_q(trash_default),
+            "MNT_DIR=$(mktemp -d /tmp/autoplay-dmg-XXXXXX)",
+            "",
+            "for i in $(seq 1 50); do",
+            "  if [ \"$OLD_PID\" -le 0 ] || ! kill -0 \"$OLD_PID\" 2>/dev/null; then break; fi",
+            "  sleep 0.5",
+            "done",
+            "sleep 0.5",
+            "",
+            "hdiutil attach \"$DMG_PATH\" -nobrowse -readonly -mountpoint \"$MNT_DIR\" >/dev/null",
+            "NEW_APP=$(find \"$MNT_DIR\" -maxdepth 2 -name '*.app' | head -n 1)",
+            "if [ -z \"$NEW_APP\" ]; then",
+            "  hdiutil detach \"$MNT_DIR\" -force >/dev/null 2>&1 || true",
+            "  exit 1",
+            "fi",
+            "",
+            "mkdir -p \"$TRASH_DIR\"",
+            "if [ -d \"$APP_DST\" ]; then",
+            "  mv \"$APP_DST\" \"$TRASH_DIR/%s-旧版-v%s-%s\"" % (app_base, ver_tag, stamp),
+            "fi",
+            "ditto \"$NEW_APP\" \"$APP_DST\"",
+            "xattr -dr com.apple.quarantine \"$APP_DST\" >/dev/null 2>&1 || true",
+            "hdiutil detach \"$MNT_DIR\" >/dev/null 2>&1 || true",
+            "rmdir \"$MNT_DIR\" >/dev/null 2>&1 || true",
+            "# 同步桌面指向旧 .app 的软链",
+            "%s -c %s \"$APP_DST\" >/dev/null 2>&1 || true" % (
+                _sh_q(sys.executable or "python3"),
+                _sh_q("import os, sys; home=os.path.expanduser('~'); "
+                      "d=os.path.join(home,'Desktop'); app=sys.argv[1]; "
+                      "os.path.isdir(d) and [os.replace(os.path.join(d,'.ap-tmp-'+n), os.path.join(d,n)) "
+                      "for n in os.listdir(d) if os.path.islink(os.path.join(d,n)) and os.path.basename(os.readlink(os.path.join(d,n)).rstrip('/'))=='挂机助手.app' "
+                      "and (not os.symlink(app, os.path.join(d,'.ap-tmp-'+n)))]"),
+            ),
+            "",
+            restart_cmd,
+        ])
+    else:
+        # macOS / Unix 绿色目录安全原地替换模式
+        preserve_str = " ".join(_sh_q(x) for x in preserve_list)
+        managed_str = " ".join(_sh_q(x) for x in managed_list)
+        py_bin = sys.executable or "python3"
+        restart_cmd = (
+            "if [ -f \"$INSTALL_ROOT/一键刷课.command\" ]; then\n"
+            "  chmod +x \"$INSTALL_ROOT/一键刷课.command\" \"$INSTALL_ROOT/一键退出.command\" 2>/dev/null || true\n"
+            "  nohup %s \"$INSTALL_ROOT/程序/launcher.py\" >/dev/null 2>&1 &\n"
+            "fi" % _sh_q(py_bin)
+        ) if auto_restart else ""
+        sh_code = "\n".join([
+            "#!/bin/bash",
+            "set -e",
+            "OLD_PID=%d" % int(current_pid or 0),
+            "STAGE_ROOT=%s" % _sh_q(os.path.abspath(stage_root)),
+            "INSTALL_ROOT=%s" % _sh_q(os.path.abspath(install_root)),
+            "TRASH_DIR=%s" % _sh_q(trash_default),
+            "TRASH_GROUP=\"$TRASH_DIR/挂机助手-旧版-v%s-%s\"" % (ver_tag, stamp),
+            "PRESERVE_DIR=%s" % _sh_q(os.path.join(os.path.abspath(sdir), "preserve-data")),
+            "",
+            "# 1. 等待旧主进程优雅退出（最多 25 秒）",
+            "for i in $(seq 1 50); do",
+            "  if [ \"$OLD_PID\" -le 0 ] || ! kill -0 \"$OLD_PID\" 2>/dev/null; then break; fi",
+            "  sleep 0.5",
+            "done",
+            "sleep 0.4",
+            "",
+            "# 2. 便携模式保护：备份原 程序/ 内用户数据（系统应用数据目录本来独立不碰）",
+            "mkdir -p \"$PRESERVE_DIR\"",
+            "for fn in %s; do" % preserve_str,
+            "  if [ -f \"$INSTALL_ROOT/程序/$fn\" ]; then",
+            "    cp -p \"$INSTALL_ROOT/程序/$fn\" \"$PRESERVE_DIR/$fn\"",
+            "  fi",
+            "done",
+            "",
+            "# 3. 旧版 程序/ 与根目录启动器/关闭器整体移入废纸篓（绝不硬删）",
+            "mkdir -p \"$TRASH_GROUP\"",
+            "if [ -d \"$INSTALL_ROOT/程序\" ]; then",
+            "  mv \"$INSTALL_ROOT/程序\" \"$TRASH_GROUP/程序\"",
+            "fi",
+            "for mf in %s; do" % managed_str,
+            "  if [ -e \"$INSTALL_ROOT/$mf\" ]; then",
+            "    mv \"$INSTALL_ROOT/$mf\" \"$TRASH_GROUP/$mf\"",
+            "  fi",
+            "done",
+            "",
+            "# 4. 放置新版 程序/ 与启动器/关闭器到原位",
+            "cp -R \"$STAGE_ROOT/程序\" \"$INSTALL_ROOT/程序\"",
+            "for mf in %s; do" % managed_str,
+            "  if [ -e \"$STAGE_ROOT/$mf\" ]; then",
+            "    cp -p \"$STAGE_ROOT/$mf\" \"$INSTALL_ROOT/$mf\"",
+            "  fi",
+            "done",
+            "chmod +x \"$INSTALL_ROOT/一键刷课.command\" \"$INSTALL_ROOT/一键退出.command\" 2>/dev/null || true",
+            "",
+            "# 5. 无损还原便携模式用户数据文件",
+            "for fn in %s; do" % preserve_str,
+            "  if [ -f \"$PRESERVE_DIR/$fn\" ]; then",
+            "    cp -p \"$PRESERVE_DIR/$fn\" \"$INSTALL_ROOT/程序/$fn\"",
+            "  fi",
+            "done",
+            "",
+            "# 6. 同步刷新桌面软链指向",
+            "%s -c %s \"$INSTALL_ROOT\" >/dev/null 2>&1 || true" % (
+                _sh_q(py_bin),
+                _sh_q("import sys; sys.path.insert(0, sys.argv[1]+'/程序'); import updater; updater.sync_macos_links(sys.argv[1])"),
+            ),
+            "",
+            "# 7. 自动启动新版看板",
+            restart_cmd,
+        ])
+
+    with open(sh_path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(sh_code)
+    try:
+        os.chmod(sh_path, os.stat(sh_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    except OSError:
+        pass
+    return sh_path, ["/bin/bash", sh_path]
+
+
+def _spawn_detached(cmd):
+    kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if sysplat.IS_WIN:
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        kw["creationflags"] = flags
+    else:
+        kw["start_new_session"] = True
+    return subprocess.Popen(cmd, **kw)
+
+
+def start_inplace_upgrade(download_url="", asset_name="", target_version="",
+                          install_root=None, on_before_exit=None,
+                          downloader=None, spawner=None, allow_git_repo=False,
+                          run_sync=False):
+    """启动安全原地升级：下载 -> 校验完整性 -> 备好独立升级脚本 -> 优雅退出并自动替换重启。"""
+    info = detect_install_info(install_root=install_root)
+    if info["mode"] == "git_repo" and not allow_git_repo:
+        return {"ok": False, "msg": info["reason"], "mode": "git_repo"}
+
+    url = str(download_url or "").strip()
+    aname = str(asset_name or "").strip()
+    tver = str(target_version or "").strip()
+
+    if not url:
+        chk = check_update(force=False)
+        if not chk.get("ok"):
+            return {"ok": False, "msg": chk.get("msg") or "无法获取新版下载地址"}
+        if not chk.get("has_update"):
+            return {"ok": False, "msg": "当前已是最新版 v%s，无需更新" % CURRENT_VERSION}
+        url = chk.get("download_url") or ""
+        aname = aname or chk.get("asset_name") or ""
+        tver = tver or chk.get("latest") or ""
+
+    if not url.startswith(("http://", "https://")):
+        return {"ok": False, "msg": "没有找到有效的安装包直链，请点「下载新版」手动下载"}
+
+    low_name = (aname or url.split("?", 1)[0]).lower()
+    is_dmg = low_name.endswith(".dmg")
+    is_zip = low_name.endswith(".zip")
+    if not (is_zip or is_dmg):
+        return {"ok": False, "msg": "当前直链不是 zip/dmg 安装包（%s），请点「下载新版」手动获取" % (aname or "网页链接")}
+    if is_dmg and not sysplat.IS_MAC:
+        return {"ok": False, "msg": "当前系统不是 macOS，无法使用 .dmg 包原地升级"}
+
+    with _UPGRADE_LOCK:
+        if _UPGRADE_STATE["phase"] in ("downloading", "verifying", "staging", "restarting"):
+            return {"ok": False, "msg": "升级正在进行中，请稍候…", "state": dict(_UPGRADE_STATE)}
+        _UPGRADE_STATE.update(
+            phase="downloading", progress=5, msg="正在下载新版安装包…",
+            error="", target_version=tver, asset_name=aname or os.path.basename(low_name),
+            started_at=time.time(),
+        )
+
+    def _worker():
+        work_dir = tempfile.mkdtemp(prefix="autoplay-upgrade-")
+        try:
+            ext = ".dmg" if is_dmg else ".zip"
+            pkg_path = os.path.join(work_dir, aname or ("update" + ext))
+            dl_fn = downloader or download_file
+
+            def _on_prog(written, total, pct):
+                p = 5 + int(pct * 0.65)
+                if total > 0:
+                    mb_w = written / (1024 * 1024.0)
+                    mb_t = total / (1024 * 1024.0)
+                    msg = "正在下载新版… %.1f / %.1f MB (%d%%)" % (mb_w, mb_t, pct)
+                else:
+                    msg = "正在下载新版… %.1f MB" % (written / (1024 * 1024.0))
+                _set_upgrade_state(phase="downloading", progress=p, msg=msg)
+
+            dl_fn(url, pkg_path, progress_cb=_on_prog)
+            _set_upgrade_state(phase="verifying", progress=75, msg="正在校验安装包完整性与内容…")
+
+            if is_dmg:
+                verify_dmg_package(pkg_path)
+                stage_root = work_dir
+                dmg_arg = pkg_path
+            else:
+                extract_dir = os.path.join(work_dir, "extracted")
+                vr = verify_zip_package(pkg_path, extract_dir)
+                stage_root = vr["payload_root"]
+                dmg_arg = ""
+                if vr.get("version"):
+                    _set_upgrade_state(target_version=vr["version"])
+
+            _set_upgrade_state(phase="staging", progress=90, msg="校验通过！正在准备独立升级脚本…")
+            script_path, launch_cmd = generate_upgrade_script(
+                stage_root=stage_root,
+                install_root=info["install_root"],
+                current_pid=os.getpid(),
+                current_version=CURRENT_VERSION,
+                new_version=tver,
+                dmg_path=dmg_arg,
+                app_bundle_dst=info.get("app_bundle") or "/Applications/挂机助手.app",
+                script_dir=os.path.join(work_dir, "runner"),
+            )
+            _set_upgrade_state(
+                phase="restarting",
+                progress=100,
+                msg="旧版将安全移入回收站，正在保存进度并重启到新版…",
+            )
+            spawn_fn = spawner or _spawn_detached
+            spawn_fn(launch_cmd)
+            if on_before_exit:
+                time.sleep(0.35)
+                on_before_exit()
+            return {"ok": True, "script_path": script_path, "launch_cmd": launch_cmd}
+        except Exception as e:
+            err = str(e)[:200]
+            _set_upgrade_state(phase="error", msg="升级未执行：%s" % err, error=err)
+            return {"ok": False, "msg": err}
+
+    if run_sync:
+        return _worker()
+    threading.Thread(target=_worker, daemon=True, name="inplace-upgrade").start()
+    return {"ok": True, "msg": "已开始下载新版安装包，完成后将自动保存进度、把旧版移入回收站并重启新版"}

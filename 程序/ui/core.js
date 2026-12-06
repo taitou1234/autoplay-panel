@@ -2009,6 +2009,7 @@ function setDT(t){
   if (t === 'academic') document.dispatchEvent(new CustomEvent('academic:open'));
   if (t === 'notify') openNotify();
   if (t === 'pref') loadSett();
+  if (t === 'feedback') openFeedback();
   const pid = syncBoard(t);
   /* 切板块给一次轻淡入。只在 setDT 里调用，状态轮询不碰它，
      所以不会像首屏 bootIn 那样每 3 秒闪一遍。 */
@@ -2046,23 +2047,24 @@ function syncBoard(t){
   const b = boardOf(t);
   if (b === 'work' && WORK_TABS.indexOf(t) >= 0) lastWorkTab = t;
   document.body.dataset.board = b;
-  const isLogs   = (t === 'logs');
-  const isNotify = (t === 'notify');
-  const isPref   = (t === 'pref');
-  const isPage   = isNotify || isPref;
+  const isLogs     = (t === 'logs');
+  const isNotify   = (t === 'notify');
+  const isPref     = (t === 'pref');
+  const isFeedback = (t === 'feedback');
+  const isPage     = isNotify || isPref || isFeedback;
   document.body.classList.toggle('setting-page', isPage);
   /* 设置页是整屏层，此时主区所有 panel 都收起 */
-  const _pid = isLogs ? 'p-logs' : isNotify ? 'nDlg' : isPref ? 'sDlg'
+  const _pid = isLogs ? 'p-logs' : isNotify ? 'nDlg' : isPref ? 'sDlg' : isFeedback ? 'fbDlg'
     : ({work:'p-work', discuss:'p-discuss', quiz:'p-quiz', grades:'p-grades',
         hw:'p-hw', academic:'p-academic'})[b];
   document.querySelectorAll('.main > .panel').forEach(p=>{
     p.hidden = isPage || (p.id !== _pid);
   });
-  /* 两个设置层平时是弹层外壳，切到对应板块时加 .as-page 铺满主区当整屏页面。
+  /* 设置/反馈层平时是弹层外壳，切到对应板块时加 .as-page 铺满主区当整屏页面。
      --page-left 按 .app 实际左边缘算，窗口拉宽居中时也不会压住侧栏。 */
   const appEl = document.querySelector('.app');
   const left = appEl ? Math.max(0, Math.round(appEl.getBoundingClientRect().left)) + 236 : 236;
-  [['#nDlg', isNotify], ['#sDlg', isPref]].forEach(pair=>{
+  [['#nDlg', isNotify], ['#sDlg', isPref], ['#fbDlg', isFeedback]].forEach(pair=>{
     const el = $(pair[0]);
     if (!el) return;
     el.classList.toggle('as-page', pair[1]);
@@ -2084,6 +2086,7 @@ function syncBoard(t){
   navHi('#bLogs', isLogs);
   navHi('#btnNotify', isNotify);
   navHi('#btnSet', isPref);
+  navHi('#btnFeedback', isFeedback);
   /* 板块标题写在各自的 <h1> 里；bhTitle/bhSub 两个元素早就没有了 */
   return _pid;
 }
@@ -2166,7 +2169,7 @@ function applyDemo(k, sc){
   syncBoard(dTab);
   /* #discuss / #quiz / #logs 书签直达：放在这里才不会被上面的重置覆盖 */
   const _h = (location.hash || '').slice(1);
-  if (['overview','logs','discuss','quiz','grades','notify','pref'].includes(_h)) setDT(_h);
+  if (['overview','logs','discuss','quiz','grades','notify','pref','feedback'].includes(_h)) setDT(_h);
   keepRestore();
 }
 
@@ -2317,7 +2320,7 @@ $('#btnNotify').onclick = ()=>setDT('notify');
 $('#nClose').onclick = ()=>setDT(lastWorkTab || 'courses');
 /* 整屏页面点空白处不关闭；只有返回按钮 / ESC 能退出，避免误触 */
 document.addEventListener('keydown', e=>{
-  if (e.key === 'Escape' && (dTab === 'notify' || dTab === 'pref'))
+  if (e.key === 'Escape' && (dTab === 'notify' || dTab === 'pref' || dTab === 'feedback'))
     setDT(lastWorkTab || 'courses');
 });
 document.querySelectorAll('#nPick button').forEach(b=>{
@@ -2466,6 +2469,249 @@ function renderRiskPane(){
 }
 $('#btnSet').onclick = ()=>setDT('pref');
 $('#sClose').onclick = ()=>setDT(lastWorkTab || 'courses');
+
+/* ================= 问题反馈（fbDlg：Webhook 直推 + 脱敏诊断包兜底） ================= */
+let FB_CAT = '刷课异常', FB_LAST_SUMMARY = '', FB_FROM_BOARD = 'work', FB_CONF = null;
+function fbCollectClientErrors(){
+  try{
+    if (!window.FLOG || typeof window.FLOG.records !== 'function') return [];
+    const recs = window.FLOG.records() || [];
+    return recs.filter(r => r && (r.lv === 'error' || r.lv === 'warn'))
+      .slice(-12)
+      .map(r => '[' + (r.h || '') + '][' + (r.lv || '') + '] ' + String(r.m || '').slice(0, 180));
+  }catch(e){ return []; }
+}
+function fbRenderConf(c){
+  FB_CONF = c || {};
+  const bdg = $('#fbHookBadge'), hint = $('#fbHookHint'), sub = $('#fbSub'),
+        wh = $('#fbWebhook'), wt = $('#fbWebhookType'), st = $('#fbState');
+  const configured = !!FB_CONF.configured;
+  const typeNames = {feishu:'飞书机器人', feishu_bitable:'飞书多维表格', wecom:'企业微信', dingtalk:'钉钉机器人', generic:'通用 JSON'};
+  const tLabel = typeNames[FB_CONF.detected_type] || 'Webhook';
+  if (bdg){
+    bdg.textContent = configured ? ('已接入 · ' + tLabel) : '未配置';
+    bdg.classList.toggle('on', configured);
+  }
+  if (sub){
+    sub.textContent = configured ? '直推' : '';
+    sub.hidden = !configured;
+  }
+  if (hint){
+    hint.textContent = configured
+      ? ('当前已接入 ' + tLabel + (FB_CONF.from_env ? '（来自环境变量）' : '') + '：' + (FB_CONF.webhook_masked || '') + '。点击「提交反馈」会直接推送。')
+      : '支持飞书群机器人、飞书多维表格 Webhook、企业微信机器人或通用 JSON Webhook；未配置时可点下方「一键复制摘要」或「导出诊断包 .txt」。';
+  }
+  if (st){
+    st.textContent = configured
+      ? '已接入反馈直推通道，提交后会连同脱敏摘要（勾选时）直接发给开发者。'
+      : '可直接填写后点「一键复制摘要」或「导出诊断包 .txt」发给开发者，也可以在下方展开填入接收 Webhook。';
+  }
+  if (wh && !wh.matches(':focus')){
+    wh.value = FB_CONF.from_env ? '' : (FB_CONF.webhook || '');
+    wh.placeholder = FB_CONF.from_env
+      ? '已通过环境变量配置（若填写新地址将保存到本地配置）'
+      : '粘贴 Webhook 地址（如 https://open.feishu.cn/open-apis/bot/v2/hook/...）';
+  }
+  if (wt && FB_CONF.webhook_type) wt.value = FB_CONF.webhook_type;
+}
+async function fbLoadConf(){
+  try{
+    const r = await fetch('/feedback/config?t=' + Date.now(), {cache:'no-store'});
+    if (!r.ok) return;
+    const j = await r.json();
+    if (j && j.ok) fbRenderConf(j);
+  }catch(e){}
+}
+async function fbLoadPreview(showBox){
+  const prev = $('#fbPreview');
+  try{
+    const r = await fetch('/feedback/preview', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        board: FB_FROM_BOARD || boardOf(lastWorkTab || 'courses'),
+        client_errors: fbCollectClientErrors(),
+        include_logs: true
+      })
+    });
+    const j = await r.json();
+    if (j && j.ok){
+      FB_LAST_SUMMARY = j.text || '';
+      if (prev){
+        prev.textContent = FB_LAST_SUMMARY || '暂无运行摘要';
+        if (showBox) prev.hidden = false;
+      }
+      return FB_LAST_SUMMARY;
+    }
+  }catch(e){
+    FB_LAST_SUMMARY = '【挂机助手 · 脱敏运行摘要】\n软件版本：v' + VER + '\n当前板块：' + (FB_FROM_BOARD || 'work') + '\n（离线演示态，未连接本地后端）';
+    if (prev){
+      prev.textContent = FB_LAST_SUMMARY;
+      if (showBox) prev.hidden = false;
+    }
+  }
+  return FB_LAST_SUMMARY;
+}
+function fbBuildFullText(summaryText){
+  const desc = ($('#fbDesc') ? $('#fbDesc').value : '').trim();
+  const contact = ($('#fbContact') ? $('#fbContact').value : '').trim();
+  const attach = $('#fbAttach') ? !!$('#fbAttach').checked : true;
+  const lines = [
+    '【挂机助手 · 用户反馈】',
+    '问题类型：' + FB_CAT,
+    '反馈时间：' + new Date().toLocaleString(),
+    '软件版本：v' + VER
+  ];
+  if (contact) lines.push('联系方式：' + contact);
+  lines.push('', '问题描述：', desc || '（未填写）');
+  if (attach && summaryText) lines.push('', summaryText);
+  return lines.join('\n');
+}
+async function fbCopyText(txt){
+  try{
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(txt);
+      return true;
+    }
+  }catch(e){}
+  try{
+    const ta = document.createElement('textarea');
+    ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return !!ok;
+  }catch(e){ return false; }
+}
+function openFeedback(){
+  if (dTab && dTab !== 'feedback') FB_FROM_BOARD = dTab;
+  const st = $('#fbStat'); if (st) st.textContent = '';
+  fbLoadConf();
+  fbLoadPreview(false);
+}
+if ($('#btnFeedback')) $('#btnFeedback').onclick = ()=>{
+  if (dTab && dTab !== 'feedback') FB_FROM_BOARD = dTab;
+  setDT('feedback');
+};
+if ($('#fbClose')) $('#fbClose').onclick = ()=>setDT(lastWorkTab || 'courses');
+document.querySelectorAll('#fbCats [data-fbcat]').forEach(b=>{
+  b.onclick = ()=>{
+    FB_CAT = b.dataset.fbcat || '刷课异常';
+    document.querySelectorAll('#fbCats [data-fbcat]').forEach(x=>x.classList.toggle('on', x === b));
+  };
+});
+if ($('#fbTogglePrev')) $('#fbTogglePrev').onclick = async ()=>{
+  const prev = $('#fbPreview'), btn = $('#fbTogglePrev');
+  if (!prev) return;
+  if (!prev.hidden){
+    prev.hidden = true;
+    if (btn) btn.textContent = '预览摘要';
+    return;
+  }
+  if (btn) btn.textContent = '加载中…';
+  await fbLoadPreview(true);
+  if (btn) btn.textContent = '收起预览';
+};
+if ($('#fbCfgToggle')) $('#fbCfgToggle').onclick = ()=>{
+  const box = $('#fbCfgBox'), btn = $('#fbCfgToggle');
+  if (!box) return;
+  box.hidden = !box.hidden;
+  if (btn) btn.textContent = box.hidden ? '展开配置' : '收起配置';
+};
+if ($('#fbSaveCfg')) $('#fbSaveCfg').onclick = async ()=>{
+  const btn = $('#fbSaveCfg'), st = $('#fbStat');
+  btn.disabled = true;
+  if (st) st.textContent = '正在保存通道…';
+  try{
+    const r = await fetch('/feedback/config', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        webhook: ($('#fbWebhook').value || '').trim(),
+        webhook_type: ($('#fbWebhookType').value || 'auto').trim(),
+        sign_secret: ($('#fbSecret').value || '').trim()
+      })
+    }).then(x=>x.json());
+    if (r && r.ok){
+      if (r.conf) fbRenderConf(r.conf);
+      if (st) st.textContent = '';
+      toast(r.msg || '已保存反馈通道');
+    } else {
+      if (st) st.textContent = (r && r.msg) || '保存失败';
+      toast((r && r.msg) || '保存失败');
+    }
+  }catch(e){
+    if (st) st.textContent = '保存失败 · 请确认看板服务在线';
+    toast('保存失败 · 看板服务未响应');
+  }finally{ btn.disabled = false; }
+};
+if ($('#fbCopy')) $('#fbCopy').onclick = async ()=>{
+  const attach = $('#fbAttach') ? !!$('#fbAttach').checked : true;
+  const summary = attach ? (await fbLoadPreview(false)) : '';
+  const txt = fbBuildFullText(summary);
+  const ok = await fbCopyText(txt);
+  toast(ok ? '已复制脱敏反馈摘要，可直接粘贴发给开发者' : '复制失败，请点「导出诊断包 .txt」');
+};
+if ($('#fbExport')) $('#fbExport').onclick = async ()=>{
+  const attach = $('#fbAttach') ? !!$('#fbAttach').checked : true;
+  const summary = attach ? (await fbLoadPreview(false)) : '';
+  const txt = fbBuildFullText(summary);
+  const d = new Date(), p2 = n => String(n).padStart(2, '0');
+  const fname = '挂机助手_反馈诊断_' + d.getFullYear() + p2(d.getMonth()+1) + p2(d.getDate()) + '_' + p2(d.getHours()) + p2(d.getMinutes()) + '.txt';
+  const blob = new Blob([txt], {type:'text/plain;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = fname;
+  document.body.appendChild(a); a.click();
+  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 800);
+  toast('已导出 ' + fname);
+};
+if ($('#fbSend')) $('#fbSend').onclick = async ()=>{
+  const desc = ($('#fbDesc') ? $('#fbDesc').value : '').trim();
+  const st = $('#fbStat'), btn = $('#fbSend');
+  if (!desc){
+    if (st) st.textContent = '请先写一下遇到的问题或建议';
+    toast('请先填写问题描述');
+    if ($('#fbDesc')) $('#fbDesc').focus();
+    return;
+  }
+  btn.disabled = true;
+  if (st) st.textContent = '正在提交反馈…';
+  try{
+    const attach = $('#fbAttach') ? !!$('#fbAttach').checked : true;
+    const contact = ($('#fbContact') ? $('#fbContact').value : '').trim();
+    const r = await fetch('/feedback/send', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        category: FB_CAT,
+        description: desc,
+        contact: contact,
+        attach_summary: attach,
+        board: FB_FROM_BOARD || boardOf(lastWorkTab || 'courses'),
+        client_errors: fbCollectClientErrors()
+      })
+    }).then(x=>x.json());
+    if (r && r.ok){
+      if (st) st.textContent = r.msg || '已提交，感谢反馈！';
+      toast(r.msg || '反馈已提交');
+      if ($('#fbDesc')) $('#fbDesc').value = '';
+    } else if (r && r.no_webhook){
+      const copied = r.fallback_text ? (await fbCopyText(r.fallback_text)) : false;
+      if (st) st.textContent = copied
+        ? '尚未配置直推 Webhook，已自动把脱敏反馈复制到剪贴板，直接发微信给开发者即可（或展开上方配置 Webhook）'
+        : (r.msg || '尚未配置直推 Webhook，请点左侧复制或导出诊断包');
+      toast(copied ? '未配 Webhook，已自动复制脱敏反馈到剪贴板' : '未配 Webhook，请复制或导出诊断包');
+      const box = $('#fbCfgBox');
+      if (box && box.hidden){ box.hidden = false; if ($('#fbCfgToggle')) $('#fbCfgToggle').textContent = '收起配置'; }
+    } else {
+      if (st) st.textContent = (r && r.msg) || '提交失败，可点左侧复制或导出诊断包';
+      toast((r && r.msg) || '提交失败');
+    }
+  }catch(e){
+    if (st) st.textContent = '提交失败 · 看板离线，请点「一键复制摘要」或「导出诊断包 .txt」';
+    toast('无法连接看板，请直接复制或导出诊断包');
+  }finally{ btn.disabled = false; }
+};
+setTimeout(fbLoadConf, 2000);
 document.querySelectorAll('#sDlg [data-rate]').forEach(b=>b.onclick = ()=>{ SETT.rate = +b.dataset.rate; renderSett(); });
 document.querySelectorAll('#sDlg [data-sound]').forEach(b=>b.onclick = ()=>{ SETT.allow_sound = b.dataset.sound === '1'; renderSett(); });
 document.querySelectorAll('#sDlg [data-pace]').forEach(b=>b.onclick = ()=>{ SETT.pace = b.dataset.pace; renderSett(); });
@@ -2484,7 +2730,8 @@ async function scanOld(){
   }catch(e){ return null; }         /* 后端还是旧版本时没有这个接口：不弹东西 */
 }
 function humanOld(it){
-  return ((it.kind === 'folder') ? '目录 ' : '压缩包 ') + (it.name || '') + ' ' + fmtMB(it.size);
+  const kindLbl = it.kind === 'old_dir' ? '旧版文件夹 ' : (it.kind === 'folder' ? '历史目录 ' : '旧安装包 ');
+  return kindLbl + (it.name || '') + ' ' + fmtMB(it.size);
 }
 function renderOld(items){
   const dlg = $('#oldDlg');
@@ -2492,15 +2739,18 @@ function renderOld(items){
   const sig = (items && items.length) ? items.map(i => i.name).join('¦') : '';
   if (!sig || (sessionStorage.getItem('oldKeep') === sig)){ dlg.hidden = true; return; }
   OLD_SIG = sig;
-  $('#oldTxt').textContent = '这些是以前留下的旧安装包，留着不影响刷课。'
-    + '要腾空间就移到废纸篓，随时能捞回来。';
+  const hasOldDir = items.some(i => i.kind === 'old_dir');
+  $('#oldTxt').textContent = hasOldDir
+    ? '检测到同级目录遗留了旧版文件夹或旧安装包（不影响刷课，但容易点错旧版）。点下方一键移入回收站/废纸篓，反悔随时能捞回来。'
+    : '这些是以前留下的旧安装包，留着不影响刷课。要腾空间就移到废纸篓，随时能捞回来。';
   const ul = $('#oldList');
   if (ul){
     ul.innerHTML = '';
     items.forEach(it=>{
       const li = document.createElement('li');
       li.innerHTML = '<span class="on"></span><span class="sz"></span>';
-      li.querySelector('.on').textContent = it.name;
+      const prefix = it.kind === 'old_dir' ? '[旧版目录] ' : (it.kind === 'folder' ? '[备份] ' : '[压缩包] ');
+      li.querySelector('.on').textContent = prefix + it.name;
       li.querySelector('.sz').textContent = fmtMB(it.size);
       ul.appendChild(li);
     });
@@ -2610,11 +2860,46 @@ function renderUpdateInfo(d){
   if (down){
     if (d.has_update && d.download_url){
       down.href = d.download_url;
-      down.textContent = d.asset_name ? ('下载 ' + d.asset_name) : ('下载 v' + d.latest);
+      down.textContent = d.asset_name ? ('手动下载 ' + d.asset_name) : ('手动下载 v' + d.latest);
       down.hidden = false;
     } else {
       down.hidden = true;
     }
+  }
+  const applyBtn = $('#updApply');
+  if (applyBtn){
+    const low = String(d.asset_name || d.download_url || '').split('?')[0].toLowerCase();
+    const canPkg = !!(d.has_update && d.download_url && (low.endsWith('.zip') || low.endsWith('.dmg')));
+    applyBtn.hidden = !canPkg;
+    if (canPkg) applyBtn.textContent = '一键原地更新到 v' + d.latest;
+  }
+}
+let _updPollTimer = 0;
+function renderUpgradeProgress(st){
+  const wrap = $('#updProgressWrap'), bar = $('#updProgressBar'), txt = $('#updProgressText'),
+        applyBtn = $('#updApply');
+  if (!wrap || !st) return;
+  const active = st.phase && st.phase !== 'idle';
+  wrap.hidden = !active;
+  if (!active) return;
+  if (bar) bar.style.width = Math.max(0, Math.min(100, Number(st.progress) || 0)) + '%';
+  if (txt) txt.textContent = st.msg || '';
+  if (applyBtn) applyBtn.disabled = (st.phase === 'downloading' || st.phase === 'verifying' || st.phase === 'staging' || st.phase === 'restarting');
+}
+async function pollUpgradeStatus(){
+  clearTimeout(_updPollTimer);
+  try{
+    const r = await fetch('/update/status?t=' + Date.now(), {cache:'no-store'});
+    if (!r.ok) return;
+    const st = await r.json();
+    renderUpgradeProgress(st);
+    if (st && (st.phase === 'downloading' || st.phase === 'verifying' || st.phase === 'staging' || st.phase === 'restarting')){
+      _updPollTimer = setTimeout(pollUpgradeStatus, 700);
+    }
+  }catch(e){
+    const txt = $('#updProgressText'), bar = $('#updProgressBar');
+    if (bar) bar.style.width = '100%';
+    if (txt) txt.textContent = '旧版正在移入回收站并重启新版，请稍候几秒刷新或等待新版看板自动打开…';
   }
 }
 async function checkOnlineUpdate(force){
@@ -2632,11 +2917,13 @@ function openUpdateDlg(){
   if (_updLast) renderUpdateInfo(_updLast);
   else { const st = $('#updState'); if (st) st.textContent = '正在检查…'; }
   checkOnlineUpdate(false);
+  pollUpgradeStatus();
 }
-function closeUpdateDlg(){ const dlg = $('#updDlg'); if (dlg) dlg.hidden = true; }
+function closeUpdateDlg(){ const dlg = $('#updDlg'); if (dlg) dlg.hidden = true; clearTimeout(_updPollTimer); }
 (function bindUpdateDlg(){
   const tag = $('#verTag'), x = $('#updX'), scrim = $('#updScrim'),
-        recheck = $('#updRecheck'), save = $('#updSave');
+        recheck = $('#updRecheck'), save = $('#updSave'),
+        applyBtn = $('#updApply'), syncBtn = $('#updSyncShortcuts');
   if (tag) tag.onclick = openUpdateDlg;
   if (x) x.onclick = closeUpdateDlg;
   if (scrim) scrim.onclick = closeUpdateDlg;
@@ -2658,6 +2945,41 @@ function closeUpdateDlg(){ const dlg = $('#updDlg'); if (dlg) dlg.hidden = true;
       if (r.ok) await checkOnlineUpdate(true);
     }catch(e){ toast('保存更新源失败'); }
     finally{ save.disabled = false; }
+  };
+  if (syncBtn) syncBtn.onclick = async ()=>{
+    syncBtn.disabled = true;
+    try{
+      const r = await fetch('/update/sync-shortcuts', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}).then(x=>x.json());
+      toast((r && r.msg) || '快捷方式同步完成');
+    }catch(e){ toast('同步失败 · 看板服务未响应'); }
+    finally{ syncBtn.disabled = false; }
+  };
+  if (applyBtn) applyBtn.onclick = async ()=>{
+    if (!_updLast || !_updLast.download_url) return;
+    applyBtn.disabled = true;
+    renderUpgradeProgress({phase:'downloading', progress:5, msg:'正在启动原地升级（旧版将移入回收站，刷课进度与设置全部保留）…'});
+    try{
+      const r = await fetch('/update/apply', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({
+          download_url: _updLast.download_url,
+          asset_name: _updLast.asset_name || '',
+          target_version: _updLast.latest || ''
+        })
+      }).then(x=>x.json());
+      if (r && r.ok){
+        toast(r.msg || '已开始一键原地更新');
+        pollUpgradeStatus();
+      } else {
+        renderUpgradeProgress({phase:'error', progress:0, msg:(r && r.msg) || '无法执行原地升级，可点「手动下载」'});
+        toast((r && r.msg) || '原地升级未启动');
+        applyBtn.disabled = false;
+      }
+    }catch(e){
+      renderUpgradeProgress({phase:'error', progress:0, msg:'启动原地升级失败 · 看板服务未响应'});
+      toast('启动原地升级失败');
+      applyBtn.disabled = false;
+    }
   };
   document.addEventListener('keydown', e=>{
     if (e.key === 'Escape' && $('#updDlg') && !$('#updDlg').hidden) closeUpdateDlg();

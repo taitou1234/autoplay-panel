@@ -730,7 +730,7 @@ def resume_once(cdp, st):
         return
     _RESUME["done"] = True
     try:
-        r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+        r = cdp.call("Runtime.evaluate", {"expression": _next_expr(), "returnByValue": True})
         coord = r and r.get("result", {}).get("value")
         if coord and coord.get("x"):
             _click_coord(cdp, coord)
@@ -1380,6 +1380,39 @@ def _decide_move_on(fin_mode, confirm_now, vid_list, ratio_now, ended):
     return move_on, all_ended, min_ratio, vlist
 
 
+def _skip_names():
+    """汇总本轮已确认无法完成/已跳过的小节名（用于防止 NEXT / 兜底 / 补刷往回跳）。"""
+    seen, out = set(), []
+    for k in (_LOOP.get("failures") or {}).keys():
+        s = str(k or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+    for k in (_LOOP.get("skipped_sections") or ()):
+        s = str(k or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+def _next_expr():
+    """NEXT_JS 的调用表达式，附带本轮跳过名单，避免踩进已知坏节或往回跳。"""
+    if not NEXT_JS or NEXT_JS.strip() == "null":
+        return "null"
+    return ("window.__cxSkipNames=%s;" % json.dumps(_skip_names(), ensure_ascii=False)) + NEXT_JS
+
+
+def _mark_section_skipped(name, reason=""):
+    """将无法完成的小节登记进跳过/失败名单，防止后续兜底或补刷反复跳回该节。"""
+    nm = str(name or "").strip()
+    if not nm:
+        return
+    _LOOP.setdefault("skipped_sections", set()).add(nm)
+    if reason and nm not in (_LOOP.get("failures") or {}):
+        _LOOP.setdefault("failures", {})[nm] = reason
+
+
 def _try_backfill(cdp):
     """往后没有"下一节"了，就回头补目录里最早一个还没完成的小节。
 
@@ -1395,9 +1428,8 @@ def _try_backfill(cdp):
     if bf.get("calls", 0) >= BACKFILL_LIMIT:
         return ""
     try:
-        # 本轮失败过的节也跳过：不然会一直卡在最早那个坏节上（比如没有视频、
-        # 或者要人工做的节），补刷永远轮不到后面真正漏掉的 8.1 / 12.5。
-        _skip = list(bf.get("done") or []) + list((_LOOP.get("failures") or {}).keys())
+        # 本轮失败过/已跳过但平台未确认的节一律跳过：避免回头反复卡在坏节（如某章任务点刷不了）
+        _skip = list(bf.get("done") or []) + _skip_names()
         expr = js.replace("__SKIP_NAMES__", json.dumps(_skip, ensure_ascii=False))
         r = cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
         c2 = r and r.get("result", {}).get("value")
@@ -1406,7 +1438,7 @@ def _try_backfill(cdp):
     if not (c2 and c2.get("x")):
         return ""
     name = (c2.get("info") or "").replace("backfill:", "").strip()
-    if not name or name in (bf.get("done") or []):
+    if not name or name in (bf.get("done") or []) or name in _skip_names():
         return ""
     bf.setdefault("done", []).append(name)
     bf["calls"] = bf.get("calls", 0) + 1
@@ -1417,18 +1449,16 @@ def _try_backfill(cdp):
 
 
 def _cfs_expr():
-    """CLICK_FIRST_SECTION_JS 的调用表达式，附带"本轮已失败的节"名单。
+    """CLICK_FIRST_SECTION_JS 的调用表达式，附带"本轮已失败/已跳过的节"名单。
 
-    兜底"展开下一章点首节"以前完全不看 failures：视频 404 的节平台不会标完成，
+    兜底"展开下一章点首节"以前完全不看 failures：视频 404 或某任务点完成不了的节，
     目录上永远"未完成"，于是兜底每次都把它当成下一个目标点回去 —— 表现就是
-    在几个坏视频之间来回跳（2026-10-29 现场）。
-    名单塞进 window.__cxSkipNames，由 JS 内部跳过。
+    一直往回跳到坏节。名单塞进 window.__cxSkipNames，由 JS 内部跳过。
     """
     js = getattr(ADP, "CLICK_FIRST_SECTION_JS", "") if ADP else ""
     if not js:
         return ""
-    skip = [k for k in (_LOOP.get("failures") or {}).keys() if k]
-    return ("window.__cxSkipNames=%s;" % json.dumps(skip, ensure_ascii=False)) + js
+    return ("window.__cxSkipNames=%s;" % json.dumps(_skip_names(), ensure_ascii=False)) + js
 
 
 def _try_next_task(cdp):
@@ -2632,7 +2662,7 @@ def _run_driver_loop(target, panel_guard):
         for k in ("video", "quiz", "course", "memory", "tasks", "task_groups", "verify",
                   "finished_all", "no_video_since", "advance_ts", "kind", "reading_since",
                   "reading_name", "_page_ident", "_ident_since", "resume_checked", "dead_end",
-                  "novid_cycles", "failures", "course_sig", "wait_unlock", "_work_alert",
+                  "novid_cycles", "failures", "skipped_sections", "course_sig", "wait_unlock", "_work_alert",
                   "quiz_streak", "course_name", "_login_alerted",
                   "alert", "_alert_clean_n", "rest_until", "_stall_first", "_stall_pushed", "_rest_cnt", "_rest_word",
                   "_stall", "_stall_warned", "_reading_stuck_alert", "_video_log_key",
@@ -3268,6 +3298,8 @@ def _run_driver_loop(target, panel_guard):
                     _LOOP["resume_checked"] = False
                     _LOOP.pop("_tp_cache", None)
                     _LOOP.pop("_remaining_note", None)
+                    _LOOP.pop("skipped_sections", None)
+                    _LOOP.pop("backfill", None)
                     emit("检测到切换课程,已重置进度状态")
                     log("[课程] 检测到切换课程,重置进度状态")
                     schedule_rest("course")
@@ -3346,7 +3378,7 @@ def _run_driver_loop(target, panel_guard):
                         continue
                     _nc = None
                     try:
-                        _nr = cdp.call("Runtime.evaluate", {"expression": NEXT_JS,
+                        _nr = cdp.call("Runtime.evaluate", {"expression": _next_expr(),
                                                             "returnByValue": True})
                         _nc = _nr and _nr.get("result", {}).get("value")
                     except Exception:
@@ -3463,11 +3495,12 @@ def _run_driver_loop(target, panel_guard):
                     if time.time() - _LOOP["reading_since"] > READING_MAX:
                         log("[阅读] 挂了 %d 分钟仍未被平台确认,跳过" % (READING_MAX // 60))
                         emit("阅读挂时超限,跳过")
+                        _mark_section_skipped(_name_now, "阅读挂时超限未确认,已跳过")
                         _LOOP["reading_since"] = None
                         _LOOP["reading_name"] = None
                         _moved = False
                         try:
-                            r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                            r = cdp.call("Runtime.evaluate", {"expression": _next_expr(), "returnByValue": True})
                             coord = r and r.get("result", {}).get("value")
                             if coord and coord.get("x"):
                                 _click_coord(cdp, coord)
@@ -3526,7 +3559,7 @@ def _run_driver_loop(target, panel_guard):
                         emit("阅读任务完成确认,进入下一节")
                         log("[阅读] 平台确认阅读完成:", _name_now)
                         try:
-                            r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                            r = cdp.call("Runtime.evaluate", {"expression": _next_expr(), "returnByValue": True})
                             coord = r and r.get("result", {}).get("value")
                             if coord and coord.get("x"):
                                 _click_coord(cdp, coord)
@@ -3576,7 +3609,7 @@ def _run_driver_loop(target, panel_guard):
                     if time.time() - last_manskip_ts > 90:
                         last_manskip_ts = time.time()
                         try:
-                            nr = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                            nr = cdp.call("Runtime.evaluate", {"expression": _next_expr(), "returnByValue": True})
                             nc = nr and nr.get("result", {}).get("value")
                             if nc and nc.get("x"):
                                 click(cdp, nc["x"], nc["y"]); emit("跳过非视频任务")
@@ -3606,7 +3639,7 @@ def _run_driver_loop(target, panel_guard):
                     _cur, _done = _active_section(cdp)
                     if _cur and not _done and not QUIZ_RE.search(_cur):
                         try:
-                            _nr = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                            _nr = cdp.call("Runtime.evaluate", {"expression": _next_expr(), "returnByValue": True})
                             _nc = _nr and _nr.get("result", {}).get("value")
                         except Exception:
                             _nc = None
@@ -3631,6 +3664,7 @@ def _run_driver_loop(target, panel_guard):
                         if sc and sc.get("x"):
                             log("chapter expanded -> click first section:", sc.get("info"))
                             click(cdp, sc["x"], sc["y"]); emit("进入下一章首节"); last_video_click_ts = time.time()
+                            _mark_advance()
                 except Exception:
                     pass
             if (not st) and (not _LOOP.get("needs_login")) and (not _CTL["paused"]):
@@ -3737,7 +3771,7 @@ def _run_driver_loop(target, panel_guard):
                         continue
                     advanced = False
                     try:
-                        r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                        r = cdp.call("Runtime.evaluate", {"expression": _next_expr(), "returnByValue": True})
                         coord = r and r.get("result", {}).get("value")
                         if coord and coord.get("x"):
                             _click_coord(cdp, coord); emit("跳过异常任务")
@@ -4058,6 +4092,9 @@ def _run_driver_loop(target, panel_guard):
                         _LOOP["verify"] = None
                         if not _confirm_now:
                             _remaining_nonvideo_tasks(cdp, cur_name, False)
+                            # 本节视频都播完但平台仍未确认完成（如存在无法自动完成的任务点）：
+                            # 务必记入跳过/失败名单，避免后续翻页兜底或补刷一直往回跳到这一节。
+                            _mark_section_skipped(cur_name, "视频已播完但任务点未确认,已跳过")
                         # 翻走之前先扫一眼：本节顶部「1 / 2 / 3」里还有没有没做完的任务点。
                         # 有的节挂 3 个任务点：前两个视频一播完平台就先认「完成」，
                         # 直接翻页就把第三个丢给人工了（2026-10-26 4.1 现场）。有就点过去
@@ -4085,7 +4122,7 @@ def _run_driver_loop(target, panel_guard):
                             _eval_video(cdp, ADP.CLEAR_OVERLAY_JS)
                         except Exception:
                             pass
-                        r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                        r = cdp.call("Runtime.evaluate", {"expression": _next_expr(), "returnByValue": True})
                         coord = r and r.get("result", {}).get("value")
                         if coord and coord.get("x"):
                             log("[核验] 进入下一节")
@@ -4123,7 +4160,7 @@ def _run_driver_loop(target, panel_guard):
                         log("[核验] 超时未确认,标记失败:", f)
                         notify(_title(), "任务确认超时:" + f)
                         try:
-                            r = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                            r = cdp.call("Runtime.evaluate", {"expression": _next_expr(), "returnByValue": True})
                             coord = r and r.get("result", {}).get("value")
                             if coord and coord.get("x"):
                                 _click_coord(cdp, coord); emit("跳过失败任务")
@@ -4285,7 +4322,7 @@ def _run_driver_loop(target, panel_guard):
                 )
                 if (_LOOP.get("memory") or {}).get("current_done") and _done_now:
                     try:
-                        rr = cdp.call("Runtime.evaluate", {"expression": NEXT_JS, "returnByValue": True})
+                        rr = cdp.call("Runtime.evaluate", {"expression": _next_expr(), "returnByValue": True})
                         rc = rr and rr.get("result", {}).get("value")
                         if rc and rc.get("x"):
                             log("resume: current section finished -> skip to next unfinished")

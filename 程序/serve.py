@@ -2043,6 +2043,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json(updater.get_notes())
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/update/status":
+            try:
+                import updater
+                return self._json(updater.get_upgrade_status())
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/feedback/config":
+            try:
+                import feedback
+                return self._json({"ok": True, **feedback.public_conf()})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/feedback/preview":
+            try:
+                import feedback
+                q = urllib.parse.parse_qs(parsed.query or "")
+                board = (q.get("board") or [""])[0]
+                return self._json({"ok": True, **feedback.collect_summary(board=board)})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/fit-window":
             q = urllib.parse.parse_qs(parsed.query or "")
             try:
@@ -2662,6 +2682,87 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 import updater
                 ok, ver = updater.mark_seen(body.get("version") if isinstance(body, dict) else None)
                 return self._json({"ok": ok, "seen_version": ver})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]}, 500)
+        if parsed.path == "/update/apply":
+            try:
+                body = self._read_body()
+            except Exception:
+                body = {}
+            try:
+                import updater
+                res = updater.start_inplace_upgrade(
+                    download_url=(body.get("download_url") or "") if isinstance(body, dict) else "",
+                    asset_name=(body.get("asset_name") or "") if isinstance(body, dict) else "",
+                    target_version=(body.get("target_version") or "") if isinstance(body, dict) else "",
+                    on_before_exit=graceful_quit,
+                )
+                return self._json(res)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]}, 500)
+        if parsed.path == "/update/sync-shortcuts":
+            self._drain()
+            try:
+                import updater
+                return self._json(updater.sync_shortcuts())
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]}, 500)
+        if parsed.path == "/feedback/config":
+            try:
+                body = self._read_body()
+            except Exception as e:
+                self._drain()
+                return self._json({"ok": False, "msg": "请求体不是合法 JSON: %s" % e}, 400)
+            try:
+                import feedback
+                ok, conf = feedback.save_conf(
+                    webhook=body.get("webhook", ""),
+                    webhook_type=body.get("webhook_type", "auto"),
+                    sign_secret=body.get("sign_secret", ""),
+                )
+                return self._json({
+                    "ok": ok,
+                    "conf": feedback.public_conf(),
+                    "msg": "已保存反馈通道配置" if ok else (conf.get("msg") or "保存失败"),
+                }, 200 if ok else 400)
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]}, 500)
+        if parsed.path == "/feedback/preview":
+            try:
+                body = self._read_body(limit=65536)
+            except Exception as e:
+                self._drain()
+                return self._json({"ok": False, "msg": "请求体不是合法 JSON: %s" % e}, 400)
+            try:
+                import feedback
+                res = feedback.collect_summary(
+                    board=body.get("board", ""),
+                    client_errors=body.get("client_errors"),
+                    include_logs=bool(body.get("include_logs", True)),
+                )
+                return self._json({"ok": True, **res})
+            except Exception as e:
+                return self._json({"ok": False, "msg": str(e)[:200]}, 500)
+        if parsed.path == "/feedback/send":
+            try:
+                body = self._read_body(limit=65536)
+            except Exception as e:
+                self._drain()
+                return self._json({"ok": False, "msg": "请求体不是合法 JSON: %s" % e}, 400)
+            try:
+                import feedback
+                res = feedback.send_feedback(
+                    category=body.get("category", "建议反馈"),
+                    description=body.get("description", ""),
+                    contact=body.get("contact", ""),
+                    attach_summary=bool(body.get("attach_summary", True)),
+                    board=body.get("board", ""),
+                    client_errors=body.get("client_errors"),
+                    webhook_override=body.get("webhook", ""),
+                    webhook_type_override=body.get("webhook_type", ""),
+                    sign_secret_override=body.get("sign_secret", ""),
+                )
+                return self._json(res)
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]}, 500)
         if parsed.path == "/app/quit":
