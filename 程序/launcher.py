@@ -42,6 +42,22 @@ DOMAIN = {
     "uooc": ("uooc.net.cn",),
     "chaoxing": ("chaoxing.com", "edu.cn/star3"),
 }
+# 后台进度扫描临时打开的页面特征（不算用户手动开的正常平台标签）
+INTERNAL_SCAN_HINTS = (
+    "mooc2-ans/visit/interaction",
+)
+# 登录页特征：同平台有多个标签时，登录页优先级最低；且存在非登录页时多余的登录页应自动收拢
+LOGIN_HINTS = (
+    "passport2.",
+    "passport.chaoxing",
+    "/login",
+    "/cas/login",
+)
+# 各平台“真正可刷课页”的 URL 特征（与 platforms/*.py 保持一致）
+BRUSH_HINTS = {
+    "uooc": ("#/",),
+    "chaoxing": ("studentstudy", "knowledge/cards", "ananas/modules"),
+}
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 # ═══════════════════════════════════════════════════════════════
@@ -157,17 +173,84 @@ def list_tabs(port=PORT):
         return []
 
 
-def has_platform(key, port=PORT):
+def is_internal_scan_url(url):
+    u = (url or "").lower()
+    return bool(u) and any(h in u for h in INTERNAL_SCAN_HINTS)
+
+
+def is_login_url(url):
+    u = (url or "").lower()
+    return bool(u) and any(h in u for h in LOGIN_HINTS)
+
+
+def _is_brush_url(url, key):
+    u = (url or "").lower()
+    if not u or is_login_url(u):
+        return False
+    if key == "uooc":
+        import re
+        return bool(re.search(r"#/\d", u))
+    return any(h in u for h in BRUSH_HINTS.get(key, ()))
+
+
+def find_platform_tabs(key, port=PORT):
+    """返回指定平台已打开的有效标签（自动排除后台临时扫描页）。"""
     marks = DOMAIN.get(key, ())
+    out = []
     for t in list_tabs(port):
         u = (t.get("url") or "").lower()
+        if not u or is_internal_scan_url(u):
+            continue
         if any(m in u for m in marks):
-            return True
-    return False
+            out.append(t)
+    return out
+
+
+def pick_best_platform_tab(tabs, key):
+    """同平台多标签优先级：真课页 > 非登录页（首页/课程目录）> 登录页。"""
+    if not tabs:
+        return None
+
+    def _rank(t):
+        u = (t.get("url") or "").lower()
+        if _is_brush_url(u, key):
+            tier = 0
+        elif not is_login_url(u):
+            tier = 1
+        else:
+            tier = 2
+        return (tier, u)
+
+    return sorted(tabs, key=_rank)[0]
+
+
+def activate_tab(tab_id, port=PORT):
+    if not tab_id:
+        return False
+    try:
+        with _OPENER.open("http://127.0.0.1:%d/json/activate/%s" % (port, tab_id), timeout=3) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def close_tab(tab_id, port=PORT):
+    if not tab_id:
+        return False
+    try:
+        with _OPENER.open("http://127.0.0.1:%d/json/close/%s" % (port, tab_id), timeout=3) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def has_platform(key, port=PORT):
+    return bool(find_platform_tabs(key, port))
 
 
 def open_tab(url, port=PORT):
-    """在调试实例里新开标签页（新版 Chromium 只认 PUT）。"""
+    """在调试实例里新开标签页（新版 Chromium 只认 PUT；带防重复开标签保护）。"""
+    before_ids = {t.get("id") for t in list_tabs(port) if t.get("id")}
     for method in ("PUT", "GET"):
         try:
             req = urllib.request.Request("http://127.0.0.1:%d/json/new?%s" % (port, url),
@@ -177,9 +260,60 @@ def open_tab(url, port=PORT):
                     print("[浏览器] 已开标签页: %s" % url, flush=True)
                     return True
         except Exception:
+            # 防止第一次请求超时但浏览器其实已把标签开出来，第二次 GET 再开一份重复标签
+            after_ids = {t.get("id") for t in list_tabs(port) if t.get("id")}
+            if after_ids - before_ids:
+                print("[浏览器] 标签页已创建（跳过重试）: %s" % url, flush=True)
+                return True
             continue
     print("[浏览器] 开不了标签页，手动在新窗口打开: %s" % url, flush=True)
     return False
+
+
+def ensure_platform_tab(key, url, port=PORT, wait=2.5):
+    """确保平台只打开并激活一个干净入口标签（已有则复用激活，不重复开第二个）。
+
+    返回 (ok, target_id, action)，action 为 'reused' / 'opened' / 'failed'。
+    """
+    existing = find_platform_tabs(key, port)
+    if existing:
+        best = pick_best_platform_tab(existing, key)
+        best_id = (best or {}).get("id") or ""
+        # 同平台同时存在多个标签时，顺手收拢多余的纯登录页副本（绝不关用户开的课程/首页）
+        if len(existing) > 1:
+            for t in existing:
+                tid = t.get("id") or ""
+                if tid and tid != best_id and is_login_url(t.get("url")):
+                    close_tab(tid, port)
+        activate_tab(best_id, port)
+        return True, best_id, "reused"
+
+    before_ids = {t.get("id") for t in list_tabs(port) if t.get("id")}
+    if not open_tab(url, port=port):
+        return False, "", "failed"
+
+    deadline = time.time() + max(0.0, float(wait))
+    picked_id = ""
+    while True:
+        tabs = find_platform_tabs(key, port)
+        if tabs:
+            best = pick_best_platform_tab(tabs, key)
+            picked_id = (best or {}).get("id") or ""
+            break
+        # 标签可能刚创建还在跳转中，先记住新出现的非看板 page id
+        cur_tabs = list_tabs(port)
+        new_tabs = [t for t in cur_tabs
+                    if t.get("id") and t.get("id") not in before_ids
+                    and not (t.get("url") or "").lower().startswith(("http://127.0.0.1", "http://localhost"))]
+        if new_tabs:
+            picked_id = new_tabs[0].get("id") or ""
+        if time.time() >= deadline:
+            break
+        time.sleep(0.25)
+
+    if picked_id:
+        activate_tab(picked_id, port)
+    return True, picked_id, "opened"
 
 
 def _port_busy(port):

@@ -534,10 +534,34 @@ def _driver_running():
         return False
 
 
+def _driver_paused():
+    try:
+        st = json.loads(read("status.json") or "{}")
+        return bool(st.get("paused"))
+    except Exception:
+        return False
+
+
+def _has_active_platform_tab(plat):
+    """检查浏览器里是否存在该平台的“非登录”正常标签页（排除后台扫描临时页）。"""
+    try:
+        import launcher as _launcher
+        tabs = _launcher.find_platform_tabs(plat, port=_cdp_port())
+        if not tabs:
+            return False
+        return any(not _launcher.is_login_url(t.get("url")) for t in tabs)
+    except Exception:
+        return False
+
+
 def _scan_course_progress():
     """后台标签页读学习通课程列表；失败抛异常，由调用方记进 _PROGRESS_STATE。"""
     import cdp
+    import launcher as _launcher
     port = _cdp_port()
+    cx_tabs = _launcher.find_platform_tabs("chaoxing", port=port)
+    if cx_tabs and all(_launcher.is_login_url(t.get("url")) for t in cx_tabs):
+        raise RuntimeError("学习通登录已失效，请在那个浏览器里重新登录")
     b = cdp.connect(cdp.version_info(port)["webSocketDebuggerUrl"])
     tid = None
     try:
@@ -782,12 +806,16 @@ def uooc_progress_tick(force=False):
     stale = (not items) or (now - updated > UOOC_PROGRESS_TTL)
     note = ""
     with _UOOC_LOCK:
-        # 待机态下不偷偷拉起后台标签页（仅用户手动点刷新 force=True 时执行）
+        # 待机态或刚切平台启动缓冲期内不偷偷拉起后台标签页（仅用户手动点刷新 force=True 时执行）
         if (STANDBY["v"] or STOPPED["v"] or not _browser_port_up()) and not force:
             note = "待机中 · 选择平台后自动同步"
+        elif now < float(_BOOTING_STATUS.get("until") or 0.0) and not force:
+            note = "正在打开平台，稍后自动同步"
         # 独占任务（成绩/作业/讨论）占用浏览器时不抢开后台标签，避免并发干扰 CDP。
         elif LEASE.is_busy() and not force:
             note = "浏览器正被「%s」占用，稍后自动统计" % LEASE.status().get("label", "其他任务")
+        elif (not force) and (not _has_active_platform_tab("uooc")):
+            note = "优课未登录或未打开，暂不自动同步"
         # 优课统计是开一个后台标签页调接口、读完就关，不碰正在播放的那个标签页，
         # 所以刷课中也可以扫；学习通那套要读课程列表页，仍然等暂停后再扫。
         elif not _UOOC_STATE["running"] and (force or stale) \
@@ -848,10 +876,14 @@ def course_progress_tick(force=False):
     with _PROGRESS_LOCK:
         if (STANDBY["v"] or STOPPED["v"] or not _browser_port_up()) and not force:
             note = "待机中 · 选择平台后自动同步"
-        elif _driver_running():
+        elif now < float(_BOOTING_STATUS.get("until") or 0.0) and not force:
+            note = "正在打开平台，稍后自动同步"
+        elif _driver_running() or (driver_alive() and not _driver_paused() and not force):
             note = "刷课中不刷新统计（暂停后自动统计）"
         elif LEASE.is_busy() and not force:
             note = "浏览器正被「%s」占用，稍后自动统计" % LEASE.status().get("label", "其他任务")
+        elif (not force) and (not _has_active_platform_tab("chaoxing")):
+            note = "学习通未登录或未打开，暂不自动同步"
         elif not _PROGRESS_STATE["running"] and (force or stale) \
                 and (force or now >= _PROGRESS_STATE.get("cooldown_until", 0.0)) \
                 and (force or now - _PROGRESS_STATE["last_try"] > 30):
@@ -2095,22 +2127,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ok = write_control("select:" + tid)
                 return self._json({"ok": ok, "msg": "选中 " + tid[:8], "target": tid})
             if cmd == "switch":
-                # 单线程平台选择/切换：同窗按需打开所选平台标签（保留旧平台标签不关），
-                # 再启动或切换驱动接管该平台。
+                # 单线程平台选择/切换：同窗按需打开或复用所选平台标签（保留旧平台标签不关），
+                # 先拉起启动缓冲窗挡住后台进度扫描抢跑，再启动或切换驱动接管该标签。
                 plat = (qs.get("platform", [""])[0] or "").strip().lower()
                 if not plat:
                     return self._json({"ok": False, "msg": "缺 platform 参数"}, 400)
-                opened_ok, opened_msg = _ensure_platform_tab(plat)
+                _BOOTING_STATUS["plat"] = plat
+                _BOOTING_STATUS["until"] = time.time() + 8.0
+                opened_ok, opened_msg, target_id = _ensure_platform_tab(plat)
                 if not opened_ok:
+                    _BOOTING_STATUS["until"] = 0.0
                     return self._json({"ok": False, "msg": opened_msg or ("无法打开平台 " + plat)})
                 STOPPED["v"] = False
                 STANDBY["v"] = False
-                ok = write_control("switch:" + plat)
-                if not driver_alive():
-                    _BOOTING_STATUS["plat"] = plat
-                    _BOOTING_STATUS["until"] = time.time() + 5.0
+                _BOOTING_STATUS["plat"] = plat
+                _BOOTING_STATUS["until"] = time.time() + 8.0
+                if driver_alive():
+                    ok = write_control(("select:" + target_id) if target_id else ("switch:" + plat))
+                else:
+                    # 刚由 _ensure_platform_tab 确认/打开的唯一标签：直接带 target_id 给新驱动，
+                    # 避免冷启动瞬间再发 switch:plat 导致 driver 误判未开而补开第二个首页。
+                    ok = write_control("select:" + target_id) if target_id else True
                     spawn_driver(resume_key=plat)
-                return self._json({"ok": ok, "msg": opened_msg or ("已切换到 " + plat), "platform": plat})
+                return self._json({"ok": ok, "msg": opened_msg or ("已切换到 " + plat),
+                                   "platform": plat, "target": target_id})
             return self._json({"ok": False, "msg": "未知命令"}, 400)
         if p == "/clipboard":
             # 答题助手：读系统剪贴板（「粘贴剪贴板」按钮用）。剪贴板是敏感数据，
@@ -2918,20 +2958,21 @@ def _standby_status():
 
 
 def _ensure_platform_tab(plat):
-    """按需在同一个调试浏览器窗口里打开（或复用）所选平台标签，保留其他已开平台标签。"""
+    """按需在同一个调试浏览器窗口里打开（或复用激活）唯一的所选平台标签。
+
+    返回 (ok, msg, target_id)。
+    """
     import launcher as _launcher
     plat_names = {"uooc": "优课", "chaoxing": "学习通"}
     if plat not in _launcher.HOME_URL:
-        return False, "暂不支持平台：%s" % plat
+        return False, "暂不支持平台：%s" % plat, ""
     with _SWITCH_LOCK:
         port = _cdp_port()
         if not _launcher.debug_up(port):
             ok = _launcher.ensure_browser(None, start_url=current_panel_url(), open_platforms=False)
             if not ok:
-                return False, "调试浏览器未就绪，请检查 Edge 是否被拦截"
+                return False, "调试浏览器未就绪，请检查 Edge 是否被拦截", ""
             port = _cdp_port()
-        if _launcher.has_platform(plat, port):
-            return True, "已切换到「%s」" % plat_names.get(plat, plat)
         # 优先恢复 24 小时内该平台对应的课程入口，否则打开该平台首页
         target_url = _launcher.HOME_URL[plat]
         try:
@@ -2940,9 +2981,16 @@ def _ensure_platform_tab(plat):
                 target_url = lu
         except Exception:
             pass
-        if _launcher.open_tab(target_url, port=port):
-            return True, "已打开「%s」标签页" % plat_names.get(plat, plat)
-        return False, "打开「%s」标签页失败，请手动在浏览器里打开" % plat_names.get(plat, plat)
+        ok, tid, action = _launcher.ensure_platform_tab(plat, target_url, port=port)
+        if not ok:
+            return False, "打开「%s」标签页失败，请手动在浏览器里打开" % plat_names.get(plat, plat), ""
+        try:
+            sysplat.focus_browser()
+        except Exception:
+            pass
+        if action == "reused":
+            return True, "已切换到「%s」" % plat_names.get(plat, plat), tid
+        return True, "已打开「%s」标签页" % plat_names.get(plat, plat), tid
 
 
 def main(on_ready=None, auto_start_driver=False):

@@ -2008,14 +2008,42 @@ def _resync_contexts(cdp, contexts):
     return out
 
 
+_INTERNAL_SCAN_HINTS = (
+    "mooc2-ans/visit/interaction",
+)
+_LOGIN_URL_HINTS = (
+    "passport2.",
+    "passport.chaoxing",
+    "/login",
+    "/cas/login",
+)
+
+
+def _is_internal_scan_url(url):
+    u = (url or "").lower()
+    return bool(u) and any(h in u for h in _INTERNAL_SCAN_HINTS)
+
+
+def _is_login_url(url):
+    u = (url or "").lower()
+    return bool(u) and any(h in u for h in _LOGIN_URL_HINTS)
+
+
 def _page_tabs():
-    """调试实例里所有可接管的网页标签（排除看板自身的 127.0.0.1 页面）。"""
+    """调试实例里所有可接管的网页标签（排除看板自身与后台进度扫描临时页）。"""
     try:
         tabs = [t for t in list_targets(PORT) if t.get("type") == "page"]
     except Exception:
         return []
-    return [t for t in tabs
-            if not (t.get("url") or "").lower().startswith(("http://127.0.0.1", "http://localhost"))]
+    out = []
+    for t in tabs:
+        u = (t.get("url") or "").lower()
+        if u.startswith(("http://127.0.0.1", "http://localhost")):
+            continue
+        if _is_internal_scan_url(u):
+            continue
+        out.append(t)
+    return out
 
 
 def tabs_by_platform():
@@ -2048,24 +2076,30 @@ def find_tab(platform=None, prefer_url=None):
         pool = [t for t in tabs if any(h in (t.get("url") or "").lower() for h in hint_list)]
     if not pool:
         return None
-    # 「可刷页」优先：studentstudy / knowledge/cards / 播放器那种。
-    # 个人空间、课程列表、登录页都在这家域名下，不排后面的话，驱动会接管错标签页，
-    # 然后在没有视频的页面上反复「找不到任务 → 判定刷完 → 暂停」
-    # （2026-10-25 现场：还剩 338 个任务点，面板却说本课程已刷完）。
-    try:
-        _brush = (ADP.brush_re if ADP else "") or ""
-    except Exception:
-        _brush = ""
-
+    # 「可刷页」优先：按每个标签自己所属平台的适配器判断 is_brush，
+    # 不再借用全局 ADP（冷启动或切平台前 ADP 是 None 或旧平台，会导致多标签误判）。
+    # 明确三档：0=真课页 > 1=普通课程/首页 > 2=登录页（passport2 / /login）。
     def _is_brush(u):
-        return bool(_brush) and re.search(_brush, u or "", re.I)
+        k = platform or detect(u)
+        adp = get_by_key(k) if k else None
+        if adp is not None:
+            return bool(adp.is_brush(u))
+        _brush = (ADP.brush_re if ADP else "") or ""
+        return bool(_brush) and bool(re.search(_brush, u or "", re.I))
+
+    def _tier(u):
+        if _is_brush(u):
+            return 0
+        if not _is_login_url(u):
+            return 1
+        return 2
 
     if prefer_url:
         same = [t for t in pool if (t.get("url") or "") == prefer_url]
         if same and _is_brush(same[0].get("url")):
             return same[0]
         # 上次停的那一页不能刷（个人空间/登录页/课程列表）→ 不粘着它，往下走正常排序
-    pool.sort(key=lambda t: (0 if _is_brush(t.get("url")) else 1,
+    pool.sort(key=lambda t: (_tier(t.get("url")),
                              -sum(1 for p in prefer if p in (t.get("url") or "").lower()),
                              t.get("url") or ""))
     return pool[0]
@@ -2160,13 +2194,16 @@ def tab_visible(t):
 
 
 def pick_tab(platform):
-    """在同平台的标签里挑最该刷的那个：用户眼前 > 刷课页 > 目录页。"""
+    """在同平台的标签里挑最该刷的那个：真课页优先，其次用户眼前非登录页，最后登录页。"""
     pool = [t for t in _page_tabs() if detect(t.get("url")) == platform]
     if not pool:
         return None
     if len(pool) == 1:
         return pool[0]
-    for t in pool:                       # 用户正看着哪个就刷哪个
+    adp = get_by_key(platform)
+    brush_pool = [t for t in pool if adp and adp.is_brush(t.get("url"))]
+    # 用户正看着的如果是真课页（或当前没有真课页且不是登录页），优先接它
+    for t in (brush_pool or [x for x in pool if not _is_login_url(x.get("url"))]):
         if tab_visible(t):
             return t
     return find_tab(platform=platform)
@@ -2273,9 +2310,10 @@ def pick_first_target():
 
 
 def open_tab(url):
-    """在调试实例里新开一个标签页（CDP HTTP /json/new，新版必须 PUT）。"""
+    """在调试实例里新开一个标签页（CDP HTTP /json/new，新版必须 PUT；带防双开保护）。"""
     import urllib.request
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    before_ids = {t.get("id") for t in _page_tabs() if t.get("id")}
     for method in ("PUT", "GET"):
         try:
             req = urllib.request.Request("http://127.0.0.1:%d/json/new?%s" % (PORT, url),
@@ -2285,6 +2323,10 @@ def open_tab(url):
                     log("[标签] 已新开:", url)
                     return True
         except Exception:
+            after_ids = {t.get("id") for t in _page_tabs() if t.get("id")}
+            if after_ids - before_ids:
+                log("[标签] 新标签已存在（跳过重试）:", url)
+                return True
             continue
     log("[标签] /json/new 打不开（浏览器版本限制），请手动在新窗口输入:", url)
     return False
@@ -2562,6 +2604,13 @@ def _run_driver_loop(target, panel_guard):
             return False
         t = tab or pick_tab(key_of(want))
         if t is None:
+            # 给看板刚打开但尚在重定向的标签留 2.5 秒落地窗口，防止重复补开第二个首页
+            for _ in range(5):
+                time.sleep(0.5)
+                t = pick_tab(key_of(want))
+                if t:
+                    break
+        if t is None:
             log("[切换] %s 没开标签页，新开一个首页" % want.name)
             open_tab(HOME_URL.get(key_of(want), ""))
             for _ in range(15):
@@ -2573,6 +2622,11 @@ def _run_driver_loop(target, panel_guard):
             emit("切换失败：打不开「%s」页面，请手动开一下" % want.name)
             log("[切换] 没等到 %s 的标签页" % want.name)
             return False
+        if (tab is None and t.get("id") and t.get("id") == _LOOP.get("target_id")
+                and _LOOP.get("platform_key") == key_of(want)):
+            scan_tabs()
+            emit("当前已在「%s」" % want.name)
+            return True
         attach(t)
         # 换平台 = 一切从头算：旧平台的上次操作/卡点/失败记录都不能带过来
         for k in ("video", "quiz", "course", "memory", "tasks", "task_groups", "verify",
@@ -2629,10 +2683,19 @@ def _run_driver_loop(target, panel_guard):
             # 只看 visibilityState 不行：调试实例开两个窗口时两边都报 visible。
             if not SHARED_BROWSER and time.time() - _LOOP.get("_follow_switch_ts", 0) > 20:
                 mine = self_activity(cdp)
+                cur_is_brush = bool(ADP and ADP.is_brush(cur.get("url")))
                 best, best_age = None, 1e9
                 for t in tabs:
-                    if t.get("id") == cur_id or not detect(t.get("url")):
+                    tu = t.get("url") or ""
+                    tk = detect(tu)
+                    if t.get("id") == cur_id or not tk or _is_login_url(tu):
                         continue
+                    # 当前已经在真课页稳定刷课时，不跟随切到非课页（登录页/课程首页/列表页），
+                    # 防止用户在多标签里顺手看一眼首页就把刷课驱动拽走。
+                    if cur_is_brush:
+                        tadp = get_by_key(tk)
+                        if not (tadp and tadp.is_brush(tu)):
+                            continue
                     _vis, age = tab_probe(t)
                     if age < best_age:
                         best, best_age = t, age
