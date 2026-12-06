@@ -175,7 +175,7 @@ def run_targeted(targets, *, course_id="", global_hint="", submit=False,
                     _emit("skipped_dup", i + 1, len(rows))
                     continue
                 # 已有真帖要发下一条：走现有节奏闸门，不无间隔连发。
-                if submit and i > 0:
+                if submit and posted > 0:
                     discuss.pace_for_next(conf)
                 discuss.uooc_open_topic(port, _normalize_href(href))
                 r = discuss.run_once(

@@ -131,8 +131,13 @@ def from_browser(port=9222, limit=12, timeout=12.0):
             c = cdp.connect(ws)
         except Exception:
             continue
-        # cdp.CDP 没有 close()，别调（历史踩坑）
-        title = str(_ev(c, COURSE_JS) or "") or str(t.get("title") or "")
+        try:
+            title = str(_ev(c, COURSE_JS) or "") or str(t.get("title") or "")
+        finally:
+            try:
+                c.ws.close()
+            except Exception:
+                pass
         title = TITLE_CLEAN.sub("", title).strip()
         cid = ""
         m = CID_RE.search(url)

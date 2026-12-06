@@ -496,8 +496,10 @@
       }
       if (map && Object.keys(map).length){
         ITEMS = buildFromList(map);
-      } else {
+      } else if (MODE !== 'live'){
         ITEMS = demoItems(DUE_SRC === 'local' ? map : null);
+      } else {
+        ITEMS = [];
       }
       AUTO_AT = autoAt;
       AUTO_FAIL = autoFail;

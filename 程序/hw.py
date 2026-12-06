@@ -215,7 +215,7 @@ def fetch_course(port, cid, wait=22.0):
             return rows, ""
         finally:
             try:
-                c.close()
+                c.ws.close()
             except Exception:
                 pass
     except Exception as e:
@@ -229,9 +229,14 @@ def fetch_course(port, cid, wait=22.0):
             _m = "浏览器没响应（超时）—— 关掉重开一次「一键刷课」再试"
         return None, _m[:110]
     finally:
-        if b is not None and tid:
+        if b is not None:
+            if tid:
+                try:
+                    b.call("Target.closeTarget", {"targetId": tid})
+                except Exception:
+                    pass
             try:
-                b.call("Target.closeTarget", {"targetId": tid})
+                b.ws.close()
             except Exception:
                 pass
 
