@@ -585,6 +585,7 @@ function renderHero(S){
   /* 空态换一套排版：隐藏 28px 的「—」和空轨道（见 CSS .hero.novideo），
      由 renderHero 每次刷新同步，避免停在空态后又切回有视频时样式不还原。 */
   $('#pane-hero').classList.toggle('novideo', !v.exists);
+  $('#pane-hero').classList.toggle('standby', !!standby);
   $('#pane-hero').classList.toggle('blocked', !!(s.alert || s.needs_login));
   /* 底色只认"真的在跑"：停了/断连时留一条绿进度，读起来像还在刷 */
   let bcls='bigtrack';

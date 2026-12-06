@@ -21,8 +21,13 @@
   <!-- ========== 侧栏：Tier 1 板块导航 ========== -->
   <aside class="nav">
     <div class="nav-hd">
-      <span class="brand">挂机台</span>
-      <span class="ver" id="verTag" title="版本">v1.30.3</span>
+      <div class="brand-wrap">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M5.2 3.3L12.6 8l-7.4 4.7V3.3z" fill="currentColor"/></svg>
+        </span>
+        <span class="brand">挂机台</span>
+      </div>
+      <span class="ver" id="verTag" title="点击检查更新与公告">v1.30.3</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -132,6 +137,29 @@
             <span id="stSessWrap" hidden>本次 <b id="stElapsed">—</b> · 完成 <b id="stSessDone">0</b> 节</span>
             <span id="stEtaWrap" hidden title="按平均一节约 15 分钟、除以当前倍速估算，仅供参考">还需 <b id="stEta">—</b></span>
           </div>
+          <div class="standby-guide" aria-label="三步快速开始">
+            <div class="sg-card">
+              <span class="sg-num">01</span>
+              <div class="sg-body">
+                <b>选一个课程平台</b>
+                <span>点下方「优课」或「学习通」，自动打开专属窗口</span>
+              </div>
+            </div>
+            <div class="sg-card">
+              <span class="sg-num">02</span>
+              <div class="sg-body">
+                <b>登录并进入小节</b>
+                <span>首次需登录一次，点进要刷的那一节播放页</span>
+              </div>
+            </div>
+            <div class="sg-card">
+              <span class="sg-num">03</span>
+              <div class="sg-body">
+                <b>一键自动挂机</b>
+                <span>回到这里点「开始刷课」，静音自动连播切节</span>
+              </div>
+            </div>
+          </div>
           <div class="prow" id="pills"><span class="cap">平台</span></div>
           <div class="prow" id="tabrow" hidden><span class="cap">标签</span></div>
           <div class="prow scnrow" id="scns" hidden><span class="cap">不顺利时</span></div>
@@ -159,12 +187,12 @@
         </div>
       </div>
 
-      <!-- 任务树：刷课板块唯一的工作区。
-           原来的「课程 / 任务」两个页签已合并 —— 课程完成度属于成绩，
-           「最近动作」和日志板块是同一份数据，都不该占这里。 -->
-      <div class="panelview" id="taskView">
-        <p class="dlead" id="dLead">—</p>
-        <nav class="tfbar" id="tFilters" hidden></nav>
+      <!-- 任务树：刷课板块唯一的工作区 -->
+      <div class="panelview work-workspace" id="taskView">
+        <div class="work-bar">
+          <p class="dlead" id="dLead">—</p>
+          <nav class="tfbar" id="tFilters" hidden></nav>
+        </div>
         <ul class="drows" id="dList"><li class="row ghost">等待数据…</li></ul>
       </div>
     </section>
@@ -173,7 +201,7 @@
     <section class="panel" id="p-discuss" hidden>
       <header class="main-hd">
         <h1>讨论</h1>
-        <span class="sub">按课程差额自动发表 · 可选仅填框或直接提交</span>
+        <span class="sub">先看各课差额，一键自动发表 · 想挑指定话题可展开下方定向讨论</span>
       </header>
 
       <div class="panelview" id="discussPane" hidden>
@@ -231,8 +259,11 @@
       <!-- 定向精准讨论：默认收起不挡下方两栏，选课或点展开后可抓列表 → 勾选 → 执行 -->
       <div class="dtbox folded" id="dtBox">
         <div class="dt-hd">
+          <span class="dt-ico" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
+          </span>
           <b>定向精准讨论</b>
-          <span id="dtProgress">选定一门课后可按话题单独作答</span>
+          <span id="dtProgress">想只挑某几条话题来回？先在上面选一门课，再点右侧拉取话题</span>
           <span class="r">
             <label>板块
               <select id="dtBoard" title="只拉取这一个板块的话题">
@@ -264,8 +295,8 @@
         </div>
       </div>
 
-      <div class="content">
-        <div class="col" style="flex:1.05">
+      <div class="content content-discuss">
+        <div class="col col-discuss-left">
           <div class="col-hd"><b id="dsGradeHd">各课还差多少</b>
             <span class="r"><span class="num" id="dsGradeMeta"></span><button class="link" id="dsGradeAll" type="button" hidden>看全部</button><button class="link" id="dsGrades" type="button">重读成绩</button></span>
           </div>
@@ -273,18 +304,19 @@
             <div class="dbox-hint">读完这里会按「还差几条」列出每门课。十五分钟内重复点不会重新读页面。</div>
           </div>
           <div class="cur">
-            <div class="cur-hd">只处理当前这一题<span class="r qhist" id="dsHist"></span></div>
-            <div class="qrow qrow-wrap">
-              <button class="qbtn" id="dsRun" type="button">答这一题</button>
-              <button class="qbtn" id="dsDry" type="button">只试通道</button>
-              <button class="qmini" id="dsForce" type="button" title="同一话题也再答一次（跳过两小时查重）">重答</button>
+            <div class="cur-hd"><b>单题快捷处理</b><span class="cur-tip">仅针对浏览器当前打开的讨论页</span><span class="r qhist" id="dsHist"></span></div>
+            <div class="qrow qrow-wrap cur-acts">
+              <button class="qbtn cur-primary" id="dsRun" type="button">答这一题</button>
               <button class="qmini" id="dsAuto" type="button">发表：关</button>
-              <button class="qmini" id="dsDump" type="button">看页面结构</button>
+              <span class="cur-div" aria-hidden="true"></span>
+              <button class="qmini cur-adv" id="dsForce" type="button" title="同一话题也再答一次（跳过两小时查重）">重答</button>
+              <button class="qmini cur-adv" id="dsDry" type="button" title="仅测试通道连通性，不发帖">只试通道</button>
+              <button class="qmini cur-adv" id="dsDump" type="button" title="排查页面元素识别问题">看页面结构</button>
             </div>
             <pre class="qpreview" id="dsPreview" hidden></pre>
           </div>
         </div>
-        <div class="col">
+        <div class="col col-discuss-right">
           <div class="col-hd"><b id="dsRunHd">最近发了什么</b>
             <span class="r"><span class="num" id="dsRunsMeta"></span><button class="link" id="dsRuns2" type="button">刷新</button></span>
           </div>
@@ -300,7 +332,7 @@
     <section class="panel" id="p-quiz" hidden>
       <header class="main-hd">
         <h1>答题</h1>
-        <span class="sub">抓题 → 问 AI → 填答案 · 不碰提交</span>
+        <span class="sub">停在题目页 → 抓题问 AI → 贴回自动填 · 绝不误点提交</span>
         <div class="right"><button class="btn ghost" id="qzGo" type="button">去看要处理的</button></div>
       </header>
 
@@ -309,19 +341,35 @@
           <div class="rbox qbox" data-view="qs1">
             <!-- 左：三步，只保留状态。竖线把均匀分布的三步串成一条流程轴 -->
             <div class="qz-rail">
-              <div class="qz-rail-hd"><b>答题流程</b><span>3 步</span></div>
+              <div class="qz-rail-hd"><b>答题向导</b><span>3 步完成</span></div>
               <div class="qz-steps">
                 <button class="qs qz-step" id="qs1" data-state="active" type="button">
-                  <i class="n">1</i><span class="qz-step-tx"><span class="qs-t">抓题并复制</span></span>
+                  <i class="n">1</i>
+                  <span class="qz-step-tx">
+                    <span class="qs-t">抓题并复制</span>
+                    <span class="qs-d">自动读取当前题目页</span>
+                  </span>
                   <span class="qstat" id="quizGrabStat" aria-live="polite"></span>
                 </button>
                 <button class="qs qz-step" id="qs2" data-state="idle" type="button">
-                  <i class="n">2</i><span class="qz-step-tx"><span class="qs-t">把答案贴回来</span></span>
+                  <i class="n">2</i>
+                  <span class="qz-step-tx">
+                    <span class="qs-t">把答案贴回来</span>
+                    <span class="qs-d">支持 DeepSeek 等 AI</span>
+                  </span>
                   <span class="qstat" id="quizFillStat" aria-live="polite"></span>
                 </button>
                 <button class="qs qz-step" id="qs3" data-state="idle" type="button">
-                  <i class="n">3</i><span class="qz-step-tx"><span class="qs-t">自己检查后提交</span></span>
+                  <i class="n">3</i>
+                  <span class="qz-step-tx">
+                    <span class="qs-t">自己检查后提交</span>
+                    <span class="qs-d">程序绝不误点提交</span>
+                  </span>
                 </button>
+              </div>
+              <div class="qz-rail-tip">
+                <b>小贴士</b>
+                <span>点任意一步可随时切回查看；只填选项和填空，最终提交权始终在你手里。</span>
               </div>
             </div>
 
@@ -335,7 +383,7 @@
                 <div class="qs-acts qz-acts">
                   <button class="qmini" id="quizCopyTop" type="button">再复制</button>
                   <button class="qmini" id="quizGrabTop" type="button">重新抓题</button>
-                  <button class="qmini" id="quizManualTop" type="button">手动粘</button>
+                  <button class="qmini" id="quizManualTop" type="button">手动粘贴</button>
                 </div>
               </header>
 
@@ -409,10 +457,19 @@
           </div>
         </div>
         <!-- 空态：浏览器不在题目页时 riskpane 是隐藏的，content 里不能什么都没有 -->
-        <div class="hw-empty" id="quizEmpty" style="flex:1" hidden>
-          <b>现在没有要抓的题</b>
-          <span>浏览器停在<b>题目页</b>时，这里会出现三步操作（抓题 → 问 DeepSeek → 填答案）。
-          要处理哪一节，去「刷课」板块点那一节的「打开」。</span>
+        <div class="hw-empty qz-empty-card" id="quizEmpty" style="flex:1" hidden>
+          <div class="empty-ico" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m9 12 2 2 4-4"/></svg>
+          </div>
+          <b>当前不在题目页</b>
+          <span>在刷课浏览器里打开任意测验或作业题目页，这里会自动亮起三步答题向导。也可以点右上角「去看要处理的」快速定位待做章节。</span>
+          <div class="empty-flow" aria-hidden="true">
+            <span><i>1</i>一键抓题复制</span>
+            <em>→</em>
+            <span><i>2</i>问 AI 拿到答案</span>
+            <em>→</em>
+            <span><i>3</i>贴回自动填选项</span>
+          </div>
         </div>
       </div>
     </section>
@@ -421,7 +478,7 @@
     <section class="panel" id="p-hw" hidden>
       <header class="main-hd">
         <h1>作业</h1>
-        <span class="sub">自动抓优课作业页 · 临期会亮起来</span>
+        <span class="sub">自动抓取优课截止时间 · 点左侧任意项可在右侧补设或修改倒计时</span>
         <div class="right">
           <button class="btn ghost" id="btnHwReload" type="button">刷新列表</button>
         </div>
@@ -437,19 +494,19 @@
             <span>未设截止 <b id="hwMN">0</b></span>
           </div>
         </div>
-        <div class="focus-acts" style="align-items:flex-end">
-          <span class="focus-k">最邻近的截止</span>
-          <b id="hwNearAbs" style="font-size:14px;font-weight:600;font-variant-numeric:tabular-nums">—</b>
+        <div class="focus-acts hw-near-card">
+          <span class="focus-k">最邻近截止</span>
+          <b id="hwNearAbs">—</b>
           <span class="dim2 sm" id="hwNearWk">—</span>
         </div>
       </div>
-      <div class="content">
-        <div class="col" style="flex:1.4">
+      <div class="content content-hw">
+        <div class="col col-hw-list">
           <div class="col-hd"><b>作业清单</b><span class="r num"><span id="hwWhen" title="最近一次成功抓到截止时间的时间"></span><span id="hwListMeta"></span></span></div>
           <div class="col-body" id="hwList"></div>
           <div class="col-foot" id="hwFoot">—</div>
         </div>
-        <div class="col" style="flex:0 0 clamp(272px,26%,330px)">
+        <div class="col col-hw-pane">
           <div class="col-hd"><b>截止时间</b><span class="r" id="hwSelMeta"></span></div>
           <div class="col-body" id="hwPane"></div>
         </div>
@@ -460,7 +517,7 @@
     <section class="panel" id="p-grades" hidden>
       <header class="main-hd">
         <h1>成绩统计</h1>
-        <span class="sub">平台 → 课程 → 考核项 · 口径沿用成绩页</span>
+        <span class="sub">左看刷课完成度 · 中看已抓成绩 · 右看考核项明细</span>
         <div class="right">
           <!-- 课程总览降级为成绩页的一个视图：侧栏不再平级占一个入口，
                但邮件导入 / 缺成绩缺截止这些能力原样保留 -->
@@ -470,19 +527,19 @@
       </header>
       <div class="focus gfocus">
         <div class="focus-main">
-          <div class="focus-k">全部课程 · <span id="gMeta">还没读成绩</span></div>
+          <div class="focus-k">已抓成绩 · <span id="gMeta">还没读成绩</span></div>
           <!-- 只留课程数量：平均分口径不一、及格线也因人而异，硬定一个 ≥60 反而添乱 -->
           <div class="gsum">
-            <div class="cell"><span class="k">课程</span><span class="v num" id="gCourses">—</span><span class="u">门</span></div>
+            <div class="cell"><span class="k">有成绩课程</span><span class="v num" id="gCourses">—</span><span class="u">门</span></div>
           </div>
         </div>
         <!-- 说明放右栏：卡片本来就宽，一句话右对齐把这片空白用掉，比在左边留一大块空好看 -->
         <div class="dpStat" id="gStat"></div>
       </div>
-      <div class="content">
+      <div class="content content-grades">
         <!-- 课程完成度从「刷课」搬过来：它本来就是成绩视角（刷到哪了 / 还差多少） -->
-        <div class="col" style="flex:0 0 300px">
-          <div class="col-hd"><b>课程 · 完成度</b><span class="r">按平台分组</span></div>
+        <div class="col col-grades-nav">
+          <div class="col-hd"><b>刷课完成度</b><span class="r">全部已刷课程</span></div>
           <ul class="col-body cnav" id="courseNav" tabindex="0" role="list"
               aria-label="课程列表（↑↓ 滚动，PgUp/PgDn 翻页，Home/End 到两端）"></ul>
           <button class="quiet-toggle" id="quietToggle" type="button" aria-expanded="false" hidden>
@@ -490,11 +547,11 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
           </button>
         </div>
-        <div class="col" style="flex:1.05">
-          <div class="col-hd"><b>按平台分组</b><span class="r num" id="gPlatMeta"></span></div>
+        <div class="col col-grades-plat">
+          <div class="col-hd"><b>已抓成绩</b><span class="r num" id="gPlatMeta"></span></div>
           <div class="col-body dbox" id="gCourseBox"></div>
         </div>
-        <div class="col">
+        <div class="col col-grades-detail">
           <div class="col-hd"><b>考核项明细</b><span class="r num" id="gDetailMeta"></span></div>
           <div class="col-body dbox" id="gDetailBox"></div>
           <div class="gaudit" id="gAudit"></div>
@@ -526,16 +583,16 @@
           <div class="ac-notes" id="acNotes"></div>
         </div>
       </div>
-      <div class="content">
-        <div class="col" style="flex:0 0 300px">
+      <div class="content content-academic">
+        <div class="col col-ac-src">
           <div class="col-hd"><b>数据来源</b><span class="r" id="acSrcMeta"></span></div>
           <div class="col-body dbox" id="acSrc"></div>
         </div>
-        <div class="col" style="flex:1.05">
+        <div class="col col-ac-list">
           <div class="col-hd"><b>按平台分组</b><span class="r num" id="acListMeta"></span></div>
           <div class="col-body dbox" id="acList"></div>
         </div>
-        <div class="col">
+        <div class="col col-ac-detail">
           <div class="col-hd"><b>课程明细</b><span class="r" id="acDetailMeta"></span></div>
           <div class="col-body dbox" id="acDetail"></div>
         </div>

@@ -265,8 +265,11 @@
     const msEl = $('#hwMS'), moEl = $('#hwMO');
     if (msEl) msEl.className = soon ? 'warn' : '';
     if (moEl) moEl.className = over ? 'err' : '';
+    const activePending = live.length + none;
     setT('#hwMeta', loaded
-      ? (ITEMS.length + ' 项 · 待交 ' + pending.length + ' · 已完成 ' + done)
+      ? (ITEMS.length + ' 项 · 待做 ' + activePending
+        + (over ? (' · 已截止 ' + over) : '')
+        + ' · 已完成 ' + done)
       : '读取中…');
 
     const big = $('#hwBig'), bu = $('#hwBigU'), bs = $('#hwHeroS');
@@ -276,16 +279,19 @@
       bu.textContent = '后截止 · ' + n.name;
       bs.textContent = '最近一项在 ' + fmtIn(n.dueRaw) + ' 截止'
         + (n.src === 'auto' ? '（优课作业页）' : '')
-        + ' · 共 ' + live.length + ' 项待处理'
-        + (soon ? ('，其中 ' + soon + ' 项在 24 小时内') : '');
-    } else if (pending.length){
-      /* 全都没设截止时别把大字写成 "—"：28px 的破折号会和后面那行字连起来，
-         看起来像「—— 还没设截止时间」。用待交项数更像这一屏该给人的信息。 */
-      big.textContent = over ? '0' : String(pending.length);
-      bu.textContent = over ? '项待交 · 全部已截止' : '项待交 · 都还没设截止时间';
+        + ' · 共 ' + live.length + ' 项计时中'
+        + (soon ? ('，其中 ' + soon + ' 项在 24 小时内') : '')
+        + (none ? (' · 另有 ' + none + ' 项未设截止') : '');
+    } else if (none > 0){
+      big.textContent = String(none);
+      bu.textContent = over ? '项待做（未设截止）' : '项待做 · 均未设截止时间';
       bs.textContent = over
-        ? '已截止的项还在下面，点开可以改时间或清除'
-        : '点一项，右边给它填个时间，这里就会出现倒计时';
+        ? ('另有 ' + over + ' 项已过截止时间；点左侧任意项，可在右侧补设时间开启倒计时')
+        : '点左侧任意一项，在右侧填上截止时间后即开启倒计时提醒';
+    } else if (over > 0){
+      big.textContent = String(over);
+      bu.textContent = '项已过截止时间';
+      bs.textContent = '已截止的项仍在下方清单中，点开可调整截止时间或清除';
     } else {
       big.textContent = String(done || 0);
       bu.textContent = done ? '项作业 · 都已完成' : '暂无作业';

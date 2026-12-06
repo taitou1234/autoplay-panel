@@ -95,7 +95,7 @@
       if (lv === 'error') stat.error++;
       if (lv === 'warn') stat.warn++;
       save();
-      if (panel.hidden) unread++;
+      if (panel.hidden && lv === 'error') unread++;
       badge();
       scheduleRender();
     }catch(e){ /* 日志自己不能把页面搞崩 */ }
