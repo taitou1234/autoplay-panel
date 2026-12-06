@@ -317,8 +317,9 @@ def _ensure_browser_unlocked(platform=None, restore=True, start_url=None, open_p
             pass
 
     if not debug_up(port) and _port_busy(port):
-        # 9222 被别的程序占着（一连接就通、但不是我们的调试浏览器）：
-        # 硬要在 9222 拉浏览器只会失败，自动往后挑空闲口。
+        # 9222（或上次换到的端口）被别的程序占着（一连接就通、但不是我们的调试浏览器）：
+        # 硬要在原端口拉浏览器只会失败，自动往后挑空闲口。
+        orig_port = port
         chosen = None
         for cand in range(port + 1, port + 16):
             if not _port_busy(cand):
@@ -326,14 +327,14 @@ def _ensure_browser_unlocked(platform=None, restore=True, start_url=None, open_p
                 break
         if not chosen:
             msg = ("端口 %d~%d 全被电脑上的其他软件占用，请关掉占用端口的软件后再启动。"
-                   % (port, port + 15))
+                   % (orig_port, orig_port + 15))
             print("[浏览器] " + msg, flush=True)
             if getattr(sys, "frozen", False):
                 sysplat.show_error_dialog("挂机助手启动失败", msg)
             return False
         port = chosen
         os.environ["AUTOPLAY_CDP_PORT"] = str(port)
-        print("[浏览器] 端口 %d 被其他程序占用，调试浏览器改用 %d" % (PORT, port), flush=True)
+        print("[浏览器] 端口 %d 被其他程序占用，调试浏览器改用 %d" % (orig_port, port), flush=True)
     # 最终选中的端口必须写进环境变量 —— 看板(serve)和驱动的调试端口都是从这里读的。
     os.environ["AUTOPLAY_CDP_PORT"] = str(port)
     _write_port_file(port)          # 复用别人的 9222 也要记录，诊断脚本才找得到

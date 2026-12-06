@@ -61,8 +61,15 @@ sys.exit(0 if sysplat.open_url(sys.argv[1], cdp_port=int(sys.argv[2])) else 1)
 PYEOF
 }
 
+panel_up() {
+  # 必须核对 status.json 且含本程序字段，防止顺延端口被外部软件占用时误判已在运行
+  local _st
+  _st=$(curl -sf --noproxy '*' --max-time 1 "${1}status.json" 2>/dev/null || true)
+  printf '%s' "$_st" | grep -qE '"(running|standby)"[[:space:]]*:'
+}
+
 # ---------- 1) 看板已在跑:只补调试浏览器和看板窗口,收工 ----------
-if curl -sf --noproxy '*' --max-time 1 "$DASH" >/dev/null 2>&1; then
+if panel_up "$DASH"; then
   echo "[1/2] 看板已在运行,不重复起"
   if curl -sf --noproxy '*' --max-time 2 "http://127.0.0.1:$EPORT/json/version" >/dev/null 2>&1; then
     echo "[2/2] 调试浏览器已就绪"
@@ -103,7 +110,7 @@ for i in $(seq 1 40); do
     _u2=$(grep -m1 -o "http://127.0.0.1:[0-9]*/" "$PDIR/panel-url.txt" 2>/dev/null)
     [ -n "$_u2" ] && DASH="$_u2"
   fi
-  curl -sf --noproxy '*' --max-time 1 "$DASH" >/dev/null 2>&1 && { ok=1; break; }
+  panel_up "$DASH" && { ok=1; break; }
   sleep 1
 done
 

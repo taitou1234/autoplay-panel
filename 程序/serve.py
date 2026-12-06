@@ -2961,8 +2961,7 @@ def main(on_ready=None, auto_start_driver=False):
     if _up:
         print("看板已在运行：%s（唤起已有看板，不重复起）" % _up, flush=True)
         if os.environ.get("AUTOPLAY_OPEN_PANEL", "1") != "0":
-            _cdp = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
-            sysplat.open_url(_up, cdp_port=_cdp)
+            sysplat.open_url(_up, cdp_port=_cdp_port())
         return 0
 
     # 多线程版：面板接口偶尔会阻塞好几秒（测试推送 4 通道 × 6 秒超时），
@@ -2975,8 +2974,7 @@ def main(on_ready=None, auto_start_driver=False):
     if bind_st == "reuse":
         print("看板已在运行：%s（唤起已有看板，不重复起）" % bind_val, flush=True)
         if os.environ.get("AUTOPLAY_OPEN_PANEL", "1") != "0":
-            _cdp = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
-            sysplat.open_url(bind_val, cdp_port=_cdp)
+            sysplat.open_url(bind_val, cdp_port=_cdp_port())
         return 0
     if bind_st != "bound":
         msg = str(bind_val)
