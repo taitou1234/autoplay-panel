@@ -22,7 +22,7 @@ def read_version(root=ROOT):
     return "1.0.0"
 
 
-def pack_win_zip(src=DEFAULT_SRC, out_dir=ROOT, version=None, root_name="挂机助手"):
+def pack_win_zip(src=DEFAULT_SRC, out_dir=ROOT, version=None, root_name="挂机助手", prog_dir="程序"):
     src = os.path.abspath(src)
     if not os.path.isdir(src):
         raise FileNotFoundError(f"未找到打包源目录: {src}")
@@ -34,8 +34,27 @@ def pack_win_zip(src=DEFAULT_SRC, out_dir=ROOT, version=None, root_name="挂机�
     zip_name = f"挂机助手-v{ver}-win-x64.zip"
     dst = os.path.join(out_dir, zip_name)
 
+    launchers = [
+        (os.path.join(ROOT, "scripts", "一键刷课.bat"), "开始刷课.bat"),
+        (os.path.join(ROOT, "scripts", "一键退出.bat"), "结束刷课.bat"),
+    ]
+    for src_script, _ in launchers:
+        if not os.path.isfile(src_script):
+            raise FileNotFoundError(f"缺少启动脚本: {src_script}")
+
     count = 0
     with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        # 1) 根目录仅放两个极简入口：开始刷课.bat / 结束刷课.bat
+        for src_script, dst_name in launchers:
+            arc = os.path.join(root_name, dst_name).replace("\\", "/")
+            zi = zipfile.ZipInfo.from_file(src_script, arc)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.flag_bits |= 0x800  # UTF-8 文件名标志，避免跨平台解压乱码
+            with open(src_script, "rb") as fh:
+                z.writestr(zi, fh.read())
+            count += 1
+
+        # 2) PyInstaller 产出的 exe 与依赖全部收入 程序/ 文件夹，保持解压根目录极简三项
         for cur_root, dirs, files in os.walk(src):
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
             for fname in sorted(files):
@@ -43,7 +62,7 @@ def pack_win_zip(src=DEFAULT_SRC, out_dir=ROOT, version=None, root_name="挂机�
                     continue
                 full = os.path.join(cur_root, fname)
                 rel = os.path.relpath(full, src)
-                arc = os.path.join(root_name, rel).replace("\\", "/")
+                arc = os.path.join(root_name, prog_dir, rel).replace("\\", "/")
                 zi = zipfile.ZipInfo.from_file(full, arc)
                 zi.compress_type = zipfile.ZIP_DEFLATED
                 zi.flag_bits |= 0x800  # UTF-8 文件名标志，避免跨平台解压乱码

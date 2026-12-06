@@ -7,7 +7,8 @@ if not exist "%ROOT%程序\launcher.py" if exist "%ROOT%..\程序\launcher.py" (
 )
 cd /d "%ROOT%"
 title 挂机助手
-set "LOG=%ROOT%启动日志.txt"
+set "LOG=%ROOT%程序\启动日志.txt"
+if not exist "%ROOT%程序" set "LOG=%ROOT%启动日志.txt"
 
 rem ======================================================================
 rem  每次启动先留一行。双击后窗口一闪就没的话，打开这个 txt 就知道
@@ -23,14 +24,17 @@ rem WinRAR 解压到临时目录叫 Rar$DIa0.xxx，7-Zip 叫 7zOxxxx.tmp。
 rem 这种情况 python.exe 根本调不起来，表现就是窗口闪一下。
 echo %ROOT% | findstr /i /c:"Rar$" /c:"7zO" >nul
 if not errorlevel 1 (
-  set "FAILWHY=你现在是在压缩软件里直接双击的，这样一定打不开。请先把压缩包「全部解压」到桌面，再双击解压出来的 一键刷课.bat。"
+  set "FAILWHY=你现在是在压缩软件里直接双击的，这样一定打不开。请先把压缩包「全部解压」到桌面，再双击解压出来的 开始刷课.bat。"
   goto :fail_nodiag
 )
 
 rem ---------- 1) 有打包好的 exe 就优先用 ----------
-if exist "%ROOT%挂机助手.exe" (
-  echo [1/2] 使用打包版 exe >>"%LOG%"
-  "%ROOT%挂机助手.exe" %*
+set "APPEXE="
+if exist "%ROOT%程序\挂机助手.exe" set "APPEXE=%ROOT%程序\挂机助手.exe"
+if not defined APPEXE if exist "%ROOT%挂机助手.exe" set "APPEXE=%ROOT%挂机助手.exe"
+if defined APPEXE (
+  echo [1/2] 使用打包版 exe: !APPEXE! >>"%LOG%"
+  start "" "!APPEXE!" %*
   if errorlevel 1 (
     set "FAILWHY=打包版 exe 启动失败（错误码 !errorlevel!）。"
     goto :fail
@@ -60,7 +64,8 @@ rem ---------- 4) 找 Python：包里自带优先 ----------
 echo [1/2] 查找 Python... 
 set "PYEXE="
 set "PY="
-if exist "%ROOT%python\python.exe" set "PYEXE=%ROOT%python\python.exe"
+if exist "%ROOT%程序\python\python.exe" set "PYEXE=%ROOT%程序\python\python.exe"
+if not defined PYEXE if exist "%ROOT%python\python.exe" set "PYEXE=%ROOT%python\python.exe"
 if not defined PYEXE (
   where py >nul 2>nul && set "PY=py -3"
 )
@@ -110,7 +115,11 @@ pause >nul
 
 echo. >>"%LOG%"
 echo [诊断] 已生成 程序\诊断_日期_时间.txt >>"%LOG%"
-call "%ROOT%出问题点这个.bat"
+if exist "%ROOT%程序\出问题点这个.bat" (
+  call "%ROOT%程序\出问题点这个.bat"
+) else if exist "%ROOT%出问题点这个.bat" (
+  call "%ROOT%出问题点这个.bat"
+)
 echo.
 echo   诊断文件在「程序」文件夹里，名字是 诊断_日期_时间.txt。
 echo   上面这一屏也可以直接截图。

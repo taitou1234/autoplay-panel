@@ -572,6 +572,9 @@ def main():
     if "--driver" in args:
         import driver
         return driver.main()
+    if "--exit" in args:
+        import exit as _exit_mod
+        return _exit_mod.main()
 
     platform = os.environ.get("AUTOPLAY_PLATFORM", "uooc")
     explicit = "--platform" in args

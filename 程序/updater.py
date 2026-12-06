@@ -395,6 +395,10 @@ def get_notes(max_versions=5, path=None):
 # 安全原地更新（只留一个最新版 + 旧版移入回收站 + 同步桌面/开始菜单快捷方式）
 # ==============================================================================
 ROOT_MANAGED_FILES = (
+    "开始刷课.bat",
+    "结束刷课.bat",
+    "开始刷课.command",
+    "结束刷课.command",
     "一键刷课.bat",
     "一键退出.bat",
     "出问题点这个.bat",
@@ -403,8 +407,14 @@ ROOT_MANAGED_FILES = (
     "CHANGELOG.md",
     "使用说明.txt",
 )
-WIN_SHORTCUT_TARGETS = ("一键刷课.bat", "一键退出.bat", "出问题点这个.bat", "挂机助手.exe")
-MAC_LINK_TARGETS = ("一键刷课.command", "一键退出.command", "挂机助手.app")
+WIN_SHORTCUT_TARGETS = (
+    "开始刷课.bat", "结束刷课.bat",
+    "一键刷课.bat", "一键退出.bat", "出问题点这个.bat", "挂机助手.exe",
+)
+MAC_LINK_TARGETS = (
+    "开始刷课.command", "结束刷课.command",
+    "一键刷课.command", "一键退出.command", "挂机助手.app",
+)
 REQUIRED_ZIP_FILES = (
     "程序/serve.py",
     "程序/driver.py",
@@ -412,7 +422,7 @@ REQUIRED_ZIP_FILES = (
     "程序/index.html",
     "程序/version.py",
 )
-_BRAND_PAT = re.compile(r"挂机助手|一键刷课|一键退出|出问题点这个|autoplay|uooc", re.I)
+_BRAND_PAT = re.compile(r"挂机助手|开始刷课|结束刷课|一键刷课|一键退出|出问题点这个|autoplay|uooc", re.I)
 
 _UPGRADE_LOCK = threading.Lock()
 _UPGRADE_STATE = {
@@ -440,7 +450,12 @@ def detect_install_info(install_root=None):
     elif frozen and sysplat.IS_MAC and ".app/Contents/" in exe:
         root = exe.split(".app/Contents/", 1)[0] + ".app"
     elif frozen:
-        root = os.path.dirname(exe)
+        exe_dir = os.path.dirname(exe)
+        # 极简三项结构下，PyInstaller exe 位于 <根目录>/程序/挂机助手.exe
+        if os.path.basename(exe_dir) == "程序":
+            root = os.path.dirname(exe_dir)
+        else:
+            root = exe_dir
     else:
         root = os.path.dirname(HERE)
 
@@ -573,20 +588,29 @@ def verify_zip_package(zip_path, extract_dir):
                     pass
             files_count += 1
 
-    # 定位真实程序根目录（支持顶层单文件夹如 挂机助手-v1.31.0-微信版/）
+    # 定位真实程序根目录（支持顶层单文件夹如 挂机助手-v1.31.0-微信版/ 或 挂机助手/）
     payload_root = extract_dir
     top_entries = [x for x in os.listdir(extract_dir) if x not in ("__MACOSX", ".DS_Store")]
     if len(top_entries) == 1 and os.path.isdir(os.path.join(extract_dir, top_entries[0])):
         cand = os.path.join(extract_dir, top_entries[0])
         if os.path.isdir(os.path.join(cand, "程序")) or any(
-            os.path.isfile(os.path.join(cand, f)) for f in ("一键刷课.bat", "一键刷课.command")
+            os.path.isfile(os.path.join(cand, f))
+            for f in ("开始刷课.bat", "开始刷课.command", "一键刷课.bat", "一键刷课.command", "挂机助手.exe")
         ):
             payload_root = cand
 
-    missing = [rel for rel in REQUIRED_ZIP_FILES
-               if not os.path.isfile(os.path.join(payload_root, *rel.split("/")))]
-    if missing:
-        raise ValueError("新版压缩包内容不完整，缺少关键文件：%s" % ", ".join(missing[:3]))
+    # 兼容两种便携包结构：
+    # 1) 源码绿色版（程序/serve.py 等 .py 文件）
+    # 2) PyInstaller Windows 便携版（程序/挂机助手.exe + 程序/_internal/）
+    is_frozen_win_pkg = (
+        os.path.isfile(os.path.join(payload_root, "程序", "挂机助手.exe"))
+        and os.path.isdir(os.path.join(payload_root, "程序", "_internal"))
+    )
+    if not is_frozen_win_pkg:
+        missing = [rel for rel in REQUIRED_ZIP_FILES
+                   if not os.path.isfile(os.path.join(payload_root, *rel.split("/")))]
+        if missing:
+            raise ValueError("新版压缩包内容不完整，缺少关键文件：%s" % ", ".join(missing[:3]))
 
     pkg_ver = _read_version_py(os.path.join(payload_root, "程序", "version.py"))
     return {
@@ -633,8 +657,14 @@ $ErrorActionPreference = 'SilentlyContinue'
 $newRoot = $env:AP_NEW_ROOT
 $scanDirs = @($env:AP_SCAN_DIRS -split [IO.Path]::PathSeparator | Where-Object { $_ -and (Test-Path $_) })
 $oldRoots = @($env:AP_OLD_ROOTS -split [IO.Path]::PathSeparator | Where-Object { $_ })
-$targets = @('一键刷课.bat','一键退出.bat','出问题点这个.bat','挂机助手.exe')
-$brandRe = '挂机助手|一键刷课|一键退出|出问题点这个|autoplay|uooc'
+$targets = @('开始刷课.bat','结束刷课.bat','一键刷课.bat','一键退出.bat','出问题点这个.bat','挂机助手.exe')
+$compatMap = @{
+  '一键刷课.bat' = '开始刷课.bat'
+  '一键退出.bat' = '结束刷课.bat'
+  '出问题点这个.bat' = '程序\出问题点这个.bat'
+  '挂机助手.exe' = '程序\挂机助手.exe'
+}
+$brandRe = '挂机助手|开始刷课|结束刷课|一键刷课|一键退出|出问题点这个|autoplay|uooc'
 $ws = New-Object -ComObject WScript.Shell
 $updated = New-Object System.Collections.ArrayList
 $unchanged = New-Object System.Collections.ArrayList
@@ -657,6 +687,12 @@ foreach ($dir in $scanDirs) {
       }
       if (-not $matchOld) { return }
       $newTarget = Join-Path $newRoot $leaf
+      if (-not (Test-Path $newTarget)) {
+        if ($compatMap.ContainsKey($leaf)) {
+          $alt = Join-Path $newRoot $compatMap[$leaf]
+          if (Test-Path $alt) { $newTarget = $alt }
+        }
+      }
       if (-not (Test-Path $newTarget)) { return }
       $samePath = [string]::Equals([IO.Path]::GetFullPath($tp), [IO.Path]::GetFullPath($newTarget), [System.StringComparison]::OrdinalIgnoreCase)
       $sameWd = [string]::Equals(([string]$lnk.WorkingDirectory).TrimEnd('\'), $newRoot.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)
@@ -821,6 +857,13 @@ def sync_macos_links(new_root, old_roots=None, scan_dirs=None, app_dst="/Applica
             else:
                 cand = os.path.join(new_root, leaf)
                 if not os.path.isfile(cand):
+                    compat = {
+                        "一键刷课.command": "开始刷课.command",
+                        "一键退出.command": "结束刷课.command",
+                    }.get(leaf)
+                    if compat:
+                        cand = os.path.join(new_root, compat)
+                if not os.path.isfile(cand):
                     continue
                 new_target = cand
 
@@ -899,9 +942,17 @@ def generate_upgrade_script(stage_root, install_root, current_pid, current_versi
         restart_block = ""
         if auto_restart:
             restart_block = (
-                "$starter = Join-Path $installRoot '一键刷课.bat'\n"
-                "if (Test-Path $starter) {\n"
-                "  Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', \"`\"$starter`\"\" -WorkingDirectory $installRoot\n"
+                "$starter = ''\n"
+                "foreach ($cand in @('开始刷课.bat','一键刷课.bat','程序\\挂机助手.exe')) {\n"
+                "  $p = Join-Path $installRoot $cand\n"
+                "  if (Test-Path $p) { $starter = $p; break }\n"
+                "}\n"
+                "if ($starter) {\n"
+                "  if ($starter.EndsWith('.exe')) {\n"
+                "    Start-Process -FilePath $starter -WorkingDirectory (Split-Path -Parent $starter)\n"
+                "  } else {\n"
+                "    Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', \"`\"$starter`\"\" -WorkingDirectory $installRoot\n"
+                "  }\n"
                 "}\n"
             )
         ps_code = "\n".join([
@@ -1039,8 +1090,9 @@ def generate_upgrade_script(stage_root, install_root, current_pid, current_versi
         managed_str = " ".join(_sh_q(x) for x in managed_list)
         py_bin = sys.executable or "python3"
         restart_cmd = (
-            "if [ -f \"$INSTALL_ROOT/一键刷课.command\" ]; then\n"
-            "  chmod +x \"$INSTALL_ROOT/一键刷课.command\" \"$INSTALL_ROOT/一键退出.command\" 2>/dev/null || true\n"
+            "chmod +x \"$INSTALL_ROOT/开始刷课.command\" \"$INSTALL_ROOT/结束刷课.command\" "
+            "\"$INSTALL_ROOT/一键刷课.command\" \"$INSTALL_ROOT/一键退出.command\" 2>/dev/null || true\n"
+            "if [ -f \"$INSTALL_ROOT/程序/launcher.py\" ]; then\n"
             "  nohup %s \"$INSTALL_ROOT/程序/launcher.py\" >/dev/null 2>&1 &\n"
             "fi" % _sh_q(py_bin)
         ) if auto_restart else ""
@@ -1087,7 +1139,8 @@ def generate_upgrade_script(stage_root, install_root, current_pid, current_versi
             "    cp -p \"$STAGE_ROOT/$mf\" \"$INSTALL_ROOT/$mf\"",
             "  fi",
             "done",
-            "chmod +x \"$INSTALL_ROOT/一键刷课.command\" \"$INSTALL_ROOT/一键退出.command\" 2>/dev/null || true",
+            "chmod +x \"$INSTALL_ROOT/开始刷课.command\" \"$INSTALL_ROOT/结束刷课.command\" "
+            "\"$INSTALL_ROOT/一键刷课.command\" \"$INSTALL_ROOT/一键退出.command\" 2>/dev/null || true",
             "",
             "# 5. 无损还原便携模式用户数据文件",
             "for fn in %s; do" % preserve_str,

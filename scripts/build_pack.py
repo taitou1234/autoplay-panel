@@ -36,14 +36,37 @@ if os.path.isdir(DEST):
     to_trash(DEST)
 os.makedirs(DEST)
 
+TARGET = "win"
+if "--mac" in sys.argv or "--platform=mac" in sys.argv:
+    TARGET = "mac"
+elif "--platform" in sys.argv:
+    _i = sys.argv.index("--platform")
+    if _i + 1 < len(sys.argv) and sys.argv[_i + 1].lower() in ("win", "mac"):
+        TARGET = sys.argv[_i + 1].lower()
+
 # ---------- 1. 复制白名单文件 ----------
 # 这份清单必须和 程序/ 里真实用到的模块对齐：driver.py 顶层 import netnotify，
 # serve.py 读 version 拿版本号，缺任何一个，打出来的包双击就没反应
 # （2026-10-27 审计：原来少了 netnotify / version / cleanup 三个，包是坏的）。
 # 末尾还有一道齐全性自检，缺文件直接报错退出，不会默默生成坏包。
-SCRIPT_FILES = ["一键刷课.command", "一键刷课.bat", "一键退出.command", "一键退出.bat",
-                "出问题点这个.bat"]
-ROOT_FILES = ["CHANGELOG.md"]
+#
+# 解压根目录极简三项结构（2026-12-06）：
+#   1. 程序/            （所有代码、免安装 Python、更新日志、使用说明与诊断脚本全收在里面）
+#   2. 开始刷课.bat / .command
+#   3. 结束刷课.bat / .command
+if TARGET == "mac":
+    ROOT_SCRIPTS = [
+        ("一键刷课.command", "开始刷课.command"),
+        ("一键退出.command", "结束刷课.command"),
+    ]
+    PROG_EXTRA_SCRIPTS = []
+else:
+    ROOT_SCRIPTS = [
+        ("一键刷课.bat", "开始刷课.bat"),
+        ("一键退出.bat", "结束刷课.bat"),
+    ]
+    PROG_EXTRA_SCRIPTS = ["出问题点这个.bat"]
+PROG_EXTRA_ROOT_FILES = ["CHANGELOG.md"]
 PROG_FILES = [
     # 运行必需的 .py（driver.py 顶层 import 了 sysplat / netnotify / platforms）
     "launcher.py", "driver.py", "serve.py", "sysplat.py", "cdp.py", "doctor.py",
@@ -82,13 +105,18 @@ REQUIRED = PROG_FILES + [
     "ui/hw.js", "ui/overview.js", "ui/boot.js",
 ]
 
-for f in SCRIPT_FILES:
-    shutil.copy2(os.path.join(SRC, "scripts", f), os.path.join(DEST, f))
-for f in ROOT_FILES:
-    shutil.copy2(os.path.join(SRC, f), os.path.join(DEST, f))
+for src_name, dst_name in ROOT_SCRIPTS:
+    dst_script = os.path.join(DEST, dst_name)
+    shutil.copy2(os.path.join(SRC, "scripts", src_name), dst_script)
+    if dst_name.endswith(".command"):
+        os.chmod(dst_script, 0o755)
 
 prog_dst = os.path.join(DEST, "程序")
 os.makedirs(prog_dst)
+for f in PROG_EXTRA_SCRIPTS:
+    shutil.copy2(os.path.join(SRC, "scripts", f), os.path.join(prog_dst, f))
+for f in PROG_EXTRA_ROOT_FILES:
+    shutil.copy2(os.path.join(SRC, f), os.path.join(prog_dst, f))
 for f in PROG_FILES:
     shutil.copy2(os.path.join(SRC, "程序", f), os.path.join(prog_dst, f))
 
@@ -106,13 +134,12 @@ for d in PROG_DIRS:
                 continue
             shutil.copy2(os.path.join(root, f), os.path.join(target, f))
 
-# ---------- 1.1 带上 Windows 免安装 Python ----------
-# 对方电脑没装 Python 也要能双击就用，所以把 程序 同级的那份运行时整个带上。
-# 一键刷课.bat 里是这么找的：if exist "%~dp0python\python.exe" -> 优先用它。
-# 2026-10-27 之前包里没带，跟使用说明写的"自带 Python"对不上，对方会卡在找 Python 那一步。
+# ---------- 1.1 带上 Windows 免安装 Python（收进 程序/python/ 保持根目录只有 3 项） ----------
+# 对方电脑没装 Python 也要能双击就用，所以把免安装运行时放进 程序/python/。
+# 开始刷课.bat 里会优先找 "%ROOT%程序\python\python.exe"。
 py_src = os.path.join(SRC, "python")
-py_dst = os.path.join(DEST, "python")
-if os.path.isdir(py_src):
+py_dst = os.path.join(prog_dst, "python")
+if TARGET == "win" and os.path.isdir(py_src):
     n_py = 0
     for root, dirs, files in os.walk(py_src):
         dirs[:] = [x for x in dirs if x not in SKIP]
@@ -124,7 +151,7 @@ if os.path.isdir(py_src):
                 continue
             shutil.copy2(os.path.join(root, f), os.path.join(target, f))
             n_py += 1
-    print("  已带上免安装 Python:", n_py, "个文件")
+    print("  已带上免安装 Python（收进 程序/python/）:", n_py, "个文件")
 
 # 产物不夹带开发文档目录（用户看根目录 使用说明.txt 即可）
 
@@ -188,9 +215,9 @@ if _missing_deps:
         print("  %s:%d -> 缺 %s.py" % (_rel, _ln, _m))
     sys.exit(1)
 
-# 自带 Python 必须在，否则对方没装 Python 就打不开
-if not os.path.isfile(os.path.join(py_dst, "python.exe")):
-    print("打包中止：没带上 python/python.exe，对方电脑没装 Python 时会打不开。")
+# Windows 版自带 Python 必须在，否则对方没装 Python 就打不开
+if TARGET == "win" and not os.path.isfile(os.path.join(py_dst, "python.exe")):
+    print("打包中止：没带上 程序/python/python.exe，对方电脑没装 Python 时会打不开。")
     print("  源目录缺:", py_src)
     sys.exit(1)
 
@@ -285,11 +312,9 @@ README = """挂机助手 · 使用说明
   微信只能用来"发"这个压缩包 —— 对方电脑上解压后双击用。
 """
 
-with open(os.path.join(DEST, "使用说明.txt"), "w", encoding="utf-8-sig", newline="\r\n") as fh:
+with open(os.path.join(prog_dst, "使用说明.txt"), "w", encoding="utf-8-sig", newline="\r\n") as fh:
     fh.write(README)
 
+top_items = sorted(os.listdir(DEST))
 print("目录已生成:", DEST)
-for r, d, fs in os.walk(DEST):
-    for f in fs:
-        p = os.path.join(r, f)
-        print("  %8d  %s" % (os.path.getsize(p), os.path.relpath(p, DEST)))
+print("根目录内容（共 %d 项）:" % len(top_items), top_items)
