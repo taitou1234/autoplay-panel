@@ -126,11 +126,15 @@ def test_serve_cross_conflict():
     # 模拟 /grades/refresh 持有全局 LEASE 时，/discuss/topics 与 /discuss/run 均返回 409
     serve.LEASE.release()
     old_busy, old_fetching = serve._DISCUSS["busy"], serve._DISCUSS["fetching"]
+    old_standby, old_stopped = serve.STANDBY["v"], serve.STOPPED["v"]
     serve._DISCUSS["busy"] = False
     serve._DISCUSS["fetching"] = False
+    serve.STANDBY["v"] = False
+    serve.STOPPED["v"] = False
     try:
         with Patches(discuss, pause_driver=lambda: "paused", resume_control=lambda: True), \
-             Patches(discuss_targeted, fetch_course_topics=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("不应进入抓取"))):
+             Patches(discuss_targeted, fetch_course_topics=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("不应进入抓取"))), \
+             Patches(serve, _browser_port_up=lambda: True):
             with serve.LEASE.hold("grades"):
                 code_t, obj_t = serve.discuss_topics_response("123")
                 conflict_r = serve.discuss_run_conflict_response()
@@ -140,6 +144,8 @@ def test_serve_cross_conflict():
         serve.LEASE.release()
         serve._DISCUSS["busy"] = old_busy
         serve._DISCUSS["fetching"] = old_fetching
+        serve.STANDBY["v"] = old_standby
+        serve.STOPPED["v"] = old_stopped
     ck("成绩刷新期间 /discuss/topics 返回 409",
        code_t == 409 and "成绩刷新" in obj_t.get("msg", ""), (code_t, obj_t))
     ck("成绩刷新期间 /discuss/run 冲突校验返回 409",
