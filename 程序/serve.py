@@ -1942,7 +1942,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p == "/status.json":
             if STANDBY["v"] and not driver_alive():
                 return self._json(_standby_status())
-            raw_st = read("status.json") or "{}"
+            raw_st = read("status.json") or '{"running": false, "standby": false}'
             if _BOOTING_STATUS["until"] > time.time():
                 try:
                     st_obj = json.loads(raw_st)

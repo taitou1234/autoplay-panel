@@ -166,11 +166,22 @@ def main():
             shutil.rmtree(tmpd, ignore_errors=True)
 
         # --- 7) 端口顺延不掩盖旧看板：同端口是本程序看板时直接复用，外人占用才顺延 ---
+        import tempfile as _tf
+        import shutil as _sh
         srv_cls = socketserver.ThreadingTCPServer
-        st_reuse, val_reuse = serve._bind_or_reuse_panel(srv_cls, port)
-        check("目标端口已是本程序看板时返回 reuse 不顺延",
-              st_reuse == "reuse" and val_reuse == ("http://127.0.0.1:%d/" % port),
-              (st_reuse, val_reuse))
+        old_app_dir = serve.APP_DIR
+        empty_dir = _tf.mkdtemp(prefix="serve_empty_")
+        serve.APP_DIR = empty_dir
+        try:
+            st_reuse, val_reuse = serve._bind_or_reuse_panel(srv_cls, port)
+            if st_reuse == "bound":
+                val_reuse[0].server_close()
+            check("目标端口已是本程序看板时返回 reuse 不顺延",
+                  st_reuse == "reuse" and val_reuse == ("http://127.0.0.1:%d/" % port),
+                  (st_reuse, val_reuse))
+        finally:
+            serve.APP_DIR = old_app_dir
+            _sh.rmtree(empty_dir, ignore_errors=True)
 
         import socket as _sock
         foreign = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
