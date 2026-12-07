@@ -226,7 +226,11 @@ def main():
     with open(os.path.join(OUT_DIR, "tray_mac.png"), "wb") as f:
         f.write(render_app_icon(44, template=True))
 
-    print("[icons] 已生成全部双端图标 -> %s" % OUT_DIR)
+    msg = "[icons] 已生成全部双端图标 -> %s" % OUT_DIR
+    try:
+        print(msg)
+    except UnicodeEncodeError:
+        print("[icons] generated icons -> %s" % OUT_DIR.encode("ascii", "replace").decode("ascii"))
 
 
 if __name__ == "__main__":

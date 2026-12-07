@@ -3240,7 +3240,7 @@ def _run_driver_loop(target, panel_guard):
                         st = None
                     if st:
                         _LOOP["vid_ctx"] = None
-                    if st and (st.get("ended") or st.get("done")):
+                    if st and st.get("ended"):
                         ended = True
                     if st and not st.get("ended") and (st.get("d") or 0) > 0:
                         _LOOP["_video_busy_ts"] = time.time()
@@ -3923,11 +3923,18 @@ def _run_driver_loop(target, panel_guard):
                 elif time.time() - _lk["since"] > 25:
                     _tries = _lk.get("tries", 0)
                     _LOOP["_stall"] = {"since": time.time(), "tries": _tries + 1}
+                    _v_uid = str((st or {}).get("vid") or "").strip()
+                    _v_pick = (
+                        "var v=(%s?document.querySelector('[data-cx-vid=\"'+%s+'\"]'):null)"
+                        "||document.querySelector('video:not([data-cx-hold]),audio:not([data-cx-hold])')"
+                        "||document.querySelector('video,audio');"
+                        % (json.dumps(_v_uid), json.dumps(_v_uid))
+                    )
                     if _tries == 0:
                         log("[卡死] 25 秒没推进，重启播放管线")
                         emit("视频卡住 → 重启播放")
                         try:
-                            _eval_video(cdp, "var v=document.querySelector('video');"
+                            _eval_video(cdp, _v_pick +
                                              "if(v){try{v.pause();setTimeout(function(){v.play()},200)}catch(e){}}")
                         except Exception:
                             pass
@@ -3935,7 +3942,7 @@ def _run_driver_loop(target, panel_guard):
                         log("[卡死] 仍未推进，往前 seek 1 秒")
                         emit("视频卡住 → 微调进度")
                         try:
-                            _eval_video(cdp, "var v=document.querySelector('video');"
+                            _eval_video(cdp, _v_pick +
                                              "if(v){try{v.currentTime=v.currentTime+1;v.play()}catch(e){}}")
                         except Exception:
                             pass
@@ -3945,7 +3952,7 @@ def _run_driver_loop(target, panel_guard):
                         emit("⚠️ 视频一直不动：关掉刷课浏览器窗口重开")
                         push("视频一直不动",
                              "多半是刷课那个浏览器窗口卡了。关掉它（整个 Edge 窗口），"
-                             "重新双击「一键刷课」即可，进度不会丢。",
+                             "重新双击「开始刷课」即可，进度不会丢。",
                              level="alert")
                         log("[卡死] 两招都无效，判定浏览器媒体管线异常，已弹窗提醒重开窗口")
             else:
@@ -4149,13 +4156,13 @@ def _run_driver_loop(target, panel_guard):
                                 log("[完成] 本轮统计:", cnt)
                                 notify(_title(), "本轮结束:完成%d,失败%d,待人工%d" %
                                        (cnt["done"], cnt["failed"], cnt["manual"]))
-                            push("本轮刷完了",
-                                 "完成 %d 节，失败 %d 节，待人工处理 %d 节。" %
-                                 (cnt["done"], cnt["failed"], cnt["manual"]), level="info")
+                                push("本轮刷完了",
+                                     "完成 %d 节，失败 %d 节，待人工处理 %d 节。" %
+                                     (cnt["done"], cnt["failed"], cnt["manual"]), level="info")
                     elif elapsed > VERIFY_TIMEOUT:
                         _LOOP["verify"] = None
                         f = ver.get("name") or cur_name
-                        _LOOP.setdefault("failures", {})[f] = "等待平台确认超时"
+                        _mark_section_skipped(f, "等待平台确认超时")
                         emit("确认超时,标记失败")
                         log("[核验] 超时未确认,标记失败:", f)
                         notify(_title(), "任务确认超时:" + f)
@@ -4165,6 +4172,7 @@ def _run_driver_loop(target, panel_guard):
                             if coord and coord.get("x"):
                                 _click_coord(cdp, coord); emit("跳过失败任务")
                                 _mark_advance()
+                                schedule_rest("section")
                             else:
                                 _LOOP["finished_all"] = True
                         except Exception:
@@ -4326,8 +4334,9 @@ def _run_driver_loop(target, panel_guard):
                         rc = rr and rr.get("result", {}).get("value")
                         if rc and rc.get("x"):
                             log("resume: current section finished -> skip to next unfinished")
-                            click(cdp, rc["x"], rc["y"]); emit("跳过已刷完的小节")
+                            _click_coord(cdp, rc); emit("跳过已刷完的小节")
                             _mark_advance()
+                            schedule_rest("section")
                     except Exception:
                         pass
             write_status()
