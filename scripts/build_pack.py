@@ -69,7 +69,7 @@ else:
 PROG_EXTRA_ROOT_FILES = ["CHANGELOG.md"]
 PROG_FILES = [
     # 运行必需的 .py（driver.py 顶层 import 了 sysplat / netnotify / platforms）
-    "launcher.py", "driver.py", "serve.py", "sysplat.py", "cdp.py", "doctor.py",
+    "launcher.py", "driver.py", "driver_frames.py", "driver_risk.py", "driver_advance.py", "serve.py", "sysplat.py", "cdp.py", "doctor.py",
     "exit.py", "netnotify.py", "version.py", "cleanup.py", "browser_lease.py", "updater.py",
     "feedback.py", "tray.py",
     # 注入脚本与前端（样式和业务脚本拆在 程序/ui/，需一并打包）

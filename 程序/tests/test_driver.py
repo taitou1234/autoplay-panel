@@ -507,6 +507,168 @@ def main():
     mv5, _, _, _ = driver._decide_move_on("finish", False, [{"t": 182, "d": 182, "ended": True}], 1.0, True)
     check("单视频：播完就翻页（向后兼容）", mv5 is True)
 
+    # ---- 7) 目录/进度扫描降频 (_should_scan_catalog) ----
+    base_lp = {
+        "memory": {"current": "1.1 绪论", "current_done": False, "sections": []},
+        "course": {"pct": 10},
+        "course_name": "测试课程",
+        "resume_checked": True,
+        "play_state": "playing",
+        "verify": None,
+        "advance_need_play": False,
+        "advance_ts": 100.0,
+        "_catalog_scan_hash": "#/c/1",
+    }
+    st_mid = {"t": 100, "d": 600, "ended": False, "hash": "#/c/1"}
+    check("稳定播放 3 秒不扫描目录",
+          driver._should_scan_catalog(st_mid, 203.0, 200.0, 14.0, base_lp, True, False) is False)
+    check("稳定播放 10 秒不扫描目录",
+          driver._should_scan_catalog(st_mid, 210.0, 200.0, 14.0, base_lp, True, False) is False)
+    check("稳定播放满 14 秒触发目录扫描",
+          driver._should_scan_catalog(st_mid, 214.0, 200.0, 14.0, base_lp, True, False) is True)
+    check("临近完播 (>=85%) 即使只过 3 秒也立刻扫描",
+          driver._should_scan_catalog({"t": 520, "d": 600, "ended": False, "hash": "#/c/1"},
+                                      203.0, 200.0, 14.0, base_lp, True, False) is True)
+    check("剩余 <=25 秒即使只过 3 秒也立刻扫描",
+          driver._should_scan_catalog({"t": 580, "d": 600, "ended": False, "hash": "#/c/1"},
+                                      203.0, 200.0, 14.0, base_lp, True, False) is True)
+    check("处于核验中立刻扫描",
+          driver._should_scan_catalog(st_mid, 203.0, 200.0, 14.0,
+                                      dict(base_lp, verify={"name": "1.1"}), True, False) is True)
+    check("ended=True 立刻扫描",
+          driver._should_scan_catalog({"t": 600, "d": 600, "ended": True, "hash": "#/c/1"},
+                                      203.0, 200.0, 14.0, base_lp, True, False) is True)
+    check("暂停态立刻扫描",
+          driver._should_scan_catalog(st_mid, 203.0, 200.0, 14.0, base_lp, True, True) is True)
+    check("非 playing 状态立刻扫描",
+          driver._should_scan_catalog(st_mid, 203.0, 200.0, 14.0,
+                                      dict(base_lp, play_state="paused"), True, False) is True)
+    check("刚翻节 20 秒内立刻扫描",
+          driver._should_scan_catalog(st_mid, 203.0, 200.0, 14.0,
+                                      dict(base_lp, advance_ts=195.0), True, False) is True)
+    check("hash 变化立刻扫描",
+          driver._should_scan_catalog({"t": 100, "d": 600, "ended": False, "hash": "#/c/2"},
+                                      203.0, 200.0, 14.0, base_lp, True, False) is True)
+    check("memory 为空立刻扫描",
+          driver._should_scan_catalog(st_mid, 203.0, 200.0, 14.0,
+                                      dict(base_lp, memory=None), True, False) is True)
+
+    # ---- 8) 上下文变化才检查注入 (_ensure_injected) ----
+    class InjectFakeCDP(object):
+        def __init__(self):
+            self.evals = []
+            self.injected_cids = set()
+            self.fail_cids = set()
+
+        def call(self, method, params=None, timeout=25):
+            p = params or {}
+            expr = p.get("expression", "")
+            cid = p.get("contextId")
+            self.evals.append((cid, expr))
+            if cid in self.fail_cids:
+                raise RuntimeError("context destroyed")
+            if "?1:0" in expr:
+                g = expr.split("?")[0].strip()
+                return {"result": {"value": 1 if (cid, g) in self.injected_cids else 0}}
+            g = expr.split("=")[0].strip()
+            self.injected_cids.add((cid, g))
+            return {"result": {"value": True}}
+
+    icdp = InjectFakeCDP()
+    istate = {}
+    ctxs = {10: {}, 20: {}}
+    c1, i1 = driver._ensure_injected(icdp, ctxs, istate, "__TEST_G", "window.__TEST_G=1;")
+    check("首次注入检查默认+2个子上下文并完成注入", (c1, i1) == (3, 3), (c1, i1))
+    ev_before = len(icdp.evals)
+    c2, i2 = driver._ensure_injected(icdp, ctxs, istate, "__TEST_G", "window.__TEST_G=1;")
+    check("上下文未变时跳过全部注入检查",
+          (c2, i2) == (0, 0) and len(icdp.evals) == ev_before, (c2, i2))
+    ctxs[30] = {}
+    c3, i3 = driver._ensure_injected(icdp, ctxs, istate, "__TEST_G", "window.__TEST_G=1;")
+    check("新增上下文仅复核默认+检查新增子上下文", (c3, i3) == (2, 1), (c3, i3))
+    c4, i4 = driver._ensure_injected(icdp, ctxs, istate, "__OTHER_G", "window.__OTHER_G=1;")
+    check("guard 变更触发全量重检", (c4, i4) == (4, 4), (c4, i4))
+    icdp.fail_cids.add(40)
+    ctxs[40] = {}
+    for _ in range(3):
+        driver._ensure_injected(icdp, ctxs, istate, "__OTHER_G", "window.__OTHER_G=1;")
+    ev_fail = len(icdp.evals)
+    c5, _ = driver._ensure_injected(icdp, ctxs, istate, "__OTHER_G", "window.__OTHER_G=1;")
+    check("坏上下文连续失败 3 次后不再每轮空转",
+          c5 == 0 and len(icdp.evals) == ev_fail, (c5, len(icdp.evals) - ev_fail))
+
+    # ---- 9) 写盘节流 (write_progress 与 write_status) ----
+    real_mem_path = driver.MEMORY_PATH
+    try:
+        driver.MEMORY_PATH = os.path.join(tmp, "progress_throttle.json")
+        driver._LOOP.pop("_progress_sig", None)
+        prog_mem = {"current": "1.1 绪论", "current_done": False, "sections": [{"n": "1.1 绪论", "done": False}]}
+        w1 = driver.write_progress(prog_mem)
+        pm1 = os.stat(driver.MEMORY_PATH).st_mtime_ns
+        time.sleep(0.02)
+        w2 = driver.write_progress(prog_mem)
+        pm2 = os.stat(driver.MEMORY_PATH).st_mtime_ns
+        check("write_progress 同内容跳过写盘", w1 is True and w2 is False and pm1 == pm2, (w1, w2))
+        prog_mem2 = {"current": "1.2 第二节", "current_done": False, "sections": [{"n": "1.2 第二节", "done": False}]}
+        w3 = driver.write_progress(prog_mem2)
+        pm3 = os.stat(driver.MEMORY_PATH).st_mtime_ns
+        check("write_progress 内容变化立刻写盘", w3 is True and pm3 != pm2, w3)
+        os.remove(driver.MEMORY_PATH)
+        w4 = driver.write_progress(prog_mem2)
+        check("write_progress 文件被删后重新写盘", w4 is True and os.path.isfile(driver.MEMORY_PATH), w4)
+    finally:
+        driver.MEMORY_PATH = real_mem_path
+
+    driver.STATUS_PATH = os.path.join(tmp, "status_throttle.json")
+    driver._LOOP.pop("_status_sig", None)
+    driver._LOOP.pop("_status_write_ts", None)
+    driver._LOOP["running"] = True
+    driver._LOOP["video"] = {"exists": True, "t": 10, "d": 100, "ended": False}
+    s1 = driver.write_status()
+    sm1 = os.stat(driver.STATUS_PATH).st_mtime_ns
+    time.sleep(0.02)
+    s2 = driver.write_status()
+    sm2 = os.stat(driver.STATUS_PATH).st_mtime_ns
+    check("write_status 同内容且未到心跳阈值跳过写盘", s1 is True and s2 is False and sm1 == sm2, (s1, s2))
+    driver._LOOP["video"] = {"exists": True, "t": 13, "d": 100, "ended": False}
+    s3 = driver.write_status()
+    sm3 = os.stat(driver.STATUS_PATH).st_mtime_ns
+    check("write_status video.t 变化立刻写盘", s3 is True and sm3 != sm2, s3)
+    driver._LOOP["_status_write_ts"] = time.time() - (driver.STATUS_HEARTBEAT_SEC + 1.0)
+    s4 = driver.write_status()
+    check("write_status 超过 9 秒心跳即使同内容也写盘保活", s4 is True, s4)
+    s5 = driver.write_status({"connected": False})
+    check("write_status 传 extra 时强制写盘", s5 is True, s5)
+    driver._LOOP["running"] = False
+    s6 = driver.write_status()
+    check("write_status running=False 时强制写盘", s6 is True, s6)
+
+    # ---- 10) 拆分后的三个小模块 (driver_frames / driver_risk / driver_advance) ----
+    import driver_frames
+    import driver_risk
+    import driver_advance
+
+    check("driver_frames.pick_cand 与 driver._pick_cand 一致",
+          driver_frames.pick_cand([a, b], 22) == driver._pick_cand([a, b], 22))
+    check("driver_frames.media_hold_js 与 driver._media_hold_js 一致",
+          driver_frames.media_hold_js("v1") == driver._media_hold_js("v1"))
+
+    risk_tmp = os.path.join(tmp, "risk.json")
+    rcache = {"key": None, "data": {"records": []}}
+    driver_risk.risk_note_open(risk_tmp, rcache, driver.sysplat.replace_retry, "9010", "chaoxing", 1.5, 3)
+    driver_risk.risk_note_close(risk_tmp, rcache, driver.sysplat.replace_retry)
+    rsum = driver_risk.risk_summary(risk_tmp, rcache)
+    check("driver_risk 记账与统计正常",
+          rsum.get("total") == 1 and os.path.isfile(risk_tmp)
+          and rsum["records"][0].get("handling_min") is not None, rsum)
+
+    adv_loop = {}
+    driver_advance.mark_section_skipped(adv_loop, "3.2 坏节", "测试跳过")
+    names = driver_advance.skip_names(adv_loop)
+    expr = driver_advance.next_expr("return 1;", adv_loop)
+    check("driver_advance 跳过名单与 next_expr 正常",
+          names == ["3.2 坏节"] and "__cxSkipNames" in expr and "3.2 坏节" in expr, expr)
+
     import shutil
     shutil.rmtree(tmp, ignore_errors=True)
 

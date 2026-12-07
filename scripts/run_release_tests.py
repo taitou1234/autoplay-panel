@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""发版前自动测试门禁：语法检查 + 版本号一致性校验 + 核心离线单元测试。
+
+用法：
+    python3 scripts/run_release_tests.py
+"""
+import os
+import py_compile
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROG_DIR = os.path.join(ROOT, "程序")
+SCRIPTS_DIR = os.path.join(ROOT, "scripts")
+SKIP_DIRS = {"build", "dist", "__pycache__", "multi-data", "multi-profile"}
+
+CORE_TESTS = [
+    "程序/tests/test_updater.py",
+    "程序/tests/test_feedback.py",
+    "程序/tests/test_driver.py",
+    "程序/tests/test_launcher.py",
+    "程序/tests/test_serve.py",
+    "程序/tests/test_exit.py",
+    "程序/tests/test_sysplat.py",
+    "程序/tests/test_cleanup.py",
+    "程序/tests/test_browser_lease.py",
+    "程序/tests/test_frontend_static.py",
+]
+
+
+def check_syntax():
+    """遍历 程序/ 与 scripts/ 下所有 .py 文件并做语法预编译校验。"""
+    files = []
+    for base in (PROG_DIR, SCRIPTS_DIR):
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+            for fn in sorted(filenames):
+                if fn.endswith(".py"):
+                    files.append(os.path.join(dirpath, fn))
+
+    errors = []
+    for path in files:
+        try:
+            py_compile.compile(path, doraise=True)
+        except Exception as exc:
+            rel = os.path.relpath(path, ROOT)
+            errors.append((rel, str(exc)))
+
+    if errors:
+        print("FAIL  [语法检查] 发现 %d 个文件存在语法问题:" % len(errors))
+        for rel, msg in errors:
+            print("  - %s: %s" % (rel, msg))
+        return False
+
+    print("PASS  [语法检查] 共校验 %d 个 Python 文件，全部通过" % len(files))
+    return True
+
+
+def check_version():
+    """校验 VERSION 文件、程序/version.py 与 GITHUB_REF tag 是否一致。"""
+    ver_file = os.path.join(ROOT, "VERSION")
+    try:
+        with open(ver_file, "r", encoding="utf-8") as fh:
+            file_ver = fh.read().strip()
+    except Exception as exc:
+        print("FAIL  [版本校验] 无法读取 VERSION 文件: %s" % exc)
+        return False
+
+    if PROG_DIR not in sys.path:
+        sys.path.insert(0, PROG_DIR)
+    try:
+        import version as ver_mod
+        py_ver = str(getattr(ver_mod, "VERSION", "") or "").strip()
+    except Exception as exc:
+        print("FAIL  [版本校验] 无法导入 程序/version.py: %s" % exc)
+        return False
+
+    if not file_ver or file_ver != py_ver:
+        print("FAIL  [版本校验] VERSION(%r) 与 程序/version.py(%r) 不一致" % (file_ver, py_ver))
+        return False
+
+    ref = os.environ.get("GITHUB_REF", "").strip()
+    if ref.startswith("refs/tags/v"):
+        tag_ver = ref[len("refs/tags/v"):]
+        if tag_ver != file_ver:
+            print("FAIL  [版本校验] Git Tag 版本(%r) 与 VERSION(%r) 不一致" % (tag_ver, file_ver))
+            return False
+        print("PASS  [版本校验] VERSION == version.py == tag (%s)" % file_ver)
+    else:
+        print("PASS  [版本校验] VERSION == version.py (%s)" % file_ver)
+    return True
+
+
+def run_unit_tests():
+    """按顺序执行核心离线单元测试，任一失败即打印完整日志并标失败。"""
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+
+    passed = 0
+    failed = []
+    for rel in CORE_TESTS:
+        script_path = os.path.join(ROOT, rel)
+        if not os.path.isfile(script_path):
+            print("FAIL  [%s] 测试文件不存在" % rel)
+            failed.append(rel)
+            continue
+
+        t0 = time.monotonic()
+        try:
+            proc = subprocess.run(
+                [sys.executable, script_path],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+            )
+            dt = time.monotonic() - t0
+            lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+            tail = lines[-1] if lines else "(无标准输出)"
+            if proc.returncode == 0:
+                passed += 1
+                print("PASS  [%.2fs] %s  | %s" % (dt, rel, tail))
+            else:
+                failed.append(rel)
+                print("FAIL  [%.2fs] %s (rc=%d)" % (dt, rel, proc.returncode))
+                if proc.stdout:
+                    print("--- stdout (%s) ---\n%s" % (rel, proc.stdout.rstrip()))
+                if proc.stderr:
+                    print("--- stderr (%s) ---\n%s" % (rel, proc.stderr.rstrip()))
+        except subprocess.TimeoutExpired as exc:
+            dt = time.monotonic() - t0
+            failed.append(rel)
+            print("FAIL  [%.2fs] %s 超时 (>120s)" % (dt, rel))
+            if exc.stdout:
+                print("--- stdout (%s) ---\n%s" % (rel, str(exc.stdout).rstrip()))
+            if exc.stderr:
+                print("--- stderr (%s) ---\n%s" % (rel, str(exc.stderr).rstrip()))
+
+    print("\n测试汇总：通过 %d / %d，失败 %d" % (passed, len(CORE_TESTS), len(failed)))
+    if failed:
+        print("失败列表：%s" % ", ".join(failed))
+        return False
+    return True
+
+
+def main():
+    ok_syntax = check_syntax()
+    ok_ver = check_version()
+    ok_tests = run_unit_tests()
+    if ok_syntax and ok_ver and ok_tests:
+        print("GATE PASS：所有发版前检查均已通过")
+        return 0
+    print("GATE FAIL：发版前检查未通过，已阻断打包")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

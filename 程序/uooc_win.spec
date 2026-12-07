@@ -30,7 +30,7 @@ a = Analysis(
         ('ui', 'ui'),
     ],
     hiddenimports=[
-        'driver', 'serve', 'sysplat', 'cdp', 'cleanup', 'browser_lease', 'updater', 'feedback',
+        'driver', 'driver_frames', 'driver_risk', 'driver_advance', 'serve', 'sysplat', 'cdp', 'cleanup', 'browser_lease', 'updater', 'feedback',
         'netnotify', 'version', 'exit', 'doctor', 'multi', 'tray',
         'discuss', 'discuss_cycle', 'discuss_targeted',
         'grades', 'grades_stat', 'hw', 'academic', 'mailparse', 'platform_info',

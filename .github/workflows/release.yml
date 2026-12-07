@@ -9,7 +9,21 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run release test gate
+        run: python3 scripts/run_release_tests.py
+
   build-windows:
+    needs: [test]
     runs-on: windows-latest
     env:
       PYTHONUTF8: "1"
@@ -33,6 +47,7 @@ jobs:
           path: 挂机助手-*-win-x64.zip
 
   build-macos:
+    needs: [test]
     strategy:
       fail-fast: false
       matrix:
