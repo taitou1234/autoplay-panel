@@ -16,13 +16,17 @@
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import platform
 import re
+import socket
 import ssl
 import sys
+import threading
 import time
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -41,6 +45,16 @@ CONF_PATH = os.path.join(sysplat.app_dir(), "feedback.json")
 CATEGORIES = ("刷课异常", "讨论问题", "答题问题", "作业成绩", "建议反馈")
 WEBHOOK_TYPES = ("auto", "feishu", "feishu_bitable", "wecom", "dingtalk", "generic")
 DEFAULT_TIMEOUT = 10
+SEND_COOLDOWN_SEC = 10.0
+SEND_HOURLY_LIMIT = 20
+_SEND_LOCK = threading.Lock()
+_SEND_TIMES = []
+
+
+def reset_rate_limit():
+    """清空内存发送频率记录（用于单元测试）。"""
+    with _SEND_LOCK:
+        _SEND_TIMES.clear()
 
 
 # ---------- 敏感信息脱敏 ----------
@@ -65,12 +79,14 @@ _SECRET_RULES = (
     # Server酱 SendKey (SCTxxxx / sctp123txxx)
     (re.compile(r"\bSCT[a-zA-Z0-9]{8,}\b"), "[已脱敏SendKey]"),
     (re.compile(r"\bsctp\d+t[a-zA-Z0-9]{6,}\b", re.I), "[已脱敏SendKey]"),
-    # 本机用户家目录里的用户名（macOS / Linux / Windows）
+    # JWT 令牌（三段 base64url）
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "[已脱敏JWT]"),
+    # 本机用户家目录里的用户名（macOS / Linux / Windows 反斜杠与正斜杠）
     (re.compile(r"/Users/[^/\s\"']+"), "/Users/[用户]"),
     (re.compile(r"/home/[^/\s\"']+"), "/home/[用户]"),
-    (re.compile(r"(?i)([A-Z]:\\Users\\)[^\\\s\"']+"), r"\1[用户]"),
+    (re.compile(r"(?i)([A-Z]:[/\\]Users[/\\])[^/\\\s\"']+"), r"\1[用户]"),
     # URL query 里的敏感参数
-    (re.compile(r"(?i)([?&](?:key|token|secret|password|pwd|access_token|sendkey|pushkey|enc|cookie)=)[^&\s\"']+"), r"\1[已脱敏]"),
+    (re.compile(r"(?i)([?&](?:key|token|secret|password|pwd|access_token|sendkey|pushkey|enc|cookie|sign|signature|auth|session)=)[^&\s\"']+"), r"\1[已脱敏]"),
 )
 
 
@@ -140,20 +156,126 @@ def load_conf():
     return d
 
 
-def save_conf(webhook="", webhook_type="auto", sign_secret=""):
-    """原子保存反馈 Webhook 配置到用户数据目录 feedback.json。"""
-    webhook = str(webhook or "").strip()
-    if webhook and not webhook.startswith(("http://", "https://")):
-        return False, {"msg": "Webhook 地址必须以 http:// 或 https:// 开头"}
+def _is_public_ip(ip_str):
+    """判断单个 IP 是否为合法公网地址（自动解包 IPv4-mapped IPv6 如 ::ffff:127.0.0.1）。"""
+    try:
+        addr = ipaddress.ip_address(str(ip_str).split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if (addr.is_private or addr.is_loopback or addr.is_link_local
+            or addr.is_multicast or addr.is_reserved or addr.is_unspecified):
+        return False
+    return bool(addr.is_global)
+
+
+def validate_webhook_url(url, resolve_dns=False):
+    """严格校验 Webhook URL，防止 SSRF 访问本机、内网或保留地址。"""
+    u = str(url or "").strip()
+    if not u:
+        return False, "Webhook 地址不能为空"
+    try:
+        parsed = urllib.parse.urlparse(u)
+    except Exception:
+        return False, "Webhook 地址格式无效"
+    if parsed.scheme not in ("http", "https"):
+        return False, "Webhook 地址必须以 http:// 或 https:// 开头"
+    if parsed.username or parsed.password:
+        return False, "Webhook 地址不允许包含账号或密码凭据"
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return False, "Webhook 地址缺少有效域名"
+    try:
+        port = parsed.port
+    except ValueError:
+        return False, "Webhook 端口号无效"
+    if port is not None and not (1 <= port <= 65535):
+        return False, "Webhook 端口号超出合法范围"
+
+    if host in ("localhost", "localhost.localdomain") or host.endswith((".localhost", ".local", ".internal")):
+        return False, "出于安全保护，禁止向本机或内网域名发送反馈"
+
+    # 若 host 本身就是字面量 IP，直接拦截一切非公网地址
+    try:
+        ipaddress.ip_address(host.split("%", 1)[0])
+        if not _is_public_ip(host):
+            return False, "出于安全保护，禁止向本机或内网 IP 发送反馈"
+        return True, ""
+    except ValueError:
+        pass
+
+    if resolve_dns:
+        try:
+            infos = socket.getaddrinfo(host, port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        except Exception as e:
+            return False, "Webhook 域名解析失败: %s" % sanitize_text(str(e))[:80]
+        if not infos:
+            return False, "Webhook 域名未解析到有效 IP"
+        for info in infos:
+            ip_val = info[4][0]
+            if not _is_public_ip(ip_val):
+                return False, "出于安全保护，禁止向解析为内网或本机 IP 的地址发送反馈"
+    return True, ""
+
+
+def _read_local_conf_file():
+    """仅读取本地 feedback.json（不含环境变量覆盖），用于增量保存时保留未修改的密钥。"""
+    d = {"webhook": "", "webhook_type": "auto", "sign_secret": "", "updated": ""}
+    path = _conf_path()
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh) or {}
+        if isinstance(raw, dict):
+            if isinstance(raw.get("webhook"), str):
+                d["webhook"] = raw["webhook"].strip()
+            if raw.get("webhook_type") in WEBHOOK_TYPES:
+                d["webhook_type"] = raw["webhook_type"]
+            if isinstance(raw.get("sign_secret"), str):
+                d["sign_secret"] = raw["sign_secret"].strip()
+            if isinstance(raw.get("updated"), str):
+                d["updated"] = raw["updated"].strip()
+    except Exception:
+        pass
+    return d
+
+
+def save_conf(webhook="", webhook_type="auto", sign_secret="", clear_webhook=False, clear_secret=False):
+    """原子保存反馈 Webhook 配置到用户数据目录 feedback.json。
+
+    安全与防误清空约定：
+      - webhook 留空且 clear_webhook=False 时，保留原已保存的 webhook；
+      - sign_secret 留空且 clear_secret=False 时，保留原已保存的签名密钥；
+      - 写盘后在 Unix 系统设为 0600（仅当前用户可读）。
+    """
+    prev = _read_local_conf_file()
+    raw_hook = str(webhook or "").strip()
+    if clear_webhook:
+        final_hook = ""
+    elif raw_hook:
+        ok_u, err_u = validate_webhook_url(raw_hook, resolve_dns=False)
+        if not ok_u:
+            return False, {"msg": err_u}
+        final_hook = raw_hook
+    else:
+        final_hook = prev.get("webhook", "")
+
     wtype = str(webhook_type or "auto").strip().lower()
     if wtype not in WEBHOOK_TYPES:
         wtype = "auto"
-    sign_secret = str(sign_secret or "").strip()
+
+    raw_sec = str(sign_secret or "").strip()
+    if clear_secret or (clear_webhook and not raw_sec):
+        final_sec = ""
+    elif raw_sec:
+        final_sec = raw_sec
+    else:
+        final_sec = prev.get("sign_secret", "")
 
     data = {
-        "webhook": webhook,
+        "webhook": final_hook,
         "webhook_type": wtype,
-        "sign_secret": sign_secret,
+        "sign_secret": final_sec,
         "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     path = _conf_path()
@@ -162,6 +284,11 @@ def save_conf(webhook="", webhook_type="auto", sign_secret=""):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)
+        if not sysplat.IS_WIN:
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
         sysplat.replace_retry(tmp, path)
         return True, data
     except Exception as e:
@@ -173,14 +300,14 @@ def save_conf(webhook="", webhook_type="auto", sign_secret=""):
 
 
 def public_conf():
-    """给前端展示用的配置摘要（不暴露环境变量中的私密地址原文）。"""
+    """给前端展示用的配置摘要（绝不向 GET 接口回显明文 Webhook 或签名密钥）。"""
     c = load_conf()
     hook = c.get("webhook") or ""
     from_env = bool(c.get("from_env"))
     return {
         "configured": bool(hook),
         "from_env": from_env,
-        "webhook": "" if from_env else hook,
+        "webhook": "",
         "webhook_masked": mask_webhook(hook),
         "webhook_type": c.get("webhook_type") or "auto",
         "detected_type": detect_webhook_type(hook, c.get("webhook_type") or "auto"),
@@ -367,7 +494,7 @@ def format_feedback_text(category, description, contact="", summary_text=""):
     if cat not in CATEGORIES:
         cat = "建议反馈"
     desc = sanitize_text(str(description or "").strip())
-    cont = str(contact or "").strip()[:100]
+    cont = sanitize_text(str(contact or "").strip())[:100]
     parts = [
         "【挂机助手 · 用户反馈】",
         "问题类型：%s" % cat,
@@ -392,13 +519,25 @@ def _feishu_sign(timestamp_str, secret):
     return base64.b64encode(hmac_code).decode("utf-8")
 
 
+def _dingtalk_signed_url(url, secret):
+    """按钉钉自定义机器人规范在 URL query 上附加 timestamp 与 sign。"""
+    if not secret:
+        return url
+    ts = str(int(time.time() * 1000))
+    string_to_sign = "%s\n%s" % (ts, secret)
+    hmac_code = hmac.new(secret.encode("utf-8"), string_to_sign.encode("utf-8"), digestmod=hashlib.sha256).digest()
+    sign = urllib.parse.quote_plus(base64.b64encode(hmac_code).decode("utf-8"))
+    sep = "&" if "?" in url else "?"
+    return "%s%stimestamp=%s&sign=%s" % (url, sep, ts, sign)
+
+
 def build_payload(webhook_type, category, description, contact="", summary=None, full_text="", sign_secret=""):
     """按不同 Webhook 类型构造请求体 dict。"""
     summary = summary or {}
     now_str = time.strftime("%Y-%m-%d %H:%M:%S")
     cat = str(category or "建议反馈").strip()
     desc = sanitize_text(str(description or "").strip())
-    cont = str(contact or "").strip()[:100]
+    cont = sanitize_text(str(contact or "").strip())[:100]
     body_text = full_text or format_feedback_text(cat, desc, cont, summary.get("text", ""))
 
     if webhook_type == "feishu":
@@ -481,7 +620,16 @@ def _ssl_context():
     return ctx
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """禁止跟随 3xx 重定向，防止通过 302 跳转绕过 SSRF 校验访问内网。"""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "出于安全保护，拒绝 Webhook 重定向（HTTP %s）" % code, headers, fp)
+
+
 def _http_post_json(url, payload, timeout=DEFAULT_TIMEOUT):
+    ok_u, err_u = validate_webhook_url(url, resolve_dns=True)
+    if not ok_u:
+        raise ValueError(err_u)
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -492,7 +640,11 @@ def _http_post_json(url, payload, timeout=DEFAULT_TIMEOUT):
             "User-Agent": "autoplay-panel/%s" % CURRENT_VERSION,
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
+    opener = urllib.request.build_opener(
+        _NoRedirectHandler(),
+        urllib.request.HTTPSHandler(context=_ssl_context()),
+    )
+    with opener.open(req, timeout=timeout) as resp:
         raw = resp.read(4096).decode("utf-8", "replace")
         return resp.status, raw
 
@@ -522,9 +674,26 @@ def _check_provider_resp(webhook_type, status, raw):
     return True, ""
 
 
+def _check_rate_limit():
+    """检查发送冷却与小时配额；允许发送时返回 (True, '')，否则返回 (False, 原因)。"""
+    now = time.monotonic()
+    with _SEND_LOCK:
+        cutoff = now - 3600.0
+        while _SEND_TIMES and _SEND_TIMES[0] < cutoff:
+            _SEND_TIMES.pop(0)
+        if _SEND_TIMES and (now - _SEND_TIMES[-1]) < SEND_COOLDOWN_SEC:
+            wait = int(SEND_COOLDOWN_SEC - (now - _SEND_TIMES[-1]) + 0.99)
+            return False, "发送太频繁，请 %d 秒后再试" % max(1, wait)
+        if len(_SEND_TIMES) >= SEND_HOURLY_LIMIT:
+            return False, "本小时发送次数已达上限（%d 次），请稍后再试或直接复制摘要发送" % SEND_HOURLY_LIMIT
+        _SEND_TIMES.append(now)
+    return True, ""
+
+
 def send_feedback(category, description, contact="", attach_summary=True, board="",
                   client_errors=None, webhook_override="", webhook_type_override="",
-                  sign_secret_override="", timeout=DEFAULT_TIMEOUT, poster=None, app_dir=None):
+                  sign_secret_override="", timeout=DEFAULT_TIMEOUT, poster=None, app_dir=None,
+                  bypass_rate_limit=False):
     """发送用户反馈到 Webhook，始终返回结构化 dict，不抛未捕获异常。"""
     cat = str(category or "").strip()
     if cat not in CATEGORIES:
@@ -545,8 +714,12 @@ def send_feedback(category, description, contact="", attach_summary=True, board=
     full_text = format_feedback_text(cat, desc, contact, summary.get("text", "") if attach_summary else "")
 
     conf = load_conf()
-    hook = str(webhook_override or "").strip() or (conf.get("webhook") or "")
-    wtype_hint = str(webhook_type_override or "").strip() or (conf.get("webhook_type") or "auto")
+    override_hook = str(webhook_override or "").strip()
+    hook = override_hook or (conf.get("webhook") or "")
+    if override_hook:
+        wtype_hint = str(webhook_type_override or "").strip() or "auto"
+    else:
+        wtype_hint = str(webhook_type_override or "").strip() or (conf.get("webhook_type") or "auto")
     secret = str(sign_secret_override or "").strip() or (conf.get("sign_secret") or "")
 
     if not hook:
@@ -556,14 +729,26 @@ def send_feedback(category, description, contact="", attach_summary=True, board=
             "msg": "还没有配置接收 Webhook，请点下方「一键复制摘要」或「导出诊断包 .txt」直接发给开发者，或在下方填入 Webhook 地址。",
             "fallback_text": full_text,
         }
-    if not hook.startswith(("http://", "https://")):
+    ok_u, err_u = validate_webhook_url(hook, resolve_dns=False)
+    if not ok_u:
         return {
             "ok": False,
-            "msg": "Webhook 地址格式不对（需以 http:// 或 https:// 开头）",
+            "msg": err_u,
             "fallback_text": full_text,
         }
 
+    if not bypass_rate_limit:
+        ok_rl, err_rl = _check_rate_limit()
+        if not ok_rl:
+            return {
+                "ok": False,
+                "rate_limited": True,
+                "msg": err_rl,
+                "fallback_text": full_text,
+            }
+
     wtype = detect_webhook_type(hook, wtype_hint)
+    target_url = _dingtalk_signed_url(hook, secret) if wtype == "dingtalk" else hook
     payload = build_payload(
         webhook_type=wtype,
         category=cat,
@@ -575,7 +760,7 @@ def send_feedback(category, description, contact="", attach_summary=True, board=
     )
     fn = poster or _http_post_json
     try:
-        status, raw = fn(hook, payload, timeout=timeout)
+        status, raw = fn(target_url, payload, timeout=timeout)
         ok, err_msg = _check_provider_resp(wtype, int(status), raw)
         if not ok:
             return {

@@ -112,9 +112,42 @@ def main():
         ok_s, _ = feedback.save_conf(webhook=feishu_url, webhook_type="auto", sign_secret="sec123")
         check("保存本地配置成功", ok_s)
         pc = feedback.public_conf()
-        check("public_conf 识别为已配置且带签名", pc["configured"] and pc["has_secret"] and not pc["from_env"])
+        check("public_conf 识别为已配置且带签名且不回显明文",
+              pc["configured"] and pc["has_secret"] and not pc["from_env"] and pc["webhook"] == "")
 
-        # 5. Mock 发送：飞书机器人（带签名）/ 飞书多维表格 / 企业微信 / 业务失败 / 网络失败
+        # 4.1 增量保存留空不误清空原 Webhook 与签名密钥
+        ok_s2, _ = feedback.save_conf(webhook="", webhook_type="feishu", sign_secret="")
+        conf_after = feedback.load_conf()
+        check("留空保存不会清空原 Webhook 与签名密钥",
+              ok_s2 and conf_after["webhook"] == feishu_url and conf_after["sign_secret"] == "sec123"
+              and conf_after["webhook_type"] == "feishu")
+        if not os.name == "nt":
+            st_mode = os.stat(os.path.join(tmp, "feedback.json")).st_mode & 0o777
+            check("feedback.json 权限为仅当前用户可读(0600)", st_mode == 0o600, oct(st_mode))
+
+        # 4.2 SSRF 防护：拦截本机、局域网、IPv6 映射地址及带凭据 URL
+        for bad_u in (
+            "http://127.0.0.1:9222/json",
+            "http://localhost:8787/control",
+            "http://192.168.1.1/hook",
+            "http://10.0.0.5/hook",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]:8787/hook",
+            "http://[::ffff:127.0.0.1]:9222/hook",
+            "https://user:pass@open.feishu.cn/open-apis/bot/v2/hook/abc",
+        ):
+            ok_bad, _ = feedback.save_conf(webhook=bad_u)
+            check("SSRF 拦截非法 Webhook: %s" % bad_u, not ok_bad)
+
+        # 4.3 补充脱敏：Windows 正斜杠路径与 JWT 令牌
+        extra_clean = feedback.sanitize_text(
+            "path=C:/Users/ZhangSan/Desktop/a.txt jwt=eyJhbGciOiJIUzI1NiJ9.eyJ1aWQiOiIxMjM0NTYifQ.sig123456789"
+        )
+        check("Windows 正斜杠用户路径已脱敏", "ZhangSan" not in extra_clean, extra_clean)
+        check("JWT 令牌已脱敏", "eyJhbGciOiJIUzI1NiJ9" not in extra_clean, extra_clean)
+
+        # 5. Mock 发送：飞书机器人（带签名）/ 飞书多维表格 / 企业微信 / 钉钉加签 / 频率限制 / 业务失败
+        feedback.reset_rate_limit()
         sent = []
 
         def mock_post_ok(url, payload, timeout=10):
@@ -133,12 +166,22 @@ def main():
         check("飞书请求体包含 msg_type 与签名 sign",
               sent[-1][1].get("msg_type") == "text" and bool(sent[-1][1].get("sign")))
 
+        # 5.1 冷却期内连点必须被限流拦截
+        r_rl = feedback.send_feedback(
+            category="刷课异常",
+            description="紧接着再发一条",
+            poster=mock_post_ok,
+            app_dir=tmp,
+        )
+        check("冷却期内连点触发限流保护", (not r_rl["ok"]) and bool(r_rl.get("rate_limited")), r_rl)
+
         r_bt = feedback.send_feedback(
             category="建议反馈",
             description="希望能导出 CSV",
             webhook_override=bitable_url,
             poster=mock_post_ok,
             app_dir=tmp,
+            bypass_rate_limit=True,
         )
         check("飞书多维表格 mock 直推成功",
               r_bt["ok"] and r_bt.get("webhook_type") == "feishu_bitable" and sent[-1][1].get("category") == "建议反馈")
@@ -153,9 +196,24 @@ def main():
             webhook_override=wecom_url,
             poster=mock_post_wecom_ok,
             app_dir=tmp,
+            bypass_rate_limit=True,
         )
         check("企业微信 mock 直推成功",
               r_wc["ok"] and r_wc.get("webhook_type") == "wecom" and sent[-1][1].get("msgtype") == "markdown")
+
+        # 5.2 钉钉机器人加签（URL 自动附加 timestamp 与 sign）
+        ding_url = "https://oapi.dingtalk.com/robot/send?access_token=test-ding-tok"
+        r_ding = feedback.send_feedback(
+            category="建议反馈",
+            description="钉钉加签测试",
+            webhook_override=ding_url,
+            sign_secret_override="SEC_ding_secret_123",
+            poster=mock_post_wecom_ok,
+            app_dir=tmp,
+            bypass_rate_limit=True,
+        )
+        check("钉钉机器人加签 URL 含 timestamp 与 sign",
+              r_ding["ok"] and "timestamp=" in sent[-1][0] and "sign=" in sent[-1][0], sent[-1][0])
 
         def mock_post_biz_err(url, payload, timeout=10):
             return 200, json.dumps({"code": 19021, "msg": "sign match fail"})
@@ -165,6 +223,7 @@ def main():
             description="测试签名错误",
             poster=mock_post_biz_err,
             app_dir=tmp,
+            bypass_rate_limit=True,
         )
         check("飞书业务码非 0 正确识别为失败并给兜底",
               (not r_berr["ok"]) and "19021" in r_berr["msg"] and bool(r_berr.get("fallback_text")))
@@ -190,14 +249,25 @@ def main():
 
             req_prev = urllib.request.Request(
                 base + "/feedback/preview",
-                data=json.dumps({"board": "quiz", "client_errors": ["err cookie=abc"]}).encode("utf-8"),
+                data=json.dumps({
+                    "board": "quiz",
+                    "category": "刷课异常",
+                    "description": "报错 path=C:/Users/Alice/x.py Cookie: secret999",
+                    "contact": "token=abc123",
+                    "attach_summary": True,
+                    "client_errors": ["err cookie=abc"],
+                }).encode("utf-8"),
                 method="POST",
                 headers={"Content-Type": "application/json", "Origin": base},
             )
             with urllib.request.urlopen(req_prev, timeout=3) as resp:
                 j_prev = json.loads(resp.read().decode("utf-8"))
-            check("POST /feedback/preview 返回脱敏摘要",
-                  j_prev.get("ok") is True and j_prev.get("board") == "quiz" and "cookie=abc" not in j_prev.get("text", ""))
+            check("POST /feedback/preview 返回脱敏摘要与脱敏 full_text",
+                  j_prev.get("ok") is True and j_prev.get("board") == "quiz"
+                  and "cookie=abc" not in j_prev.get("text", "")
+                  and "secret999" not in j_prev.get("full_text", "")
+                  and "Alice" not in j_prev.get("full_text", "")
+                  and "abc123" not in j_prev.get("full_text", ""))
 
             # 跨站 POST 必须被 403 拒绝
             req_csrf = urllib.request.Request(

@@ -2719,6 +2719,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     webhook=body.get("webhook", ""),
                     webhook_type=body.get("webhook_type", "auto"),
                     sign_secret=body.get("sign_secret", ""),
+                    clear_webhook=bool(body.get("clear_webhook", False)),
+                    clear_secret=bool(body.get("clear_secret", False)),
                 )
                 return self._json({
                     "ok": ok,
@@ -2735,11 +2737,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": "请求体不是合法 JSON: %s" % e}, 400)
             try:
                 import feedback
+                include_logs = bool(body.get("include_logs", True))
                 res = feedback.collect_summary(
                     board=body.get("board", ""),
                     client_errors=body.get("client_errors"),
-                    include_logs=bool(body.get("include_logs", True)),
+                    include_logs=include_logs,
                 )
+                if "description" in body or "category" in body or "contact" in body:
+                    attach = bool(body.get("attach_summary", True))
+                    res["full_text"] = feedback.format_feedback_text(
+                        body.get("category", "建议反馈"),
+                        body.get("description", ""),
+                        body.get("contact", ""),
+                        res.get("text", "") if attach else "",
+                    )
                 return self._json({"ok": True, **res})
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]}, 500)

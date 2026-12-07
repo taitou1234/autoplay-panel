@@ -2484,7 +2484,7 @@ function fbCollectClientErrors(){
 function fbRenderConf(c){
   FB_CONF = c || {};
   const bdg = $('#fbHookBadge'), hint = $('#fbHookHint'), sub = $('#fbSub'),
-        wh = $('#fbWebhook'), wt = $('#fbWebhookType'), st = $('#fbState');
+        wh = $('#fbWebhook'), wt = $('#fbWebhookType'), sec = $('#fbSecret'), st = $('#fbState');
   const configured = !!FB_CONF.configured;
   const typeNames = {feishu:'飞书机器人', feishu_bitable:'飞书多维表格', wecom:'企业微信', dingtalk:'钉钉机器人', generic:'通用 JSON'};
   const tLabel = typeNames[FB_CONF.detected_type] || 'Webhook';
@@ -2499,7 +2499,7 @@ function fbRenderConf(c){
   if (hint){
     hint.textContent = configured
       ? ('当前已接入 ' + tLabel + (FB_CONF.from_env ? '（来自环境变量）' : '') + '：' + (FB_CONF.webhook_masked || '') + '。点击「提交反馈」会直接推送。')
-      : '支持飞书群机器人、飞书多维表格 Webhook、企业微信机器人或通用 JSON Webhook；未配置时可点下方「一键复制摘要」或「导出诊断包 .txt」。';
+      : '支持飞书群机器人、飞书多维表格 Webhook、企业微信机器人、钉钉机器人或通用 JSON Webhook；未配置时可点下方「一键复制摘要」或「导出诊断包 .txt」。';
   }
   if (st){
     st.textContent = configured
@@ -2507,10 +2507,16 @@ function fbRenderConf(c){
       : '可直接填写后点「一键复制摘要」或「导出诊断包 .txt」发给开发者，也可以在下方展开填入接收 Webhook。';
   }
   if (wh && !wh.matches(':focus')){
-    wh.value = FB_CONF.from_env ? '' : (FB_CONF.webhook || '');
-    wh.placeholder = FB_CONF.from_env
-      ? '已通过环境变量配置（若填写新地址将保存到本地配置）'
+    wh.value = '';
+    wh.placeholder = configured
+      ? ('已配置 ' + (FB_CONF.webhook_masked || '') + '（留空保持不变，填新地址则替换）')
       : '粘贴 Webhook 地址（如 https://open.feishu.cn/open-apis/bot/v2/hook/...）';
+  }
+  if (sec && !sec.matches(':focus')){
+    sec.value = '';
+    sec.placeholder = FB_CONF.has_secret
+      ? '已设置签名密钥（留空保持不变，填新密钥则替换）'
+      : '可选：飞书 / 钉钉机器人签名密钥（未开签名校验请留空）';
   }
   if (wt && FB_CONF.webhook_type) wt.value = FB_CONF.webhook_type;
 }
@@ -2552,9 +2558,21 @@ async function fbLoadPreview(showBox){
   }
   return FB_LAST_SUMMARY;
 }
+function fbSanitizeLocal(txt){
+  return String(txt || '')
+    .replace(/(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s"',;]+/gi, '$1[已脱敏]')
+    .replace(/((?:set-)?cookie\s*[:=]\s*)[^\r\n]+/gi, '$1[已脱敏]')
+    .replace(/\b(JSESSIONID|vc3|uf|token|access_token|refresh_token|sessionid)\s*=\s*[^\s;&"',}]+/gi, '$1=[已脱敏]')
+    .replace(/(["']?(?:password|passwd|pwd|secret|sign_secret|sendkey|api_?key|token|cookie)["']?\s*[:=]\s*["']?)([^"'\s,;\r\n}]+)(["']?)/gi, '$1[已脱敏]$3')
+    .replace(/(密码\s*[:：=]\s*)[^\s,，;；\r\n]+/g, '$1[已脱敏]')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[已脱敏JWT]')
+    .replace(/\/Users\/[^/\s"']+/g, '/Users/[用户]')
+    .replace(/\/home\/[^/\s"']+/g, '/home/[用户]')
+    .replace(/([A-Z]:[\\/]+Users[\\/]+)[^\\/\s"']+/gi, '$1[用户]');
+}
 function fbBuildFullText(summaryText){
-  const desc = ($('#fbDesc') ? $('#fbDesc').value : '').trim();
-  const contact = ($('#fbContact') ? $('#fbContact').value : '').trim();
+  const desc = fbSanitizeLocal(($('#fbDesc') ? $('#fbDesc').value : '').trim());
+  const contact = fbSanitizeLocal(($('#fbContact') ? $('#fbContact').value : '').trim()).slice(0, 100);
   const attach = $('#fbAttach') ? !!$('#fbAttach').checked : true;
   const lines = [
     '【挂机助手 · 用户反馈】',
@@ -2564,8 +2582,33 @@ function fbBuildFullText(summaryText){
   ];
   if (contact) lines.push('联系方式：' + contact);
   lines.push('', '问题描述：', desc || '（未填写）');
-  if (attach && summaryText) lines.push('', summaryText);
+  if (attach && summaryText) lines.push('', fbSanitizeLocal(summaryText));
   return lines.join('\n');
+}
+async function fbBuildSanitizedExportText(){
+  const desc = ($('#fbDesc') ? $('#fbDesc').value : '').trim();
+  const contact = ($('#fbContact') ? $('#fbContact').value : '').trim();
+  const attach = $('#fbAttach') ? !!$('#fbAttach').checked : true;
+  try{
+    const r = await fetch('/feedback/preview', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        category: FB_CAT,
+        description: desc,
+        contact: contact,
+        attach_summary: attach,
+        board: FB_FROM_BOARD || boardOf(lastWorkTab || 'courses'),
+        client_errors: fbCollectClientErrors(),
+        include_logs: attach
+      })
+    });
+    const j = await r.json();
+    if (j && j.ok && j.full_text) return j.full_text;
+    if (j && j.ok) return fbBuildFullText(attach ? (j.text || '') : '');
+  }catch(e){}
+  const summary = attach ? (await fbLoadPreview(false)) : '';
+  return fbBuildFullText(summary);
 }
 async function fbCopyText(txt){
   try{
@@ -2632,6 +2675,8 @@ if ($('#fbSaveCfg')) $('#fbSaveCfg').onclick = async ()=>{
       })
     }).then(x=>x.json());
     if (r && r.ok){
+      if ($('#fbWebhook')) $('#fbWebhook').value = '';
+      if ($('#fbSecret')) $('#fbSecret').value = '';
       if (r.conf) fbRenderConf(r.conf);
       if (st) st.textContent = '';
       toast(r.msg || '已保存反馈通道');
@@ -2645,16 +2690,12 @@ if ($('#fbSaveCfg')) $('#fbSaveCfg').onclick = async ()=>{
   }finally{ btn.disabled = false; }
 };
 if ($('#fbCopy')) $('#fbCopy').onclick = async ()=>{
-  const attach = $('#fbAttach') ? !!$('#fbAttach').checked : true;
-  const summary = attach ? (await fbLoadPreview(false)) : '';
-  const txt = fbBuildFullText(summary);
+  const txt = await fbBuildSanitizedExportText();
   const ok = await fbCopyText(txt);
   toast(ok ? '已复制脱敏反馈摘要，可直接粘贴发给开发者' : '复制失败，请点「导出诊断包 .txt」');
 };
 if ($('#fbExport')) $('#fbExport').onclick = async ()=>{
-  const attach = $('#fbAttach') ? !!$('#fbAttach').checked : true;
-  const summary = attach ? (await fbLoadPreview(false)) : '';
-  const txt = fbBuildFullText(summary);
+  const txt = await fbBuildSanitizedExportText();
   const d = new Date(), p2 = n => String(n).padStart(2, '0');
   const fname = '挂机助手_反馈诊断_' + d.getFullYear() + p2(d.getMonth()+1) + p2(d.getDate()) + '_' + p2(d.getHours()) + p2(d.getMinutes()) + '.txt';
   const blob = new Blob([txt], {type:'text/plain;charset=utf-8'});
