@@ -167,7 +167,8 @@ def _open_topic_checked(port, href, course_id=""):
         return discuss.uooc_open_topic(port, href)
 
 
-def topic_items(port, course_id, want=0, max_pages=15, include_closed=False):
+def topic_items(port, course_id, want=0, max_pages=15, include_closed=False,
+                boards=None):
     """收集该课各个讨论区里可回的全量帖子（含作者、时间、板块）。
 
     综合讨论 → 随堂讨论逐板块抓。带「已关闭」标记的帖子默认跳过，
@@ -188,7 +189,8 @@ def topic_items(port, course_id, want=0, max_pages=15, include_closed=False):
     out, seen = [], set()
     open_ok = 0
     last_open_err = None
-    for board_key, board_name in discuss.BOARDS:
+    target_boards = discuss.BOARDS if boards is None else list(boards)
+    for board_key, board_name in target_boards:
         discuss.check_stop()
         try:
             discuss.uooc_open_board(port, course_id, board_key)
@@ -229,6 +231,10 @@ def topic_items(port, course_id, want=0, max_pages=15, include_closed=False):
             time.sleep(1.8)
             have = set(x.get("href") for x in collected)
             fresh = [x for x in grab() if x.get("href") not in have]
+            if not fresh:
+                # 翻页偶发渲染稍慢时多等一次，避免把还没刷出的下一页当成到头了
+                time.sleep(2.0)
+                fresh = [x for x in grab() if x.get("href") not in have]
             if not fresh:
                 break                  # 翻过去还是同一批 → 到头了
             collected.extend(fresh)
@@ -406,10 +412,13 @@ def order_courses(courses, order):
 
 
 def total_of(courses):
-    done = sum(int(c.get("done") or 0) for c in courses)
-    target = sum(int(c.get("target") or 0) for c in courses)
-    need = sum(int(c.get("need") or 0) for c in courses)
-    posted = sum(int(c.get("posted") or 0) for c in courses)
+    # 不计分（权重 0%）的课程不参与讨论进度的分子分母汇总，
+    # 避免它们历史发过的帖子把真正要刷的课程进度拉虚高。
+    active = [c for c in courses if not (c.get("unweighted") or c.get("status") == "不计分")]
+    done = sum(int(c.get("done") or 0) for c in active)
+    target = sum(int(c.get("target") or 0) for c in active)
+    need = sum(int(c.get("need") or 0) for c in active)
+    posted = sum(int(c.get("posted") or 0) for c in active)
     return {"courses": len(courses), "done": done, "target": target,
             "need": need, "posted": posted, "left": max(0, need - posted),
             "pct": (round(done * 100.0 / target) if target else 100)}

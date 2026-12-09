@@ -179,10 +179,11 @@ def main():
     ck("降序 = 进度多的先", [x["course_id"] for x in dc.order_courses(cs, "desc")] ==
        ["2", "3", "1"])
     t = dc.total_of([{"done": 4, "target": 8, "need": 4, "posted": 0},
-                     {"done": 2, "target": 4, "need": 2, "posted": 1}])
-    ck("总进度 = 累计已发/目标", t["pct"] == 50, str(t))
+                     {"done": 2, "target": 4, "need": 2, "posted": 1},
+                     {"done": 10, "target": 10, "need": 0, "posted": 0, "unweighted": True}])
+    ck("总进度 = 累计已发/目标（不计分课程不拉虚高）", t["pct"] == 50 and t["done"] == 6 and t["target"] == 12, str(t))
     ck("本轮剩余 = 需发-已发", t["left"] == 5, str(t))
-    ck("课程总数", t["courses"] == 2)
+    ck("课程总数", t["courses"] == 3)
 
     # ---- 4. 重抓成绩重算分母，不沿用旧值 ------------------------------------
     tmpdir = tempfile.mkdtemp(prefix="cyc-test-")

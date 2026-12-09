@@ -1876,7 +1876,7 @@ def discuss_stop():
     return {"ok": bool(ok), "msg": "已请求停止，几秒内结束" if ok else "写不进状态文件"}
 
 
-def discuss_topics_response(course_id, board="com", max_pages=3):
+def discuss_topics_response(course_id, board="com", max_pages=15):
     """/discuss/topics 的纯逻辑，便于单测；路由层禁止再暂停驱动。
 
     拉取期间同时占讨论锁与全局浏览器租约锁，避免与成绩/作业刷新并发抢 tab。
@@ -2283,9 +2283,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 cid = str((q.get("course_id") or [""])[0]).strip()
                 board = str((q.get("board") or ["com"])[0]).strip() or "com"
                 try:
-                    pages = int((q.get("max_pages") or ["3"])[0])
+                    pages = int((q.get("max_pages") or ["15"])[0])
                 except (TypeError, ValueError):
-                    pages = 3
+                    pages = 15
                 code, obj = discuss_topics_response(cid, board, pages)
                 return self._json(obj, code)
             except Exception as e:

@@ -50,24 +50,39 @@ def _merged_hint(hint, global_hint):
     return "\n".join(p for p in parts if p)
 
 
-def fetch_course_topics(course_id, board="com", max_pages=3):
+def _board_pair(board):
+    b = str(board or "com").strip()
+    if b in ("com", "discusscom", "综合讨论"):
+        return [("discusscom", "综合讨论")]
+    if b in ("seminar", "discussseminar", "随堂讨论"):
+        return [("discussseminar", "随堂讨论")]
+    return None
+
+
+def fetch_course_topics(course_id, board="com", max_pages=15):
     """只读抓某门课某个板块的话题列表，含 closed 布尔。
 
     暂停/恢复只在本函数顶层各一次；调用方（serve 路由）不得再暂停。
     """
     label = _board_label(board)
+    boards = _board_pair(board)
     try:
-        pages = max(1, min(int(max_pages or 3), 20))
+        pages = max(1, min(int(max_pages or 15), 20))
     except (TypeError, ValueError):
-        pages = 3
+        pages = 15
     out = {"ok": False, "course_id": str(course_id or ""),
            "board": str(board or "com"), "items": [], "error": ""}
     prev = discuss.pause_driver()
     try:
         discuss.check_stop()
         port = discuss.cdp_port()
-        rows = discuss_cycle.topic_items(port, str(course_id or ""), want=0,
-                                         max_pages=pages, include_closed=True)
+        try:
+            rows = discuss_cycle.topic_items(port, str(course_id or ""), want=0,
+                                             max_pages=pages, include_closed=True,
+                                             boards=boards)
+        except TypeError:
+            rows = discuss_cycle.topic_items(port, str(course_id or ""), want=0,
+                                             max_pages=pages, include_closed=True)
         out["items"] = [
             {
                 "href": str(x.get("href") or ""),

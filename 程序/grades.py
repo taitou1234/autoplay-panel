@@ -556,7 +556,8 @@ def all_courses(port=None, ids=None, max_age=None):
             item = d["by_name"].get("讨论")
             plan = plan_discuss(cid, item, conf, hist) if item else None
             out.append({"course_id": cid, "course": names.get(str(cid), ""),
-                        "total": d["total"], "items": d["items"], "discuss": plan})
+                        "total": d["total"], "items": d["items"], "discuss": plan,
+                        "read_empty": bool(d.get("read_empty"))})
         hist_write(hist)
         # 空结果不进缓存：课程列表没加载出来时 ids 会是空的，
         # 那种「0 门课」要是被缓存住，后面十五分钟都会显示没课可发。

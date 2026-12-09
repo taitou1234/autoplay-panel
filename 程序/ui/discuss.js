@@ -46,7 +46,8 @@
   let auto = false, busy = false, srvBusy = false, srvFetching = false, prevSrv = false;
   let lastProgress = null, lastState = null, confLoaded = false, gBusy = false;
   let gradeRows = [];      // /discuss/grades 的结果（可能是缓存里复用的）
-  let gradeTs = '';        // 这份成绩抓到的时间串
+  let gradeTs = '';        // 全量成绩抓到的时间串
+  let gradeCourseTs = {};  // 单课重读成绩的时间串（按 course_id 独立记录，不污染其他课进度）
   let gradeAge = null;     // 多少秒前抓的
   let courseSig = '';      // 各课列表的重绘签名，避免每 2 秒重建一次 DOM
   let runsSig = '';        // 最近流水重绘签名：内容没变不重建 DOM，滚轮纹丝不动
@@ -121,86 +122,131 @@
     !!((pl && (pl.unweighted || Number(pl.weight) <= 0)) ||
        (pg && (pg.unweighted || pg.status === '不计分')));
 
-  /* ---------- ① 结论行：还差多少条 + 唯一的开始按钮 ---------- */
-  /* 只算当前范围：选中某门课就只算它，否则全部（跳过权重 0% 不计分课程） */
-  const planLeft = ()=>{
-    let n = 0;
-    gradeRows.forEach(g=>{
-      if (courseSel && String(g.course_id) !== courseSel) return;
-      const d = g.discuss;
-      if (d && !d.full && !isUnweighted(d, null)) n += Number(d.target_posts) || 0;
+  /* ---------- ① 结论行与各课行统一口径 ----------
+     顶部大数字、进度条、侧栏角标与下方「各课还差多少」共用同一份 mergedRows + rowStats，
+     避免重读成绩或只跑单门课后，上面停在旧轮次数字、下面已是新成绩数字而互相打架。 */
+  const rowProgNewer = (cid, p)=>{
+    if (!p || !p.started_at) return false;
+    const ts = gradeCourseTs[String(cid)] || gradeTs;
+    return !ts || (p.started_at >= ts);
+  };
+
+  const mergedRows = ()=>{
+    const p = lastProgress || {}, cs = p.courses || [];
+    const byCid = {};
+    cs.forEach(c=>{
+      const cid = String(c.course_id);
+      if (rowProgNewer(cid, p)) byCid[cid] = c;
     });
-    return n;
+    const out = [], seen = {};
+    gradeRows.forEach(g=>{
+      const cid = String(g.course_id);
+      seen[cid] = 1;
+      out.push({cid, name: cname(g), plan: g.discuss || null,
+                prog: byCid[cid] || null, newer: !!byCid[cid]});
+    });
+    cs.forEach(c=>{
+      const cid = String(c.course_id);
+      if (seen[cid] || !byCid[cid]) return;
+      out.push({cid, name: cname(c), plan: null, prog: c, newer: true});
+    });
+    return out;
+  };
+
+  const rowStats = (it)=>{
+    const pl = it.plan, pg = it.prog;
+    const unw = isUnweighted(pl, pg);
+    const done = pg ? num(pg.done, 0) : (pl ? num(pl.done, 0) : 0);
+    const left = unw ? 0 : (pg ? num(pg.left, 0)
+                    : (pl ? num(pl.target_posts, 0) : 0));
+    const target = unw ? done : (pg ? num(pg.target, 0)
+                      : (pl ? done + left : 0));
+    const pct = unw ? 0 : (pg ? pctClamp(pg.pct)
+                  : (target ? Math.round(done * 100 / target) : 0));
+    return {unw, done, target, left, pct};
   };
 
   const renderHead = ()=>{
     leftEl.parentNode.classList.remove('blank');
     unitEl.hidden = false;
     const p = lastProgress || {}, t = p.total || {};
-    const hit = courseSel
-      ? gradeRows.find(g=> String(g.course_id) === courseSel) : null;
+    const all = mergedRows();
+    const scopeRows = courseSel
+      ? all.filter(x=> String(x.cid) === courseSel) : all;
     const only = courseSel ? courseNameOf(courseSel) : '';
-    /* 本轮进度里这门课的分支：只有本轮真跑过它才有 */
-    const pc = courseSel
-      ? ((p.courses || []).find(c=> String(c.course_id) === courseSel) || null)
-      : null;
 
-    if (pc){
-      /* 定向跑这门课：大数字和进度条都只报这门课，不掺全局 */
-      leftEl.textContent = num(pc.left, 0);
-      unitEl.textContent = '条待发';
-      setProg(pc.pct);
-      subEl.textContent = '只看 ' + only + ' · 第 ' + (p.round || 1)
-        + ' 轮 · 本轮已发 ' + num(pc.posted, 0) + '/' + num(pc.target, 0) + ' 条';
-      roundTag.hidden = false;
-      roundTag.textContent = (p.phase === 'done' || p.phase === 'stopped')
-        ? '上一轮结束' : '进行中';
-      roundTag.className = 'dpTag' + ((p.phase === 'done') ? '' : ' live');
-    } else if (!courseSel && t.need !== undefined && t.need !== null){
-      leftEl.textContent = num(t.left, 0);
-      unitEl.textContent = '条待发';
-      setProg(t.pct);
-      subEl.textContent = '第 ' + (p.round || 1) + ' 轮 · 本轮已发 '
-        + num(t.posted, 0) + '/' + num(t.need, 0) + ' 条 · 成绩 '
-        + (fmtClock(p.refreshed_at) || '—') + (p.grades_reused ? '（复用）' : '');
-      roundTag.hidden = false;
-      roundTag.textContent = (p.phase === 'done' || p.phase === 'stopped')
-        ? '上一轮结束' : '进行中';
-      roundTag.className = 'dpTag' + ((p.phase === 'done') ? '' : ' live');
-    } else if (hit){
-      /* 选中课程 + 有它的成绩：只报这一门的差额 */
-      leftEl.textContent = planLeft();
-      unitEl.textContent = '条待发';
-      setProg(0);
-      subEl.textContent = '只看 ' + only + ' · 成绩 '
-        + (fmtClock(gradeTs) || '刚刚') + (gradeAge !== null && gradeAge > 90
-          ? '（' + Math.round(gradeAge / 60) + ' 分钟前）' : '');
-      roundTag.hidden = true;
-    } else if (!courseSel && gradeRows.length){
-      const n = planLeft();
-      leftEl.textContent = n;
-      unitEl.textContent = '条待发';
-      setProg(0);
-      subEl.textContent = gradeRows.length + ' 门课 · 成绩 '
-        + (fmtClock(gradeTs) || '刚刚') + (gradeAge !== null && gradeAge > 90
-          ? '（' + Math.round(gradeAge / 60) + ' 分钟前）' : '');
-      roundTag.hidden = true;
-    } else if (courseSel){
-      /* 选了课但还没读到它的成绩：别摆一个假 0，直接说下一步 */
-      leftEl.textContent = '这门课还没读';
-      leftEl.parentNode.classList.add('blank');
-      unitEl.hidden = true;
-      setProg(0);
-      subEl.textContent = '点「重读这门成绩」加载进度';
-      roundTag.hidden = true;
+    if (!scopeRows.length){
+      if (courseSel){
+        /* 选了课但还没读到它的成绩：别摆一个假 0，直接说下一步 */
+        leftEl.textContent = '这门课还没读';
+        leftEl.parentNode.classList.add('blank');
+        unitEl.hidden = true;
+        setProg(0);
+        subEl.textContent = '点「重读这门成绩」加载进度';
+        roundTag.hidden = true;
+      } else {
+        /* 还没数据时不要摆一个「— 条待发」：读起来像坏了 */
+        leftEl.textContent = '还没读成绩';
+        leftEl.parentNode.classList.add('blank');
+        unitEl.hidden = true;
+        setProg(0);
+        subEl.textContent = '点「重读成绩」加载各课进度';
+        roundTag.hidden = true;
+      }
     } else {
-      /* 还没数据时不要摆一个「— 条待发」：读起来像坏了 */
-      leftEl.textContent = '还没读成绩';
-      leftEl.parentNode.classList.add('blank');
-      unitEl.hidden = true;
-      setProg(0);
-      subEl.textContent = '点「重读成绩」加载各课进度';
-      roundTag.hidden = true;
+      let sumDone = 0, sumTarget = 0, sumLeft = 0, countedRows = 0;
+      scopeRows.forEach(it=>{
+        const st = rowStats(it);
+        if (st.unw || (!it.plan && !it.prog)) return;
+        countedRows += 1;
+        sumDone += st.done;
+        sumTarget += st.target;
+        sumLeft += st.left;
+      });
+      const scopePct = countedRows
+        ? (sumTarget ? Math.round(sumDone * 100 / sumTarget) : 100)
+        : 0;
+      const pc = (courseSel && scopeRows[0] && scopeRows[0].prog) ? scopeRows[0].prog : null;
+      const hasActiveRound = !courseSel && scopeRows.some(it=> !!it.prog)
+        && t.need !== undefined && t.need !== null;
+      const roundCoversAll = hasActiveRound && (p.courses || []).length >= scopeRows.length;
+
+      leftEl.textContent = sumLeft;
+      unitEl.textContent = '条待发';
+      setProg(pc ? rowStats(scopeRows[0]).pct : scopePct);
+
+      if (pc){
+        /* 单课有效轮次：分母用本轮需发 pc.need（以前错写成 pc.target，导致本轮已发与分母对不上） */
+        subEl.textContent = '只看 ' + only + ' · 第 ' + (p.round || 1)
+          + ' 轮 · 本轮已发 ' + num(pc.posted, 0) + '/' + num(pc.need, 0) + ' 条';
+        roundTag.hidden = false;
+        roundTag.textContent = (p.phase === 'done' || p.phase === 'stopped')
+          ? '上一轮结束' : '进行中';
+        roundTag.className = 'dpTag' + ((p.phase === 'done') ? '' : ' live');
+      } else if (roundCoversAll){
+        subEl.textContent = '第 ' + (p.round || 1) + ' 轮 · 本轮已发 '
+          + num(t.posted, 0) + '/' + num(t.need, 0) + ' 条 · 成绩 '
+          + (fmtClock(p.refreshed_at) || '—') + (p.grades_reused ? '（复用）' : '');
+        roundTag.hidden = false;
+        roundTag.textContent = (p.phase === 'done' || p.phase === 'stopped')
+          ? '上一轮结束' : '进行中';
+        roundTag.className = 'dpTag' + ((p.phase === 'done') ? '' : ' live');
+      } else if (hasActiveRound){
+        subEl.textContent = scopeRows.length + ' 门课 · 第 ' + (p.round || 1)
+          + ' 轮仅跑 ' + (p.courses || []).length + ' 门（已发 '
+          + num(t.posted, 0) + '/' + num(t.need, 0) + ' 条）';
+        roundTag.hidden = false;
+        roundTag.textContent = (p.phase === 'done' || p.phase === 'stopped')
+          ? '上一轮结束' : '进行中';
+        roundTag.className = 'dpTag' + ((p.phase === 'done') ? '' : ' live');
+      } else {
+        const tsShow = (courseSel && gradeCourseTs[courseSel]) || gradeTs;
+        subEl.textContent = (courseSel ? ('只看 ' + only) : (scopeRows.length + ' 门课'))
+          + ' · 成绩 ' + (fmtClock(tsShow) || '刚刚')
+          + (!courseSel && gradeAge !== null && gradeAge > 90
+            ? '（' + Math.round(gradeAge / 60) + ' 分钟前）' : '');
+        roundTag.hidden = true;
+      }
     }
     /* 侧栏「讨论」行角标：跟这块大数字同源，切走也看得见还差多少 */
     const _bdg = document.getElementById('bNDiscuss');
@@ -210,28 +256,6 @@
       if (/^\d+$/.test(_v) && Number(_v) > 0){ _bdg.hidden = false; _bdg.textContent = _v; }
       else _bdg.hidden = true;
     }
-  };
-
-  /* ---------- ③ 各课情况：一门课一行，分母来自成绩、分子来自本轮 ---------- */
-  const mergedRows = ()=>{
-    const p = lastProgress || {}, cs = p.courses || [];
-    // 进度是不是比成绩新：本轮开跑晚于读成绩，就用本轮的分子
-    const pNewer = !gradeTs || !p.started_at || (p.started_at >= gradeTs);
-    const byCid = {};
-    if (pNewer) cs.forEach(c=>{ byCid[String(c.course_id)] = c; });
-    const out = [], seen = {};
-    gradeRows.forEach(g=>{
-      const cid = String(g.course_id);
-      seen[cid] = 1;
-      out.push({cid, name: cname(g), plan: g.discuss || null,
-                prog: byCid[cid] || null, newer: !!byCid[cid]});
-    });
-    if (pNewer) cs.forEach(c=>{
-      const cid = String(c.course_id);
-      if (seen[cid]) return;
-      out.push({cid, name: cname(c), plan: null, prog: c, newer: true});
-    });
-    return out;
   };
 
   const detailLine = (pl, pg, newer, done, target)=>{
@@ -351,13 +375,8 @@
     gBox.classList.remove('empty');
     rows.forEach(it=>{
       const pl = it.plan, pg = it.prog;
-      const unw = isUnweighted(pl, pg);
-      const done = pg ? num(pg.done, 0) : (pl ? num(pl.done, 0) : 0);
-      const target = pg ? num(pg.target, 0)
-                        : (pl ? num(pl.done, 0) + num(pl.need_posts, 0) : 0);
-      const left = unw ? 0 : (pg ? num(pg.left, 0)
-                      : (pl ? num(pl.target_posts, 0) : 0));
-      const pct = unw ? 0 : (pg ? pctClamp(pg.pct) : (target ? Math.round(done * 100 / target) : 0));
+      const st = rowStats(it);
+      const unw = st.unw, done = st.done, target = st.target, left = st.left, pct = st.pct;
 
       let badge = '—', cls = '';
       if (!pl && !pg){ badge = '没讨论项'; }
@@ -543,11 +562,15 @@
           map[k] = g;
         });
         gradeRows = order.map(k=> map[k]).filter(Boolean);
+        if (r.cached_at){
+          ids.forEach(k=>{ gradeCourseTs[String(k)] = r.cached_at; });
+        }
       } else {
         gradeRows = incoming;
+        gradeTs = r.cached_at || gradeTs;
+        gradeCourseTs = {};
+        gradeAge = (r.cached_age === undefined ? null : r.cached_age);
       }
-      gradeTs = r.cached_at || gradeTs;
-      gradeAge = (r.cached_age === undefined ? null : r.cached_age);
       courseSig = '';
       renderCourses();
       renderHead();
@@ -905,7 +928,7 @@
     try{
       const q = '/discuss/topics?course_id=' + encodeURIComponent(cSel.value) +
                 '&board=' + encodeURIComponent((dtBoard && dtBoard.value) || 'com') +
-                '&max_pages=3';
+                '&max_pages=15';
       const r = await fetchT(q, null, 45000).then((x)=>x.json());
       if (!r.ok){ dtSetMsg(r.msg || r.error || '拉取失败', 'err'); return; }
       topicRows = r.items || [];
@@ -1059,6 +1082,9 @@
       } else if (prevSrv && !s.busy){
         lastRunsKey = '';
         loadRuns(true);      // 一轮跑完强制刷一次流水
+        if (s.grades_age !== null && s.grades_age !== undefined && s.grades_age <= 1800){
+          loadGrades(1800, true);  // 同步后端推进后的成绩缓存，避免切课后显示旧数字
+        }
       }
       prevSrv = !!s.busy;
       if (hist){
