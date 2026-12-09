@@ -31,6 +31,21 @@ def _dir_writable(d):
         return False
 
 
+# Windows 下放微信接收目录或超长路径里，写盘/建 Edge 用户目录极易触发权限拦截或突破 MAX_PATH(260)
+_WIN_RISKY_DIR_MARKERS = ("xwechat_files", "wechat files")
+_WIN_SAFE_DIR_MAXLEN = 120
+
+
+def _is_risky_data_dir(d):
+    """判断把运行数据直接写在程序目录是否高风险（目前仅 Windows 生效）。"""
+    if not IS_WIN or not d:
+        return False
+    low = d.replace("/", "\\").lower()
+    if any(m in low for m in _WIN_RISKY_DIR_MARKERS):
+        return True
+    return len(d) >= _WIN_SAFE_DIR_MAXLEN
+
+
 _user_data_root_cache = None
 
 
@@ -131,7 +146,7 @@ def app_dir():
             d = key
     else:
         d = key
-        if not _dir_writable(d):
+        if (not _dir_writable(d)) or ((not portable) and _is_risky_data_dir(d)):
             d = os.path.join(_user_data_root(), APP_LABEL)
             try:
                 os.makedirs(d, exist_ok=True)
@@ -185,13 +200,45 @@ def all_app_dirs():
 
 # --------------------------------------------------------------------------
 # 控制台编码（Windows 下 cmd 默认 GBK，中文日志会炸 / 乱码）
+# 与防断开流包装（macOS/POSIX 后台进程所依附终端被关闭后，print 会抛
+# [Errno 5] Input/output error，必须兜底防止后台任务直接崩掉）
 # --------------------------------------------------------------------------
+class _SafeStream:
+    """包装 stdout/stderr：底层终端断开（EIO/EPIPE/EBADF）时静默吞掉写错，不炸业务线程。"""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, s):
+        try:
+            return self._stream.write(s)
+        except (OSError, ValueError):
+            return len(s) if isinstance(s, (str, bytes)) else 0
+
+    def flush(self):
+        try:
+            self._stream.flush()
+        except (OSError, ValueError):
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 def fix_console():
-    for stream in (sys.stdout, sys.stderr):
+    for attr in ("stdout", "stderr"):
+        stream = getattr(sys, attr, None)
+        if stream is None:
+            continue
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
+        if not isinstance(stream, _SafeStream):
+            try:
+                setattr(sys, attr, _SafeStream(stream))
+            except Exception:
+                pass
 
 
 # --------------------------------------------------------------------------
@@ -732,18 +779,297 @@ def quit_browser_gracefully(exe=None, wait=12.0):
     return not browser_running(exe)
 
 
-# 拷配置时跳过的东西：纯缓存，几百兆，抄过去没意义还慢
+# 拷配置时跳过的东西：纯缓存 + 历史标签会话（避免把日常浏览器几十个标签全搬进来）
 _SEED_SKIP_DIRS = {
     "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache",
     "DawnWebGPUCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache",
     "Service Worker", "Crashpad", "BrowserMetrics", "Segmentation Platform",
     "component_crx_cache", "extensions_crx_cache", "Snapshots",
     "OptimizationHints", "Safe Browsing", "ShaderCache2",
+    "Sessions", "Session Storage", "Tab Groups", "Sync Data",
 }
-_SEED_SKIP_FILES = {"SingletonLock", "SingletonCookie", "SingletonSocket",
-                    "DevToolsActivePort", "lockfile", "BrowserMetrics-spare.pma"}
+_SEED_SKIP_FILES = {
+    "SingletonLock", "SingletonCookie", "SingletonSocket",
+    "DevToolsActivePort", "lockfile", "BrowserMetrics-spare.pma",
+    "Current Session", "Current Tabs", "Last Session", "Last Tabs",
+    "Visited Links", "Top Sites", "Top Sites-journal",
+}
 
 _SEED_MARK = ".seeded-from-user"
+# 同步日常浏览器登录态时只增量同步这几个刷课相关域名，绝不碰其他站点
+_SYNC_COOKIE_DOMAINS = ("uooc.net.cn", "chaoxing.com", "xuexitong.com", "edu.cn")
+
+
+def _profile_in_use(profile):
+    """判断指定 Chromium/Edge 配置目录当前是否正被一个存活的浏览器进程占用。
+
+    保护正在运行中的刷课浏览器：只要 SingletonLock 对应的 PID 仍活着，
+    绝不删锁文件、不清理 Sessions、不改写 Cookies/Preferences。
+    """
+    if not profile or not os.path.isdir(profile):
+        return False
+    lock_path = os.path.join(profile, "SingletonLock")
+    if os.path.islink(lock_path):
+        try:
+            target = os.readlink(lock_path)
+            tail = target.rsplit("-", 1)[-1]
+            if tail.isdigit() and pid_alive(int(tail)):
+                return True
+        except Exception:
+            pass
+    elif os.path.exists(lock_path) and IS_WIN:
+        # Windows 上 lockfile 若被运行中进程独占打开则无法重命名
+        lf = os.path.join(profile, "lockfile")
+        if os.path.isfile(lf):
+            try:
+                with open(lf, "r+b"):
+                    pass
+            except OSError:
+                return True
+    return False
+
+
+def _clean_profile_for_launch(profile):
+    """启动专用调试浏览器前做三件轻量清理（仅当该目录没有活着实例时执行）：
+
+    1. 清除残留的失效 SingletonLock / SingletonSocket / SingletonCookie（防 macOS 假死点不动）；
+    2. 清除旧会话 Sessions / Current Tabs（防每次一打开蹦出一堆旧标签）；
+    3. 把 Default/Preferences 的 exit_type 复位成 Normal 且禁掉恢复上次标签（防弹崩溃恢复气泡）。
+    """
+    if not profile or not os.path.isdir(profile) or _profile_in_use(profile):
+        return False
+    cleaned = False
+    for fn in ("SingletonLock", "SingletonCookie", "SingletonSocket",
+               "DevToolsActivePort", "lockfile"):
+        p = os.path.join(profile, fn)
+        try:
+            if os.path.lexists(p):
+                os.remove(p)
+                cleaned = True
+        except Exception:
+            pass
+
+    def_dir = os.path.join(profile, "Default")
+    sess_dir = os.path.join(def_dir, "Sessions")
+    if os.path.isdir(sess_dir):
+        for fn in os.listdir(sess_dir):
+            if fn.startswith(("Session_", "Tabs_")):
+                try:
+                    os.remove(os.path.join(sess_dir, fn))
+                    cleaned = True
+                except Exception:
+                    pass
+    for fn in ("Current Session", "Current Tabs", "Last Session", "Last Tabs"):
+        p = os.path.join(def_dir, fn)
+        try:
+            if os.path.isfile(p):
+                os.remove(p)
+                cleaned = True
+        except Exception:
+            pass
+
+    prefs_path = os.path.join(def_dir, "Preferences")
+    if os.path.isfile(prefs_path):
+        try:
+            import json as _json
+            with open(prefs_path, "r", encoding="utf-8", errors="replace") as f:
+                data = _json.load(f)
+            if isinstance(data, dict):
+                changed = False
+                prof = data.setdefault("profile", {})
+                if isinstance(prof, dict):
+                    if prof.get("exit_type") != "Normal":
+                        prof["exit_type"] = "Normal"
+                        changed = True
+                    if prof.get("exited_cleanly") is not True:
+                        prof["exited_cleanly"] = True
+                        changed = True
+                sess = data.setdefault("session", {})
+                if isinstance(sess, dict):
+                    # 5 = 打开新标签页/仅打开命令行传入的 URL，不恢复上次几十个标签
+                    if sess.get("restore_on_startup") != 5:
+                        sess["restore_on_startup"] = 5
+                        changed = True
+                if changed:
+                    tmp = prefs_path + ".clean.%d.tmp" % os.getpid()
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        _json.dump(data, f, ensure_ascii=False)
+                    replace_retry(tmp, prefs_path)
+                    cleaned = True
+        except Exception:
+            pass
+    return cleaned
+
+
+def _cookies_db_path(profile_dir):
+    """兼容新版 Chromium/Edge（Default/Network/Cookies）与 macOS/旧版（Default/Cookies）。"""
+    if not profile_dir:
+        return ""
+    for rel in (os.path.join("Default", "Network", "Cookies"),
+                os.path.join("Default", "Cookies")):
+        p = os.path.join(profile_dir, rel)
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def _read_os_crypt_key(profile_dir):
+    """读取 Local State 里的 os_crypt.encrypted_key（Windows 区分密钥用；macOS 通常无此键）。"""
+    try:
+        import json as _json
+        p = os.path.join(profile_dir, "Local State")
+        if not os.path.isfile(p):
+            return ""
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            d = _json.load(f) or {}
+        return str((d.get("os_crypt") or {}).get("encrypted_key") or "")
+    except Exception:
+        return ""
+
+
+def _host_matches_platform(host_key):
+    h = (host_key or "").lstrip(".").lower()
+    if not h:
+        return False
+    return any(h == d or h.endswith("." + d) for d in _SYNC_COOKIE_DOMAINS)
+
+
+def sync_platform_cookies_from_user(profile=None, exe=None, src_profile=None):
+    """把日常浏览器里较新的优课/学习通 Cookie 增量同步到刷课专用目录。
+
+    解决痛点：seed_profile_from_user 只在首次建目录时拷过一次，之后用户在日常
+    浏览器新登录的账号永远不会同步过来。
+    安全原则：
+      - 绝不修改/锁定日常浏览器文件（先拷到临时目录只读解析）；
+      - 目标目录正在被活着的浏览器占用时直接跳过；
+      - 只按域名同步优课/学习通相关 Cookie，且严格按时间戳「只新不旧」，
+        绝不覆盖你在刷课窗口里刚登录的新账号；
+      - Windows 下若两边 Local State 加密密钥不同则安全跳过，防止写入解不开的乱码。
+    返回合并写入的 Cookie 条数。
+    """
+    profile = profile or default_profile_dir()
+    src = src_profile or user_profile_dir(exe)
+    if not src or not os.path.isdir(src) or not os.path.isdir(profile):
+        return 0
+    try:
+        if os.path.realpath(src) == os.path.realpath(profile):
+            return 0
+    except Exception:
+        pass
+    if _profile_in_use(profile):
+        return 0
+    src_db = _cookies_db_path(src)
+    if not src_db:
+        return 0
+    src_key = _read_os_crypt_key(src)
+    dst_key = _read_os_crypt_key(profile)
+    if src_key and dst_key and src_key != dst_key:
+        return 0
+
+    dst_db = _cookies_db_path(profile)
+    if not dst_db:
+        # 目标目录尚无 Cookies 库（如刚创建），保持与源库相同的相对路径直接拷贝
+        rel = os.path.relpath(src_db, src)
+        dst_db = os.path.join(profile, rel)
+        try:
+            os.makedirs(os.path.dirname(dst_db), exist_ok=True)
+            shutil.copy2(src_db, dst_db)
+            for suf in ("-wal", "-shm", "-journal"):
+                if os.path.isfile(src_db + suf):
+                    shutil.copy2(src_db + suf, dst_db + suf)
+            return 1
+        except Exception:
+            return 0
+
+    import sqlite3
+    import tempfile
+    tmp_dir = tempfile.mkdtemp(prefix="ap_ck_sync_")
+    src_conn = None
+    dst_conn = None
+    merged = 0
+    try:
+        tmp_src = os.path.join(tmp_dir, "Cookies")
+        shutil.copy2(src_db, tmp_src)
+        for suf in ("-wal", "-shm", "-journal"):
+            if os.path.isfile(src_db + suf):
+                try:
+                    shutil.copy2(src_db + suf, tmp_src + suf)
+                except Exception:
+                    pass
+        src_conn = sqlite3.connect(tmp_src, timeout=3.0)
+        dst_conn = sqlite3.connect(dst_db, timeout=3.0)
+        src_cols = [r[1] for r in src_conn.execute("PRAGMA table_info(cookies)").fetchall()]
+        dst_cols = [r[1] for r in dst_conn.execute("PRAGMA table_info(cookies)").fetchall()]
+        if not src_cols or not dst_cols:
+            return 0
+        common = [c for c in dst_cols if c in src_cols]
+        required = ("host_key", "name", "path")
+        if any(c not in common for c in required):
+            return 0
+        key_cols = ["host_key", "name", "path"]
+        if "top_frame_site_key" in common:
+            key_cols.append("top_frame_site_key")
+        ts_cols = [c for c in ("last_update_utc", "last_access_utc", "creation_utc") if c in common]
+        col_sql = ", ".join('"%s"' % c for c in common)
+        idx = {c: i for i, c in enumerate(common)}
+
+        def _row_ts(row):
+            best = 0
+            for tc in ts_cols:
+                try:
+                    v = int(row[idx[tc]] or 0)
+                    if v > best:
+                        best = v
+                except Exception:
+                    pass
+            return best
+
+        def _row_key(row):
+            return tuple(row[idx[kc]] for kc in key_cols)
+
+        where = " OR ".join("lower(host_key) LIKE ?" for _ in _SYNC_COOKIE_DOMAINS)
+        params = ["%" + d for d in _SYNC_COOKIE_DOMAINS]
+        src_rows = [
+            r for r in src_conn.execute("SELECT %s FROM cookies WHERE %s" % (col_sql, where), params).fetchall()
+            if _host_matches_platform(r[idx["host_key"]])
+        ]
+        if not src_rows:
+            return 0
+        dst_rows = [
+            r for r in dst_conn.execute("SELECT %s FROM cookies WHERE %s" % (col_sql, where), params).fetchall()
+            if _host_matches_platform(r[idx["host_key"]])
+        ]
+        dst_map = {_row_key(r): _row_ts(r) for r in dst_rows}
+        to_write = []
+        for r in src_rows:
+            rk = _row_key(r)
+            sts = _row_ts(r)
+            dts = dst_map.get(rk)
+            if dts is None or (sts > 0 and sts > dts):
+                to_write.append(r)
+        if to_write:
+            # 某些版本有 NOT NULL 列但不在 src_cols 里时，只有当 dst 缺失列都有默认值才安全写入
+            placeholders = ", ".join("?" for _ in common)
+            del_where = " AND ".join('"%s" = ?' % kc for kc in key_cols)
+            with dst_conn:
+                for r in to_write:
+                    dst_conn.execute("DELETE FROM cookies WHERE " + del_where, _row_key(r))
+                    dst_conn.execute(
+                        "INSERT OR REPLACE INTO cookies (%s) VALUES (%s)" % (col_sql, placeholders),
+                        r,
+                    )
+                    merged += 1
+        return merged
+    except Exception:
+        return merged
+    finally:
+        for conn in (src_conn, dst_conn):
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def seed_profile_from_user(profile=None, exe=None):
@@ -752,7 +1078,8 @@ def seed_profile_from_user(profile=None, exe=None):
     为什么不能直接用默认配置目录开调试端口：Chromium 136+ 出于安全（防偷 cookie）
     对"默认 user-data-dir"一律不开 --remote-debugging-port —— 实测浏览器起来了、
     端口永远不监听。所以只能拷一份过来用，打开看到的就是他熟悉的那套书签和登录。
-    只拷一次：目录里有 .seeded-from-user 标记就跳过。
+    只拷一次：目录里有 .seeded-from-user 标记就跳过（后续由 sync_platform_cookies_from_user
+    按域名增量同步最新登录态，且绝不拷日常浏览器的历史标签 Sessions）。
     """
     profile = profile or default_profile_dir()
     src = user_profile_dir(exe)
@@ -773,7 +1100,7 @@ def seed_profile_from_user(profile=None, exe=None):
         except Exception:
             continue
         for fn in files:
-            if fn in _SEED_SKIP_FILES:
+            if fn in _SEED_SKIP_FILES or fn.startswith(("Session_", "Tabs_")):
                 continue
             try:
                 shutil.copy2(os.path.join(root, fn), os.path.join(dst, fn))
@@ -803,6 +1130,19 @@ def multi_mode():
     return os.environ.get("AUTOPLAY_MULTI", "").strip().lower() in ("1", "true", "yes")
 
 
+def _mac_app_bundle(exe):
+    """若 exe 位于 macOS 的 .app/Contents/MacOS/... 中，返回对应的 .app 目录路径。"""
+    if not IS_MAC or not exe:
+        return ""
+    norm = os.path.abspath(exe).replace("\\", "/")
+    marker = ".app/Contents/MacOS/"
+    idx = norm.find(marker)
+    if idx > 0:
+        bundle = norm[:idx + 4]
+        if os.path.isdir(bundle):
+            return bundle
+    return ""
+
 
 def launch_browser(url, port=9222, profile=None, exe=None, size=None):
     """用调试端口拉起浏览器，返回子进程（失败返回 None）。
@@ -810,21 +1150,27 @@ def launch_browser(url, port=9222, profile=None, exe=None, size=None):
     默认用"你配置的副本"当刷课浏览器（书签/登录/扩展都在），
     设 AUTOPLAY_BROWSER_PROFILE=isolated 才用全空配置。
 
-    size 给 "宽,高"（如 "1440,900"）。不指定时 Chromium 会用一个很怪的默认尺寸
-    （或者沿用 profile 里上次的残留），第一次打开会难看得多。
+    顺序与稳定性保障（2026-12-09 优化）：
+      1. 先请日常浏览器体面退出（避免文件锁和双实例冲突），再做首次拷贝/登录态增量同步；
+      2. 启动前清理残留的失效 SingletonLock、旧标签 Sessions 与崩溃恢复标记，
+         保证每次启动干干净净只开控制台，不再蹦出一堆旧标签或锁死点不动；
+      3. macOS 下对 .app 优先用原生 `open -na <App> --args ...` 通过 LaunchServices
+         正规拉起前台窗口，彻底避免直接跑内部二进制导致的窗口无法点击/焦点异常。
     """
     exe = exe or find_edge() or find_chrome()
     if not exe:
         return None
     profile = profile or default_profile_dir()
     if browser_profile_mode() != "isolated":
-        seed_profile_from_user(profile, exe)
         # 同一时间只留一个浏览器窗口：如果你的 Edge 正开着（没带调试端口），
-        # 先让它体面退出，再带着端口把这份配置拉起来，避免出现两个窗口。
+        # 先让它体面退出（Cookies 完整刷盘后再拷贝/同步），避免文件锁和双实例互抢焦点。
         # 双实例时绝不能这么干（会把另一个实例的浏览器踢掉）。
         if not multi_mode():
             quit_browser_gracefully(exe)
+        seed_profile_from_user(profile, exe)
+        sync_platform_cookies_from_user(profile, exe)
     os.makedirs(profile, exist_ok=True)
+    _clean_profile_for_launch(profile)
     # 13 寸 MacBook 逻辑分辨率约 1440×900，给 1360×860 才不会顶到屏幕边缘
     size = size or os.environ.get("AUTOPLAY_WINDOW", "1360,860")
     # 这几个开关是"卡死"的根治手段：窗口被别的窗口挡住（你在干别的事）时，
@@ -834,15 +1180,21 @@ def launch_browser(url, port=9222, profile=None, exe=None, size=None):
     #   · WebContentsOcclusion：macOS 上默认开启的遮挡判定（关掉=被挡住也当可见）
     #   · CalculateNativeWinOcclusion：Windows 上对应的开关，名字不同，两个都带上
     #   · 另外三个是"被遮挡/后台别降频"的老牌开关，配合使用
-    args = [exe, "--remote-debugging-port=%d" % port,
-            "--user-data-dir=%s" % profile,
-            "--window-size=%s" % size,
-            "--window-position=%s" % (os.environ.get("AUTOPLAY_WINDOW_POS") or "60,40"),
-            "--no-first-run", "--no-default-browser-check",
+    flags = ["--remote-debugging-port=%d" % port,
+             "--user-data-dir=%s" % profile,
+             "--window-size=%s" % size,
+             "--window-position=%s" % (os.environ.get("AUTOPLAY_WINDOW_POS") or "60,40"),
+             "--no-first-run", "--no-default-browser-check",
              "--disable-background-timer-throttling",
              "--disable-backgrounding-occluded-windows",
              "--disable-renderer-backgrounding",
-             "--disable-features=Translate,WebContentsOcclusion,CalculateNativeWinOcclusion", url]
+             "--disable-features=Translate,WebContentsOcclusion,CalculateNativeWinOcclusion",
+             url]
+    bundle = _mac_app_bundle(exe)
+    if bundle:
+        args = ["open", "-na", bundle, "--args"] + flags
+    else:
+        args = [exe] + flags
     kw = {}
     if IS_WIN:
         kw["creationflags"] = 0x00000008  # DETACHED_PROCESS
@@ -1103,13 +1455,19 @@ def _cdp_open_tab(port, url):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 本机地址别走系统代理
     base = "http://127.0.0.1:%d" % port
     want = url.rstrip("/")
+    want_prefix = want + "/"
     try:
         with opener.open(base + "/json/list", timeout=2) as r:
             tabs = _json.loads(r.read().decode("utf-8", "replace") or "[]")
     except Exception:
         return False
     for t in (tabs if isinstance(tabs, list) else []):
-        if t.get("type") == "page" and (t.get("url") or "").rstrip("/") == want:
+        if t.get("type") != "page":
+            continue
+        cur = (t.get("url") or "").rstrip("/")
+        # 同源看板页（带 #hash 或 ?query 也算同一个看板标签）直接复用激活，不重复开第二个
+        if cur == want or cur.startswith(want + "#") or cur.startswith(want + "?") \
+                or cur.startswith(want_prefix + "#") or cur.startswith(want_prefix + "?"):
             try:
                 opener.open(base + "/json/activate/" + str(t.get("id")), timeout=2).read()
             except Exception:

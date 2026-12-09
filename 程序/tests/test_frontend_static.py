@@ -69,6 +69,12 @@ def main():
         check("界面版本 == version.py", m.group(1) == V.VERSION,
               "界面 %s / 后端 %s" % (m.group(1), V.VERSION))
 
+    mv_tag = re.search(r'<span[^>]*id="verTag"[^>]*>v([^<]+)</span>', html)
+    check("首屏兜底版本 tag 存在", bool(mv_tag), mv_tag.group(1) if mv_tag else "没找到")
+    if mv_tag:
+        check("首屏兜底版本 == version.py", mv_tag.group(1) == V.VERSION,
+              "兜底 %s / 后端 %s" % (mv_tag.group(1), V.VERSION))
+
     # 外链本地文件（兼容 ?v=... 查询串）
     links = re.findall(r'<(?:link|script)[^>]+(?:href|src)="([^"]+)"', html)
     bad = []

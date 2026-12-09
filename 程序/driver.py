@@ -455,7 +455,10 @@ def _active_section(cdp):
 
 
 def log(*a):
-    print(time.strftime("%H:%M:%S"), *a, flush=True)
+    try:
+        print(time.strftime("%H:%M:%S"), *a, flush=True)
+    except Exception:
+        pass
 
 
 def emit(action):

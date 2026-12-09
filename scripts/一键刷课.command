@@ -73,16 +73,21 @@ if panel_up "$DASH"; then
   echo "[1/2] 看板已在运行,不重复起"
   if curl -sf --noproxy '*' --max-time 2 "http://127.0.0.1:$EPORT/json/version" >/dev/null 2>&1; then
     echo "[2/2] 调试浏览器已就绪"
+    open_dash
   else
-    echo "[2/2] 调试浏览器没开,补开..."
-    python3 - "$PLAT" <<'PYEOF'
+    echo "[2/2] 调试浏览器没开,补开干净控制台..."
+    python3 - "$PLAT" "$DASH" <<'PYEOF'
 import sys
 import launcher
-plat = sys.argv[1] if len(sys.argv) > 1 else "uooc"
-launcher.ensure_browser(plat)
+plat = (sys.argv[1] or "").strip() or None
+dash = (sys.argv[2] or "").strip() or None
+launcher.ensure_browser(plat, start_url=dash, open_platforms=bool(plat))
 PYEOF
+    if [ -r "$PDIR/cdp-port.txt" ]; then
+      _p2=$(head -1 "$PDIR/cdp-port.txt" | tr -cd "0-9")
+      [ -n "$_p2" ] && EPORT="$_p2"
+    fi
   fi
-  open_dash
   echo ""
   echo "✅ 全部就绪。看板: $DASH"
   echo "(本窗口 3 秒后自动关闭)"
@@ -96,7 +101,7 @@ if [ "$PLAT_GIVEN" = "1" ]; then
   AUTOPLAY_OPEN_PANEL=0 AUTOPLAY_PLATFORM="$PLAT" \
     nohup python3 launcher.py --platform "$PLAT" > "$LOG" 2>&1 &
 else
-  # 双击不输参数：只代表“默认先把优课首页开出来”，不把默认值当用户的选择
+  # 双击不输参数：只开干净控制台，不乱弹一堆课程页
   AUTOPLAY_OPEN_PANEL=0 AUTOPLAY_PLATFORM=uooc \
     nohup python3 launcher.py > "$LOG" 2>&1 &
 fi
@@ -116,6 +121,18 @@ done
 
 echo "[2/2] 检查启动结果..."
 if [ "$ok" = "1" ]; then
+  # 等 launcher.py 自己的 _on_panel_ready 把调试浏览器拉起来（最多等 12 秒），
+  # 避免 9222 还没通时 open_dash 误退回系统 open -a 把日常 Edge 又拉起来导致双实例冲突
+  for j in $(seq 1 12); do
+    if [ -r "$PDIR/cdp-port.txt" ]; then
+      _p3=$(head -1 "$PDIR/cdp-port.txt" | tr -cd "0-9")
+      [ -n "$_p3" ] && EPORT="$_p3"
+    fi
+    if curl -sf --noproxy '*' --max-time 1 "http://127.0.0.1:$EPORT/json/version" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 1
+  done
   open_dash
   echo ""
   echo "✅ 全部就绪。接下来:"

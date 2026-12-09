@@ -502,6 +502,7 @@ def _ensure_browser_unlocked(platform=None, restore=True, start_url=None, open_p
             time.sleep(0.5)
             if debug_up(port):
                 print("[浏览器] 调试端口已就绪", flush=True)
+                sysplat.focus_browser(exe)
                 break
         else:
             msg = ("专用浏览器调试端口（%d）未能成功开启。\n\n"

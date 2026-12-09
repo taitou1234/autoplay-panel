@@ -78,12 +78,22 @@ def main():
 
         return R()
 
+    import tempfile, shutil
+    tmp_prof_launch = tempfile.mkdtemp(prefix="ap_launch_prof_")
     real_popen = sysplat.subprocess.Popen
+    real_mode_env = os.environ.get("AUTOPLAY_BROWSER_PROFILE")
     try:
+        os.environ["AUTOPLAY_BROWSER_PROFILE"] = "isolated"
         sysplat.subprocess.Popen = fake_popen
-        sysplat.launch_browser("https://example.com/", port=9222, exe="/bin/echo")
+        sysplat.launch_browser("https://example.com/", port=9222,
+                               profile=tmp_prof_launch, exe="/bin/echo")
     finally:
         sysplat.subprocess.Popen = real_popen
+        if real_mode_env is None:
+            os.environ.pop("AUTOPLAY_BROWSER_PROFILE", None)
+        else:
+            os.environ["AUTOPLAY_BROWSER_PROFILE"] = real_mode_env
+        shutil.rmtree(tmp_prof_launch, ignore_errors=True)
     # 取最后一次 Popen：launch_browser 里会先跑一遍 quit_browser_gracefully
     # （内部是 pgrep -f xxx），第一个调用不是浏览器本身。
     # 以前固定取 calls2[0]，抓到的是 pgrep，四项断言永远红 —— 不是功能回归，
@@ -101,7 +111,6 @@ def main():
           "--disable-renderer-backgrounding" in joined)
 
     # ---- 数据目录分家 + 老数据自动搬家（2026-11-30 双端打包） ----
-    import tempfile, shutil
     tmp_root = tempfile.mkdtemp(prefix="ap_sysplat_test_")
     try:
         legacy = os.path.join(tmp_root, "legacy_app")
@@ -125,6 +134,24 @@ def main():
         check("源文件保留不删除", os.path.isfile(os.path.join(legacy, "notify.json")))
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
+
+    # ---- Windows 微信接收目录 / 超长路径自动回退到系统用户数据目录 ----
+    real_win2 = sysplat.IS_WIN
+    try:
+        sysplat.IS_WIN = True
+        check("识别新版微信目录 xwechat_files 为高风险目录",
+              sysplat._is_risky_data_dir(r"C:\Users\GGC\Documents\xwechat_files\wxid_123\msg\file\挂机助手\程序"))
+        check("识别旧版微信目录 WeChat Files 为高风险目录",
+              sysplat._is_risky_data_dir(r"D:\Documents\WeChat Files\wxid_123\FileStorage\File\挂机助手\程序"))
+        check("识别超长 Windows 路径为高风险目录",
+              sysplat._is_risky_data_dir("C:\\" + "a" * 125))
+        check("普通桌面短路径不触发高风险回退",
+              not sysplat._is_risky_data_dir(r"C:\Users\GGC\Desktop\挂机助手\程序"))
+        sysplat.IS_WIN = False
+        check("非 Windows 平台不误判高风险目录",
+              not sysplat._is_risky_data_dir("/Users/mac/xwechat_files/挂机助手/程序"))
+    finally:
+        sysplat.IS_WIN = real_win2
 
     # ---- list_processes / all_app_dirs / 防休眠生命周期（2026-12-02 防孤儿修复） ----
     procs = sysplat.list_processes()
@@ -163,6 +190,148 @@ def main():
         else:
             os.environ["AUTOPLAY_DATA_DIR"] = old_data_env
         shutil.rmtree(tmp_iso, ignore_errors=True)
+
+    # ---- _SafeStream 防终端断开 [Errno 5] Input/output error ----
+    class _BrokenStream:
+        def write(self, _s):
+            raise OSError(5, "Input/output error")
+
+        def flush(self):
+            raise OSError(5, "Input/output error")
+
+    safe_s = sysplat._SafeStream(_BrokenStream())
+    try:
+        n_w = safe_s.write("hello")
+        safe_s.flush()
+        check("_SafeStream 吞掉 EIO 写入与 flush 异常不崩", n_w == 5, n_w)
+    except Exception as e:
+        check("_SafeStream 吞掉 EIO 写入与 flush 异常不崩", False, repr(e))
+
+    # ---- 启动前清理旧会话/崩溃标记/失效锁 + 运行中严格保护 ----
+    import json as _json
+    import sqlite3 as _sqlite3
+    tmp_prof = tempfile.mkdtemp(prefix="ap_clean_prof_")
+    try:
+        def_dir = os.path.join(tmp_prof, "Default")
+        sess_dir = os.path.join(def_dir, "Sessions")
+        os.makedirs(sess_dir, exist_ok=True)
+        with open(os.path.join(sess_dir, "Session_1001"), "wb") as fh:
+            fh.write(b"old_session")
+        with open(os.path.join(sess_dir, "Tabs_1001"), "wb") as fh:
+            fh.write(b"old_tabs")
+        with open(os.path.join(def_dir, "Current Session"), "wb") as fh:
+            fh.write(b"legacy")
+        prefs_p = os.path.join(def_dir, "Preferences")
+        with open(prefs_p, "w", encoding="utf-8") as fh:
+            _json.dump({"profile": {"exit_type": "Crashed"}, "session": {"restore_on_startup": 1}}, fh)
+        # 1) 指向存活进程（当前测试 PID）的 SingletonLock：必须严格保护，什么都不动
+        if not sysplat.IS_WIN:
+            os.symlink("localhost-%d" % os.getpid(), os.path.join(tmp_prof, "SingletonLock"))
+            check("运行中 profile 被 _profile_in_use 识别", sysplat._profile_in_use(tmp_prof))
+            check("运行中 profile 不执行清理", not sysplat._clean_profile_for_launch(tmp_prof))
+            check("运行中 Sessions 未被误删", os.path.isfile(os.path.join(sess_dir, "Session_1001")))
+            os.remove(os.path.join(tmp_prof, "SingletonLock"))
+            # 2) 指向已死亡 PID 的失效锁：应清理锁、旧会话并复位 Preferences
+            os.symlink("localhost-999999", os.path.join(tmp_prof, "SingletonLock"))
+        did_clean = sysplat._clean_profile_for_launch(tmp_prof)
+        check("离线 profile 执行清理成功", did_clean)
+        check("失效 SingletonLock 已清理", not os.path.lexists(os.path.join(tmp_prof, "SingletonLock")))
+        check("旧 Sessions/Session_* 已清理", not os.path.exists(os.path.join(sess_dir, "Session_1001")))
+        check("旧 Sessions/Tabs_* 已清理", not os.path.exists(os.path.join(sess_dir, "Tabs_1001")))
+        check("旧 Current Session 已清理", not os.path.exists(os.path.join(def_dir, "Current Session")))
+        with open(prefs_p, "r", encoding="utf-8") as fh:
+            pd = _json.load(fh)
+        check("Preferences exit_type 已复位 Normal",
+              (pd.get("profile") or {}).get("exit_type") == "Normal", pd.get("profile"))
+        check("Preferences restore_on_startup 已设为 5",
+              (pd.get("session") or {}).get("restore_on_startup") == 5, pd.get("session"))
+    finally:
+        shutil.rmtree(tmp_prof, ignore_errors=True)
+
+    # ---- 日常浏览器平台 Cookie 增量同步（只同步优课/学习通，且只新不旧） ----
+    tmp_ck = tempfile.mkdtemp(prefix="ap_ck_test_")
+    try:
+        src_p = os.path.join(tmp_ck, "user_edge")
+        dst_p = os.path.join(tmp_ck, "debug_edge")
+        os.makedirs(os.path.join(src_p, "Default"), exist_ok=True)
+        os.makedirs(os.path.join(dst_p, "Default"), exist_ok=True)
+
+        def _init_ck_db(db_path, rows):
+            c = _sqlite3.connect(db_path)
+            c.execute(
+                "CREATE TABLE cookies ("
+                "host_key TEXT, name TEXT, path TEXT, top_frame_site_key TEXT, "
+                "value TEXT, creation_utc INTEGER, last_access_utc INTEGER, last_update_utc INTEGER)"
+            )
+            c.executemany(
+                "INSERT INTO cookies VALUES (?,?,?,?,?,?,?,?)", rows
+            )
+            c.commit()
+            c.close()
+
+        _init_ck_db(os.path.join(src_p, "Default", "Cookies"), [
+            (".uooc.net.cn", "sid", "/", "", "new_uooc_token", 100, 500, 500),
+            (".chaoxing.com", "UID", "/", "", "old_cx_token", 100, 200, 200),
+            (".example.com", "track", "/", "", "ignore_me", 100, 999, 999),
+        ])
+        _init_ck_db(os.path.join(dst_p, "Default", "Cookies"), [
+            (".uooc.net.cn", "sid", "/", "", "old_uooc_token", 100, 300, 300),
+            (".chaoxing.com", "UID", "/", "", "newer_cx_token", 100, 600, 600),
+        ])
+        merged = sysplat.sync_platform_cookies_from_user(profile=dst_p, src_profile=src_p)
+        check("增量同步仅写入较新的优课 Cookie（共 1 条）", merged == 1, merged)
+        c_chk = _sqlite3.connect(os.path.join(dst_p, "Default", "Cookies"))
+        got = {(r[0], r[1]): r[2] for r in c_chk.execute("SELECT host_key, name, value FROM cookies").fetchall()}
+        c_chk.close()
+        check("优课旧 Cookie 已更新为日常浏览器新值",
+              got.get((".uooc.net.cn", "sid")) == "new_uooc_token", got)
+        check("学习通较新 Cookie 保留不被日常旧值覆盖",
+              got.get((".chaoxing.com", "UID")) == "newer_cx_token", got)
+        check("无关站点 Cookie 不被同步",
+              (".example.com", "track") not in got, got)
+
+        # Windows Local State 密钥不同时安全跳过
+        with open(os.path.join(src_p, "Local State"), "w", encoding="utf-8") as fh:
+            _json.dump({"os_crypt": {"encrypted_key": "AAA"}}, fh)
+        with open(os.path.join(dst_p, "Local State"), "w", encoding="utf-8") as fh:
+            _json.dump({"os_crypt": {"encrypted_key": "BBB"}}, fh)
+        _init_ck_db(os.path.join(src_p, "Default", "Cookies2"), [])
+        check("os_crypt 密钥不一致时安全跳过合并",
+              sysplat.sync_platform_cookies_from_user(profile=dst_p, src_profile=src_p) == 0)
+    finally:
+        shutil.rmtree(tmp_ck, ignore_errors=True)
+
+    # ---- macOS .app 走原生 open -na 拉起（避免窗口焦点异常点不动） ----
+    if sysplat.IS_MAC:
+        tmp_app = tempfile.mkdtemp(prefix="ap_macapp_")
+        tmp_p3 = tempfile.mkdtemp(prefix="ap_macprof_")
+        calls_mac = []
+        real_p = sysplat.subprocess.Popen
+        real_env = os.environ.get("AUTOPLAY_BROWSER_PROFILE")
+        try:
+            fake_exe = os.path.join(tmp_app, "FakeEdge.app", "Contents", "MacOS", "FakeEdge")
+            os.makedirs(os.path.dirname(fake_exe), exist_ok=True)
+            with open(fake_exe, "w") as fh:
+                fh.write("#!/bin/sh\n")
+            os.environ["AUTOPLAY_BROWSER_PROFILE"] = "isolated"
+            sysplat.subprocess.Popen = lambda a, **k: (calls_mac.append(list(a)), None)[1]
+            sysplat.launch_browser("http://127.0.0.1:8787/", port=9222, profile=tmp_p3, exe=fake_exe)
+            cmd_m = calls_mac[-1] if calls_mac else []
+            check("macOS .app 使用 open -na <bundle> --args 启动",
+                  cmd_m[:4] == ["open", "-na", os.path.join(tmp_app, "FakeEdge.app"), "--args"],
+                  cmd_m[:5])
+            check("macOS open -na 完整传递调试端口与防遮挡参数",
+                  "--remote-debugging-port=9222" in cmd_m
+                  and any("WebContentsOcclusion" in x for x in cmd_m),
+                  cmd_m)
+        finally:
+            sysplat.subprocess.Popen = real_p
+            if real_env is None:
+                os.environ.pop("AUTOPLAY_BROWSER_PROFILE", None)
+            else:
+                os.environ["AUTOPLAY_BROWSER_PROFILE"] = real_env
+            shutil.rmtree(tmp_app, ignore_errors=True)
+            shutil.rmtree(tmp_p3, ignore_errors=True)
 
     print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL
                          else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))

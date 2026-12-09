@@ -20,7 +20,7 @@ CODENAME = ""            # 可选：给版本起个好记的名字
 SYNC_TARGETS = [
     ("程序/index.html", r"const VER = '[^']*'", "const VER = '{v}'"),
     # 首屏还没跑到 JS 时显示的兜底版本号，也跟版本一起改，避免先闪一个旧值
-    ("程序/index.html", r'(<span class="ver" id="verTag" title="版本">)v[^<]*', r"\1v{v}"),
+    ("程序/index.html", r'(<span class="ver" id="verTag"[^>]*>)v[^<]*', r"\1v{v}"),
 ]
 
 

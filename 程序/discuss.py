@@ -147,11 +147,16 @@ BAD_ANSWER_RE = re.compile(r"^(抱歉|对不起|我无法|作为一个?AI|我不
 
 def log(*a):
     msg = time.strftime("%H:%M:%S ") + " ".join(str(x) for x in a)
-    print(msg, flush=True)
     try:
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write(msg + "\n")
     except Exception:
+        pass
+    try:
+        print(msg, flush=True)
+    except Exception:
+        # 后台看板所依附的终端已关闭时（macOS 会报 [Errno 5] Input/output error），
+        # 绝不能让一行控制台打印把讨论/刷课任务直接炸停。
         pass
 
 
