@@ -304,6 +304,32 @@ def main():
               cnt == 1 and not errs and not os.path.exists(old_app)
               and os.path.isdir(os.path.join(trash, "挂机助手-v1.28.0-微信版")), (cnt, errs))
 
+        # 8) 云更新配置清洗、保留未传 manifest_url、镜像剥离与中文限流报错
+        check("仓库链接清洗支持 releases 网址与 .git 后缀",
+              updater._normalize_repo("https://github.com/taitou1234/autoplay-panel/releases/latest") == "taitou1234/autoplay-panel"
+              and updater._normalize_repo("http://github.com/taitou1234/autoplay-panel.git") == "taitou1234/autoplay-panel")
+        check("剥离加速镜像前缀后正确还原 GitHub 直链",
+              updater._strip_mirror("https://gh-proxy.com/https://github.com/a/b/releases/download/v1/x.zip", "https://gh-proxy.com/")
+              == "https://github.com/a/b/releases/download/v1/x.zip")
+        check("友好展示文件名自动补齐被 GitHub 删掉的中文前缀",
+              updater._friendly_asset_name("-v1.31.3-mac-arm64.dmg") == "挂机助手-v1.31.3-mac-arm64.dmg"
+              and updater._friendly_asset_name("AutoPlay-v1.31.4-win-x64.zip") == "AutoPlay-v1.31.4-win-x64.zip")
+        check("GitHub 403 限流报错翻译为直白中文",
+              "限流" in updater._humanize_net_err("HTTP Error 403: rate limit exceeded"))
+        old_conf_path = updater.CONF_PATH
+        try:
+            updater.CONF_PATH = os.path.join(tmp, "update_test.json")
+            ok1, c1 = updater.save_conf(repo="https://github.com/taitou1234/autoplay-panel/releases",
+                                        manifest_url="https://example.com/manifest.json",
+                                        mirror="https://gh-proxy.com/")
+            ok2, c2 = updater.save_conf(repo="taitou1234/autoplay-panel", manifest_url=None, mirror="")
+            ok_bad, c_bad = updater.save_conf(repo="invalid-repo-only", mirror="")
+            check("save_conf 不传 manifest_url 时保留原有自定义清单且拒绝坏格式仓库",
+                  ok1 and ok2 and c2.get("manifest_url") == "https://example.com/manifest.json"
+                  and (not ok_bad) and bool(c_bad.get("error")), (ok1, ok2, c2, ok_bad, c_bad))
+        finally:
+            updater.CONF_PATH = old_conf_path
+
     finally:
         if old_trash_env is None:
             os.environ.pop("AUTOPLAY_TRASH_DIR", None)

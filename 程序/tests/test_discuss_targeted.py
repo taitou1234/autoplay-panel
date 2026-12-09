@@ -3,6 +3,7 @@
 """定向精准讨论后端单测：全部 mock，不碰真浏览器与真实 JSON。"""
 import os
 import sys
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -334,7 +335,45 @@ def test_on_progress_realtime():
        snaps[-1:])
 
 
+def test_submit_blocked_and_login_abort():
+    def fake_run_blocked(conf, **kw):
+        return {"ok": True, "stage": "submitted", "submit_ok": False,
+                "submit_reason": "点了「发表」但输入框还剩 80 字（页面提示：发帖过于频繁）",
+                "msg": "点了「发表」但输入框还剩 80 字"}
+
+    with Patches(discuss, load_conf=lambda: {"ds_same_post_max": 0},
+                 cdp_port=lambda: 1, pause_driver=lambda: "",
+                 resume_control=lambda: True, check_stop=lambda: None,
+                 uooc_open_topic=lambda p, h: None, run_once=fake_run_blocked), \
+         Patches(discuss_cycle, sent_index=lambda: {}):
+        r = discuss_targeted.run_targeted([{"href": "#/b1"}], submit=True)
+    ck("定向模式 submit_ok=False 标为 error 且不计 posted",
+       r["posted"] == 0 and r["results"][0]["status"] == "error"
+       and "过于频繁" in r["results"][0]["reason"],
+       (r["posted"], r["results"]))
+
+    calls_login = [0]
+
+    def fake_run_login(conf, **kw):
+        calls_login[0] += 1
+        return {"ok": False, "stage": "login", "needs_login": True,
+                "msg": "优课登录已失效，请重新登录"}
+
+    with Patches(discuss, load_conf=lambda: {"ds_same_post_max": 0},
+                 cdp_port=lambda: 1, pause_driver=lambda: "",
+                 resume_control=lambda: True, check_stop=lambda: None,
+                 uooc_open_topic=lambda p, h: None, run_once=fake_run_login), \
+         Patches(discuss_cycle, sent_index=lambda: {}):
+        rl = discuss_targeted.run_targeted([{"href": "#/l1"}, {"href": "#/l2"}], submit=True)
+    ck("定向模式掉登录立即中止后续条目",
+       calls_login[0] == 1 and rl["ok"] is False and rl.get("needs_login") is True,
+       (calls_login[0], rl))
+
+
 def main():
+    global FAILS
+    LINES.clear()
+    FAILS = 0
     test_extra_hint()
     test_fetch_topics_pause_resume()
     test_filled_stops_without_resume()
@@ -343,9 +382,15 @@ def main():
     test_serve_busy_conflict()
     test_fetch_mutex_conflict()
     test_on_progress_realtime()
+    test_submit_blocked_and_login_abort()
     print("\n".join(LINES))
     print("TOTAL %d  FAIL %d" % (len(LINES), FAILS))
     return 1 if FAILS else 0
+
+
+class TestDiscussTargeted(unittest.TestCase):
+    def test_all(self):
+        self.assertEqual(main(), 0)
 
 
 if __name__ == "__main__":

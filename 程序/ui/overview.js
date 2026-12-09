@@ -300,21 +300,71 @@
   const foot = document.getElementById('quitFoot');
   if (!btn || !dlg) return;
   let quitting = false;
-  const open = ()=>{ if (!quitting) dlg.hidden = false; };
+  const origDesc = desc ? desc.textContent : '';
+  const open = ()=>{
+    if (quitting) return;
+    if (desc && origDesc) desc.textContent = origDesc;
+    dlg.hidden = false;
+  };
   const close = ()=>{ if (!quitting) dlg.hidden = true; };
   btn.addEventListener('click', open);
   scrim && scrim.addEventListener('click', close);
   cancel && cancel.addEventListener('click', close);
+  document.addEventListener('keydown', e=>{
+    if (e.key === 'Escape' && !dlg.hidden && !quitting) close();
+  });
   ok && ok.addEventListener('click', async ()=>{
     if (quitting) return;
+    if (typeof MODE !== 'undefined' && MODE !== 'live'){
+      dlg.hidden = true;
+      if (typeof toast === 'function') toast('演示模式：真实版本会保存进度并安全退出后台服务');
+      return;
+    }
     quitting = true;
     ok.disabled = true;
     if (cancel) cancel.disabled = true;
     ok.textContent = '正在退出…';
+    let quitOk = false;
+    let errMsg = '';
     try{
-      await fetch('/app/quit', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
-    }catch(_e){}
+      const r = await fetch('/app/quit', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+      if (r.ok){
+        const j = await r.json().catch(()=>({ok:true}));
+        if (!j || j.ok !== false) quitOk = true;
+        else errMsg = j.msg || '后台服务拒绝退出';
+      } else {
+        const j = await r.json().catch(()=>null);
+        errMsg = (j && j.msg) || ('退出请求失败（HTTP ' + r.status + '）');
+      }
+    }catch(_e){
+      // 后端如果在回包前就已经主动关服导致连接断开，通常表示已退出；但若仍报错则给退路
+      quitOk = true;
+    }
+    if (!quitOk){
+      quitting = false;
+      ok.disabled = false;
+      if (cancel) cancel.disabled = false;
+      ok.textContent = '保存并退出';
+      if (desc) desc.textContent = '退出未完成：' + (errMsg || '请重试或直接关闭后台窗口');
+      if (typeof toast === 'function') toast(errMsg || '退出失败');
+      return;
+    }
+    quitting = false;
     if (desc) desc.textContent = '已安全保存进度并停止后台服务，可以直接关闭本页面了。';
-    if (foot) foot.innerHTML = '<button class="btn-main" type="button" onclick="window.close()">关闭页面</button>';
+    if (foot){
+      foot.innerHTML = '';
+      const dismiss = document.createElement('button');
+      dismiss.className = 'btn-ghost';
+      dismiss.type = 'button';
+      dismiss.textContent = '留在当前页';
+      dismiss.onclick = ()=>{ dlg.hidden = true; };
+      const closeBtn = document.createElement('button');
+      closeBtn.className = 'btn-main';
+      closeBtn.type = 'button';
+      closeBtn.textContent = '关闭页面';
+      closeBtn.onclick = ()=>{ window.close(); dlg.hidden = true; };
+      foot.appendChild(dismiss);
+      foot.appendChild(closeBtn);
+    }
   });
 })();

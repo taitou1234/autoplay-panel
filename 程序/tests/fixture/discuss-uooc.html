@@ -24,6 +24,14 @@ button{height:30px}
   <button class="layui-btn layui-btn-normal" id="sendBtn">发表</button>
 </div>
 
+<div class="comment-list">
+  <div class="comment-item">
+    <div class="author">张三</div>
+    <p>我觉得算法推荐挺方便的。</p>
+    <button class="layui-btn" id="floorReplyBtn">回复</button>
+  </div>
+</div>
+
 <div class="toast layui-layer-content" id="toast">发表太频繁，请等待 45 秒后再试</div>
 
 <script>
@@ -40,8 +48,8 @@ button{height:30px}
  * dump() 打出来，再按实际命中情况收窄。
  */
 (function () {
-  if (window.__UC && window.__UC.version === "1.1") return;
-  window.__UC = { version: "1.1" };
+  if (window.__UC && window.__UC.version === "1.2") return;
+  window.__UC = { version: "1.2" };
 
   function vis(e) {
     if (!e) return false;
@@ -155,10 +163,26 @@ button{height:30px}
     return { title: title.slice(0, 120), body: body.slice(0, 1200), text: (title + "\n" + body).trim() };
   }
 
-  /* 冷却提示。优课的冷却文案不固定，认三种：带秒数、带分钟数、只写「稍后」。
-     认到但取不到秒数时 left=-1，由 Python 侧按配置的默认冷却（60s）兜底。 */
+  /* 冷却与页面提示选择器。
+     提交被拦下（字数不够/敏感词/冷却/掉登录）时，优课会弹 layui/toast/alert 提示；
+     notice() 专门把当前可见的提示抓出来返回给 Python，避免用户看着“输入框没清空”干猜原因。 */
   var COOL_SEL = [".layui-layer-content", ".layui-layer-msg", ".toast", ".el-message",
                   ".ant-message", ".alert", ".tip", ".error"];
+  var NOTICE_SEL = COOL_SEL.concat([
+    ".layui-layer-dialog .layui-layer-content",
+    ".el-message-box__message",
+    ".ant-modal-body",
+    ".modal-body",
+    ".swal2-html-container",
+    "[role='alert']",
+    ".u-toast",
+    ".msg-box",
+    ".error-msg",
+    ".help-block",
+    ".invalid-feedback",
+    ".form-error",
+    ".el-form-item__error"
+  ]);
 
   function cooldown() {
     var pats = [
@@ -189,6 +213,27 @@ button{height:30px}
     });
     hits.sort(function (a, b2) { return (b2.left || 0) - (a.left || 0); });
     return hits[0] || { left: 0, raw: "" };
+  }
+
+  function notice() {
+    var seen = {}, list = [];
+    frames().forEach(function (doc) {
+      NOTICE_SEL.forEach(function (sel) {
+        all(sel, doc).filter(vis).forEach(function (e) {
+          var s = txt(e);
+          if (!s || s.length < 2 || s.length > 180) return;
+          if (/^(确定|取消|关闭|知道了|×|x)$/i.test(s)) return;
+          if (seen[s]) return;
+          seen[s] = 1;
+          list.push(s);
+        });
+      });
+    });
+    var cd = cooldown();
+    if (cd && cd.raw && !seen[cd.raw]) {
+      list.unshift(cd.raw);
+    }
+    return { text: list[0] || "", list: list.slice(0, 5) };
   }
 
   /* 写内容。分两条路：
@@ -233,34 +278,114 @@ button{height:30px}
     }
   }
 
-  /* 发表按钮。文字匹配优先，尺寸/位置过滤掉导航里的同名链接。
-     故意排除「取消 / 关闭 / 返回」这类，免得点错。 */
-  var SUBMIT_WORDS = ["发表", "发布", "提交", "发送", "回复", "确定发布", "发表讨论"];
-  var SUBMIT_BAN = /取消|关闭|返回|删除|编辑|登录|退出|上一页|下一页/;
+  /* 发表按钮。
+     优先匹配发帖输入框所属表单 / 回复编辑器容器内的主提交按钮，
+     明确排除评论楼层里给他人的「回复」按钮，避免点错导致输入框永远不清空。 */
+  var SUBMIT_PRIMARY = ["发表", "发布", "提交", "发送", "确定发布", "发表讨论", "发表回复", "立即发表", "确认提交"];
+  var SUBMIT_WORDS = SUBMIT_PRIMARY.concat(["回复"]);
+  var SUBMIT_BAN = /取消|关闭|返回|删除|编辑|登录|退出|上一页|下一页|收起|展开|举报|点赞|赞|收藏/;
+  var FLOOR_SEL = ".comment-item,.reply-item,.discuss-item,.thread-item,.floor,.comment-list,.reply-list,.threads,.replay-list,.discuz-reply-item";
+  var BOX_RE = /editor|reply|replay|comment-form|comment-box|publish|post-box|composer|write|input-box/i;
+
+  function _composerScope(c) {
+    if (!c || !c.el) return { form: null, box: null };
+    var el = c.el;
+    var form = el.closest ? el.closest("form") : null;
+    var box = form;
+    if (!box) {
+      var cur = el.parentElement, depth = 0;
+      while (cur && cur !== c.doc.body && depth < 5) {
+        depth++;
+        var cls = String(cur.className || "") + " " + String(cur.id || "");
+        if (BOX_RE.test(cls)) { box = cur; break; }
+        cur = cur.parentElement;
+      }
+    }
+    if (!box && el.parentElement) {
+      // 兜底：取包含按钮的最近一层小容器（避免把整页包进来）
+      var p = el.parentElement, d2 = 0;
+      while (p && p !== c.doc.body && d2 < 3) {
+        d2++;
+        if (all("button,input[type=button],input[type=submit],a", p).length > 0 &&
+            all("button,input[type=button],input[type=submit],a", p).length <= 12) {
+          box = p;
+          break;
+        }
+        p = p.parentElement;
+      }
+    }
+    return { form: form, box: box };
+  }
 
   function submitBtn() {
     var best = null, bestScore = -1;
-    frames().forEach(function (doc) {
+    var c = composer();
+    var scope = _composerScope(c);
+    var cRect = c ? c.el.getBoundingClientRect() : null;
+    var docs = c ? [c.doc] : frames();
+    // 万一输入框在 iframe 里但提交按钮在主文档里，保留其他 frame 但降权
+    if (c) {
+      frames().forEach(function (d) { if (docs.indexOf(d) < 0) docs.push(d); });
+    }
+    docs.forEach(function (doc) {
+      var sameDoc = !c || doc === c.doc;
       all("button,a,span,div,input[type=button],input[type=submit]", doc).forEach(function (el) {
         if (!vis(el)) return;
         if (el.disabled || el.getAttribute("aria-disabled") === "true") return;
+        // 外层 div/span 包着真正的按钮或输入框时跳过，只评估叶子控件
+        if ((el.tagName === "DIV" || el.tagName === "SPAN") &&
+            el.querySelector("button,a,input,textarea")) return;
         var t = norm(txt(el) || el.value);
         if (!t || t.length > 8) return;
         if (SUBMIT_BAN.test(t)) return;
-        var hit = 0;
-        for (var i = 0; i < SUBMIT_WORDS.length; i++) if (t.indexOf(SUBMIT_WORDS[i]) >= 0) { hit = 1; break; }
-        if (!hit) return;
-        var s = 60 - t.length;
-        if (el.tagName === "BUTTON") s += 20;
-        if (/layui-btn|primary|submit|send/i.test(el.className || "")) s += 25;
-        // 按钮通常离输入框很近：距离越近分越高
-        var c = composer();
-        if (c) {
-          var a = el.getBoundingClientRect(), b2 = c.el.getBoundingClientRect();
-          var d = Math.abs(a.top - b2.bottom) + Math.abs(a.left - b2.left);
-          if (d < 400) s += 20;
+        // 排除「回复(12)」「3条回复」「回复张三」这类非提交按钮
+        if (/\d/.test(t)) return;
+        var exactPrimary = SUBMIT_PRIMARY.indexOf(t) >= 0;
+        var exactReply = (t === "回复");
+        var hit = exactPrimary || exactReply;
+        if (!hit) {
+          for (var i = 0; i < SUBMIT_PRIMARY.length; i++) {
+            if (t.indexOf(SUBMIT_PRIMARY[i]) >= 0) { hit = true; break; }
+          }
         }
-        if (s > bestScore) { bestScore = s; best = { el: el, text: t, score: s }; }
+        if (!hit) return;
+
+        var inForm = !!(scope.form && scope.form.contains(el));
+        var inBox = !!(scope.box && scope.box.contains(el));
+        var floorEl = el.closest ? el.closest(FLOOR_SEL) : null;
+        var inOtherFloor = !!(floorEl && (!c || !floorEl.contains(c.el)));
+
+        // 如果已经在评论楼层里（且输入框不在这个楼层里），绝不能把它当主提交按钮
+        if (inOtherFloor && !inForm && !inBox) return;
+
+        var s = 60 - t.length;
+        if (exactPrimary) s += 28;
+        else if (exactReply) s += 6;
+        if (el.tagName === "BUTTON" || el.tagName === "INPUT") s += 22;
+        else if (el.tagName === "A") s += 8;
+        var cls = String(el.className || "");
+        if (/replay-editor-btn|reply-editor-btn|publish-btn|submit-btn/i.test(cls)) s += 45;
+        else if (/layui-btn|primary|submit|send/i.test(cls)) s += 22;
+        if (sameDoc) s += 15;
+        if (inForm) s += 65;
+        else if (inBox) s += 55;
+        if (inOtherFloor) s -= 90;
+
+        if (c && sameDoc && cRect) {
+          var a = el.getBoundingClientRect();
+          // 提交按钮几乎总在输入框下方或右侧附近；远高于输入框顶部的通常是楼层回复或顶栏按钮
+          if (a.bottom < cRect.top - 30 && !inForm && !inBox) {
+            s -= 50;
+          } else {
+            var dy = Math.abs(a.top - cRect.bottom);
+            var dx = Math.abs(a.left - cRect.left);
+            var d = dy + dx * 0.4;
+            if (d < 120) s += 35;
+            else if (d < 260) s += 24;
+            else if (d < 420) s += 12;
+          }
+        }
+        if (s > bestScore) { bestScore = s; best = { el: el, text: t, score: s, inBox: inBox || inForm }; }
       });
     });
     return best;
@@ -306,13 +431,14 @@ button{height:30px}
                     cls: String(b.el.className || "").slice(0, 60) } : null,
       topic: topic(),
       cooldown: cooldown(),
+      notice: notice(),
       frames: frames().length - 1
     };
   }
 
   window.__UC = {
-    version: "1.1", composer: composer, topic: topic, cooldown: cooldown,
-    setText: setText, submitBtn: submitBtn, submit: submit, dump: dump,
+    version: "1.2", composer: composer, topic: topic, cooldown: cooldown,
+    notice: notice, setText: setText, submitBtn: submitBtn, submit: submit, dump: dump,
     hasComposer: function () { return !!composer(); }
   };
 })();
@@ -355,14 +481,28 @@ function run() {
   check("内容真的进了编辑器", /算法推荐/.test(back) && back.length > 20, back.slice(0, 30));
   check("写入方式是 execCommand（框架能收到）", r.method === "execCommand", r.method);
 
-  /* 5. 发表按钮：命中「发表」，不能是「取消」 */
+  /* 5. 发表按钮：命中「发表」，不能是「取消」也不能是楼层里的「回复」 */
   var b = U.submitBtn();
-  check("找到「发表」按钮", !!b && b.text === "发表", b && { text: b.text, tag: b.el.tagName });
+  check("找到「发表」按钮且不是楼层回复按钮",
+        !!b && b.text === "发表" && b.el.id === "sendBtn",
+        b && { text: b.text, id: b.el.id, tag: b.el.tagName });
   check("没有点发表（只是找）", window.__sent === 0, window.__sent);
+
+  /* 5b. 可见提示抓取：notice() 能抓出当前可见的 toast */
+  var nt = U.notice();
+  check("notice() 抓到页面可见提示", !!nt && /45\s*秒/.test(nt.text), nt);
 
   /* 6. 冷却消失后解析为 0 */
   document.getElementById("toast").style.display = "none";
   check("提示消失后冷却归零", U.cooldown().left === 0, U.cooldown());
+
+  /* 6b. 输入框在表单内，哪怕按钮文字叫「回复」，也要优先命中输入框内按钮而不是楼层「回复」 */
+  document.getElementById("sendBtn").textContent = "回复";
+  var b2 = U.submitBtn();
+  check("同名「回复」按钮优先命中输入框所属区域（不是楼层回复）",
+        !!b2 && b2.el.id === "sendBtn",
+        b2 && { text: b2.text, id: b2.el.id, score: b2.score });
+  document.getElementById("sendBtn").textContent = "发表";
 
   /* 7. dump 诊断字段齐全 */
   var d = U.dump();

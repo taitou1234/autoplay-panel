@@ -80,6 +80,14 @@ def _recalc_plan(p):
     p["score"] = round(score, 2)
     p["weighted"] = round(score / 100.0 * weight, 2)
     p["weighted_max"] = round(cap / 100.0 * weight, 2)
+    if weight <= 0 or p.get("unweighted"):
+        p["unweighted"] = True
+        p["left_score"] = 0.0
+        p["need_posts"] = 0
+        p["target_posts"] = 0
+        p["full"] = True
+        return p
+    p["unweighted"] = False
     left = max(0.0, cap - score)
     p["left_score"] = round(left, 2)
     p["need_posts"] = int(math.ceil(left / per))
@@ -375,6 +383,31 @@ def plan_discuss(course_id, item, conf, hist=None):
     left_score = max(0.0, cap - score)
     need = int(math.ceil(left_score / per_post)) if per_post else None
 
+    # 权重 <= 0 的课程不计入课程总分（如讨论权重 0%）：
+    # 直接标记 unweighted=True、need_posts=0、target_posts=0、full=True，
+    # 防止在「全部课程 + 进度少的先」排序时排到真正需要刷分的课前面。
+    if weight <= 0:
+        return {
+            "course_id": str(course_id),
+            "weight": weight,
+            "unweighted": True,
+            "done": done,
+            "score": score,
+            "cap": cap,
+            "per_post": per_post,
+            "per_post_src": src,
+            "weighted": 0.0,
+            "weighted_max": 0.0,
+            "left_score": 0.0,
+            "need_posts": 0,
+            "target_posts": 0,
+            "policy": "skip",
+            "policy_auto": str(rule.get("policy") or "auto").lower() == "auto",
+            "participate_posts": int(rule.get("participate_posts") or 5),
+            "auto_full_limit": int(rule.get("auto_full_limit") or 200),
+            "full": True,
+        }
+
     # 刷多少条：只认成绩页差额，不再因为「条数多」降成参与档。
     #
     # 2026-11-12 改：以前 policy=auto 遇到差额 > auto_full_limit（30 条）就
@@ -399,6 +432,7 @@ def plan_discuss(course_id, item, conf, hist=None):
     return {
         "course_id": str(course_id),
         "weight": weight,
+        "unweighted": False,
         "done": done,
         "score": score,
         "cap": cap,
@@ -553,13 +587,17 @@ def render(res):
                             it["score"], it["weighted"]))
         p = r.get("discuss")
         if p:
-            lines.append("  ---- 讨论: 权重%s 已发%s条 累计%s/%s 分（每条%s，来源：%s）"
-                         % (p["weight"], p["done"], p["score"], p["cap"],
-                            p["per_post"], p["per_post_src"] or "未知"))
-            lines.append("       当前加权 %.2f / 满分 %.2f，刷满还差 %d 条；本轮计划 %d 条（%s）"
-                         % (p["weighted"], p["weighted_max"], p["need_posts"],
-                            p["target_posts"],
-                            "满档" if p["policy"] == "full" else "参与档"))
+            if p.get("unweighted") or float(p.get("weight") or 0) <= 0:
+                lines.append("  ---- 讨论: 权重 0%%（不计分，跳过自动发表） 已发%s条"
+                             % (p["done"],))
+            else:
+                lines.append("  ---- 讨论: 权重%s 已发%s条 累计%s/%s 分（每条%s，来源：%s）"
+                             % (p["weight"], p["done"], p["score"], p["cap"],
+                                p["per_post"], p["per_post_src"] or "未知"))
+                lines.append("       当前加权 %.2f / 满分 %.2f，刷满还差 %d 条；本轮计划 %d 条（%s）"
+                             % (p["weighted"], p["weighted_max"], p["need_posts"],
+                                p["target_posts"],
+                                "满档" if p["policy"] == "full" else "参与档"))
     return "\n".join(lines)
 
 

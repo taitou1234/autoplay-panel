@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -38,6 +39,8 @@ def item(weight, score, done):
 
 
 def main():
+    LINES.clear()
+    FAILS[0] = 0
     conf = {"courses": {}, "default": dict(grades.DEFAULT_CONF)}
 
     # 1. 解析：成绩表文本行 → 结构化
@@ -136,10 +139,26 @@ def main():
        99 < (grades.cache_age() or 0) < 103, grades.cache_age())
     grades.cache_clear()
 
+    # 11. 权重为 0（不计分）的课程：直接跳过，不算出 need_posts=100 抢跑
+    p0 = grades.plan_discuss("1337647066", item(0, 0, 0), conf, {})
+    ck("权重 0% 课程标记为 unweighted=True", p0.get("unweighted") is True, p0)
+    ck("权重 0% 课程 need_posts=0 且 target_posts=0",
+       p0["need_posts"] == 0 and p0["target_posts"] == 0 and p0["full"] is True,
+       (p0["need_posts"], p0["target_posts"], p0["full"]))
+    p0_re = grades._recalc_plan(dict(p0, score=0, done=0))
+    ck("_recalc_plan 仍保持 0 权重课程不计分",
+       p0_re["need_posts"] == 0 and p0_re["target_posts"] == 0 and p0_re["full"] is True,
+       p0_re)
+
     print("\n".join(LINES))
     print("\n结果：%s" % ("全部通过（%d 项）" % len(LINES) if not FAILS[0]
                         else "失败 %d 项" % FAILS[0]))
     return 0 if not FAILS[0] else 1
+
+
+class TestGrades(unittest.TestCase):
+    def test_all(self):
+        self.assertEqual(main(), 0)
 
 
 if __name__ == "__main__":

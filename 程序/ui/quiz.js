@@ -323,8 +323,8 @@
       if (!r.text){ setStat(fillStat, '剪贴板是空的', 'err'); return; }
       ansEl.value = r.text;
       ansEl.focus();
-      autoGrow();
-      updateAnsMeta();
+      // 触发 input 事件以同步自动增高、字数统计，并在之前已填入时自动复位步骤状态
+      ansEl.dispatchEvent(new Event('input', {bubbles:true}));
       // 剪贴板被两个功能共用（抓题写题目、复制答案写答案）。用户忘了复制答案时
       // 这里灌进来的就是题目本身，填下去会一脸懵 —— 认出来直接说。
       const looksLikeQuiz = /请按题号逐条回答|\[\s*(单选|多选|判断|填空|简答)\s*\]/.test(r.text);

@@ -256,13 +256,36 @@ function toast(msg){
 }
 
 /* 停止确认：用面板自己的弹窗，不用浏览器自带 confirm（样式和主题对不上，
-   按钮还会写成 OK / Cancel）。 */
+   按钮还会写成 OK / Cancel）。支持两按钮（askConfirm）与三按钮选择（askChoice）。 */
 let cfResolve = null;
 function askConfirm(opt){
   return new Promise(res=>{
     cfResolve = res;
     $('#cfTitle').textContent = opt.title || '确认一下';
     $('#cfDesc').textContent = opt.desc || '';
+    const cancel = $('#cfCancel');
+    if (cancel) cancel.textContent = opt.cancel || '再想想';
+    const alt = $('#cfAlt');
+    if (alt) alt.hidden = true;
+    const ok = $('#cfOk');
+    ok.textContent = opt.ok || '确定';
+    ok.className = 'btn-main' + (opt.danger ? ' danger' : '');
+    $('#cfDlg').hidden = false;
+    setTimeout(()=>{ try{ ok.focus(); }catch(e){} }, 30);
+  });
+}
+function askChoice(opt){
+  return new Promise(res=>{
+    cfResolve = res;
+    $('#cfTitle').textContent = opt.title || '请选择';
+    $('#cfDesc').textContent = opt.desc || '';
+    const cancel = $('#cfCancel');
+    if (cancel) cancel.textContent = opt.cancel || '取消';
+    const alt = $('#cfAlt');
+    if (alt){
+      alt.textContent = opt.alt || '';
+      alt.hidden = !opt.alt;
+    }
     const ok = $('#cfOk');
     ok.textContent = opt.ok || '确定';
     ok.className = 'btn-main' + (opt.danger ? ' danger' : '');
@@ -274,10 +297,13 @@ function closeCf(v){
   const d = $('#cfDlg');
   if (!d || d.hidden) return;
   d.hidden = true;
+  const alt = $('#cfAlt');
+  if (alt) alt.hidden = true;
   const r = cfResolve; cfResolve = null;
   if (r) r(v);
 }
 $('#cfOk').onclick = ()=>closeCf(true);
+if ($('#cfAlt')) $('#cfAlt').onclick = ()=>closeCf('alt');
 $('#cfCancel').onclick = ()=>closeCf(false);
 $('#cfScrim').onclick = ()=>closeCf(false);
 document.addEventListener('keydown', e=>{
@@ -465,15 +491,35 @@ function currentTask(S){
   const disc = window.DISC_STATE || {};
   const ex = window.TASK_EXTRA;
   const exOk = ex && ex.until > Date.now();
-  let who = pn, what = '', tone = 'off', detail = '', pct = -1;
+  let who = pn, what = '', tone = 'off', detail = '', pct = -1, countText = '';
 
   /* 顺序按「谁更该被看见」：要人动手的 > 正在跑的任务 > 待机/空档 */
-  if (s.standby){
+  if (s.standby && !disc.busy && !disc.needs_login){
     who = '挂机台'; what = '待机中'; tone = 'off';
     detail = '请选择课程平台';
   } else if (s.alert){
     what = '被拦截'; tone = 'warn';
     detail = (s.alert.code ? s.alert.code + ' · ' : '') + '要你输验证码';
+  } else if (disc.busy){
+    who = '讨论';
+    const dNeedLogin = !!(disc.needs_login || disc.phase === 'login');
+    what = dNeedLogin ? '要登录' : (disc.phase === 'refresh' ? '读成绩' : '发表中');
+    tone = dNeedLogin ? 'warn' : 'ok';
+    const dTot = Number(disc.total || 0), dDone = Number(disc.done || 0);
+    if (dTot > 0){
+      pct = Math.max(0, Math.min(100, Math.round(dDone * 100 / dTot)));
+      countText = dDone + '/' + dTot + ' 条';
+    } else if (disc.pct !== undefined && disc.pct !== null && Number(disc.pct) >= 0){
+      pct = Math.max(0, Math.min(100, Math.round(Number(disc.pct))));
+    }
+    const parts = [];
+    if (dTot > 0) parts.push(dDone + '/' + dTot);
+    if (disc.course) parts.push(disc.course);
+    if (disc.step) parts.push(disc.step);
+    detail = parts.length ? parts.join(' · ') : (disc.msg || '正在发帖');
+  } else if (disc.needs_login && !s.running){
+    who = '讨论'; what = '要登录'; tone = 'warn';
+    detail = disc.msg || '优课登录已失效，请先在浏览器重新登录';
   } else if (liveDead()){
     what = liveStopped() ? '已停止' : '连接中断'; tone = 'off';
     detail = liveStopped() ? '驱动没在跑' : '状态 15 秒没更新';
@@ -482,9 +528,6 @@ function currentTask(S){
     detail = '刷课已停手，登录后自动续上';
   } else if (exOk){
     who = ex.who; what = ex.what; tone = 'ok'; detail = ex.detail || '正在处理';
-  } else if (disc.busy){
-    who = '讨论'; what = '发表中'; tone = 'ok';
-    detail = disc.msg || '正在发帖';
   } else if (s.paused){
     /* 自己按的暂停 = 灰（没事）；驱动自己停的（登录失效等）= 橙（要你处理）。
        驱动每轮把原话写进 pause_reason，手动那档固定是「手动暂停」 */
@@ -503,7 +546,7 @@ function currentTask(S){
     if (v.exists && v.d > 0) pct = Math.min(100, Math.round(v.t / v.d * 100));
     detail = '本次 ' + fmt(se.elapsed_sec || 0);
   }
-  return {who: who, what: what, tone: tone, detail: detail, pct: pct,
+  return {who: who, what: what, tone: tone, detail: detail, pct: pct, countText: countText,
           plat: pn, section: useful(c.current_section) || '', extra: exOk ? ex : null};
 }
 
@@ -789,6 +832,7 @@ function renderHero(S){
             ok: '停止刷课', danger: true
           }).then(ok => { if (ok) ctl('stop'); });
         }
+        else if (act === 'retry') ctl('retry');
         else if (act === 'pip') toggleMini();
         return;
       }
@@ -1561,7 +1605,10 @@ function renderDetail(){
       sig += '|m' + V.s.memory.current + ':' + V.s.memory.sections.length + ':' +
         V.s.memory.sections.filter(x=>x.done).length;
   } else if (dTab === 'logs'){
+    const discEvs = (window.DISC_STATE && Array.isArray(window.DISC_STATE.events))
+      ? window.DISC_STATE.events : [];
     sig += '|' + (S.s.events||[]).map(e=>(e.t||'')+(e.a||'')).join('¦') +
+      '|' + discEvs.map(e=>(e.t||'')+(e.msg||'')).join('¦') +
       '|' + JSON.stringify(S.s.risk || {});
   }
   if (ul.dataset.sig === sig) return;
@@ -1831,10 +1878,19 @@ function renderDetail(){
       evs.push({ts: r.ts, t: (today ? '' : md) + ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'+('0'+d.getSeconds()).slice(-2),
                 a: '被平台拦截（9010 验证）· ' + bits.join(' · ')});
     });
+    const discEvs = (window.DISC_STATE && Array.isArray(window.DISC_STATE.events))
+      ? window.DISC_STATE.events : [];
+    discEvs.forEach(e=>{
+      if (!e || !e.msg) return;
+      const lv = e.level === 'err' ? ' lv-err'
+        : (e.level === 'warn' ? ' lv-warn' : (e.level === 'ok' ? ' lv-ok' : ''));
+      evs.push({ts: Number(e.ts || 0), t: e.t || '', a: '【讨论】' + e.msg, lv});
+    });
     evs.sort((x,y)=>y.ts-x.ts);
     evs.forEach(e=>{
       const li = document.createElement('li');
-      li.className = 'row' + (e.a.indexOf('被平台拦截')===0 ? ' lv-err' : logLevel(e.a));
+      li.className = 'row' + (e.lv !== undefined ? e.lv
+        : (e.a.indexOf('被平台拦截')===0 ? ' lv-err' : logLevel(e.a)));
       li.innerHTML = '<span class="th"></span><span class="tt"></span>';
       li.querySelector('.th').textContent = e.t;
       li.querySelector('.tt').textContent = e.a;
@@ -2209,7 +2265,9 @@ function fmtStamp(ts){
 async function loadNotify(){
   try{
     const r = await fetch('/notify?t='+Date.now(), {cache:'no-store'});
+    if (!r.ok) return null;
     const j = await r.json();
+    if (!j || j.ok === false) return null;
     const on = (j && j.channels) || [];
     const nm = $('#notifyName'), sb = $('#notifySub'), pi = $('#btnNotify');
     if (on.length){
@@ -2320,7 +2378,9 @@ $('#btnNotify').onclick = ()=>setDT('notify');
 $('#nClose').onclick = ()=>setDT(lastWorkTab || 'courses');
 /* 整屏页面点空白处不关闭；只有返回按钮 / ESC 能退出，避免误触 */
 document.addEventListener('keydown', e=>{
-  if (e.key === 'Escape' && (dTab === 'notify' || dTab === 'pref' || dTab === 'feedback'))
+  if (e.key !== 'Escape') return;
+  if (document.querySelector('.dlg:not([hidden]), #quietDrawer.open')) return;
+  if (dTab === 'notify' || dTab === 'pref' || dTab === 'feedback')
     setDT(lastWorkTab || 'courses');
 });
 document.querySelectorAll('#nPick button').forEach(b=>{
@@ -2328,7 +2388,10 @@ document.querySelectorAll('#nPick button').forEach(b=>{
 });
 
 $('#nSave').onclick = async ()=>{
-  const st = $('#nStat');
+  const st = $('#nStat'), bSave = $('#nSave'), bTest = $('#nTest');
+  if (bSave && bSave.disabled) return;
+  if (bSave) bSave.disabled = true;
+  if (bTest) bTest.disabled = true;
   st.textContent = '保存中…';
   try{
     const j = await saveNotify();
@@ -2344,11 +2407,17 @@ $('#nSave').onclick = async ()=>{
   }catch(e){
     st.textContent = '';
     toast('保存没成功，检查面板服务是否还在跑');
+  }finally{
+    if (bSave) bSave.disabled = false;
+    if (bTest) bTest.disabled = false;
   }
 };
 
 $('#nTest').onclick = async ()=>{
-  const st = $('#nStat');
+  const st = $('#nStat'), bSave = $('#nSave'), bTest = $('#nTest');
+  if (bTest && bTest.disabled) return;
+  if (bSave) bSave.disabled = true;
+  if (bTest) bTest.disabled = true;
   st.textContent = '正在发…';
   try{
     const t = await testNotify();
@@ -2356,6 +2425,10 @@ $('#nTest').onclick = async ()=>{
     toast(st.textContent);
     await loadNotify();
   }catch(e){ st.textContent = ''; toast('测试没发出去'); }
+  finally{
+    if (bSave) bSave.disabled = false;
+    if (bTest) bTest.disabled = false;
+  }
 };
 
 setTimeout(loadNotify, 900);
@@ -2549,6 +2622,9 @@ async function fbLoadPreview(showBox){
       }
       return FB_LAST_SUMMARY;
     }
+    if (showBox){
+      toast((j && j.msg) || '加载运行摘要失败');
+    }
   }catch(e){
     FB_LAST_SUMMARY = '【挂机助手 · 脱敏运行摘要】\n软件版本：v' + VER + '\n当前板块：' + (FB_FROM_BOARD || 'work') + '\n（离线演示态，未连接本地后端）';
     if (prev){
@@ -2653,7 +2729,7 @@ if ($('#fbTogglePrev')) $('#fbTogglePrev').onclick = async ()=>{
   }
   if (btn) btn.textContent = '加载中…';
   await fbLoadPreview(true);
-  if (btn) btn.textContent = '收起预览';
+  if (btn) btn.textContent = prev.hidden ? '预览摘要' : '收起预览';
 };
 if ($('#fbCfgToggle')) $('#fbCfgToggle').onclick = ()=>{
   const box = $('#fbCfgBox'), btn = $('#fbCfgToggle');
@@ -2873,12 +2949,19 @@ async function loadVersion(){
 }
 setTimeout(loadVersion, 1000);
 
-/* ---------- 线上更新检查（路线 A：检查 + 弹窗直链下载） ---------- */
+/* ---------- 线上更新检查与安全原地升级 ---------- */
 let _updLast = null;
+let _updStatus = null;
+let _updInFlight = false;
+function _friendlyAssetLabel(name){
+  const s = String(name || '').trim();
+  return s.startsWith('-v') ? ('挂机助手' + s) : s;
+}
 function renderUpdateInfo(d){
   _updLast = d || null;
   const tag = $('#verTag'), st = $('#updState'), notes = $('#updNotes'),
-        down = $('#updDown'), repoIn = $('#updRepo'), mirIn = $('#updMirror');
+        down = $('#updDown'), pageLink = $('#updPage'),
+        repoIn = $('#updRepo'), mirIn = $('#updMirror');
   if (repoIn && d && typeof d.repo === 'string' && !repoIn.matches(':focus')) repoIn.value = d.repo;
   if (mirIn && d && typeof d.mirror === 'string' && !mirIn.matches(':focus')) mirIn.value = d.mirror;
   if (!d) return;
@@ -2898,10 +2981,20 @@ function renderUpdateInfo(d){
     if (d.notes){ notes.textContent = (d.title ? d.title + (d.published_at ? ' · ' + d.published_at : '') + '\n\n' : '') + d.notes; notes.hidden = false; }
     else { notes.textContent = ''; notes.hidden = true; }
   }
+  if (pageLink){
+    const pUrl = d.page_url || (d.repo ? ('https://github.com/' + d.repo + '/releases/latest') : '');
+    if (pUrl && /^https?:\/\//i.test(pUrl)){
+      pageLink.href = pUrl;
+      pageLink.hidden = false;
+    } else {
+      pageLink.hidden = true;
+    }
+  }
   if (down){
     if (d.has_update && d.download_url){
+      const label = d.display_asset_name || _friendlyAssetLabel(d.asset_name);
       down.href = d.download_url;
-      down.textContent = d.asset_name ? ('手动下载 ' + d.asset_name) : ('手动下载 v' + d.latest);
+      down.textContent = label ? ('手动下载 ' + label) : ('手动下载 v' + d.latest);
       down.hidden = false;
     } else {
       down.hidden = true;
@@ -2911,8 +3004,13 @@ function renderUpdateInfo(d){
   if (applyBtn){
     const low = String(d.asset_name || d.download_url || '').split('?')[0].toLowerCase();
     const canPkg = !!(d.has_update && d.download_url && (low.endsWith('.zip') || low.endsWith('.dmg')));
+    const canInplace = !_updStatus || _updStatus.can_inplace !== false;
     applyBtn.hidden = !canPkg;
-    if (canPkg) applyBtn.textContent = '一键原地更新到 v' + d.latest;
+    if (canPkg){
+      applyBtn.textContent = canInplace ? ('一键原地更新到 v' + d.latest) : '开发目录不支持原地覆盖';
+      applyBtn.disabled = !canInplace || _updInFlight;
+      applyBtn.title = canInplace ? '' : ((_updStatus && _updStatus.mode_reason) || '当前在 Git 源码开发目录中，请用 git pull 或手动下载');
+    }
   }
 }
 let _updPollTimer = 0;
@@ -2920,12 +3018,23 @@ function renderUpgradeProgress(st){
   const wrap = $('#updProgressWrap'), bar = $('#updProgressBar'), txt = $('#updProgressText'),
         applyBtn = $('#updApply');
   if (!wrap || !st) return;
+  _updStatus = st;
   const active = st.phase && st.phase !== 'idle';
+  const running = (st.phase === 'downloading' || st.phase === 'verifying' || st.phase === 'staging' || st.phase === 'restarting');
+  _updInFlight = running;
   wrap.hidden = !active;
-  if (!active) return;
-  if (bar) bar.style.width = Math.max(0, Math.min(100, Number(st.progress) || 0)) + '%';
-  if (txt) txt.textContent = st.msg || '';
-  if (applyBtn) applyBtn.disabled = (st.phase === 'downloading' || st.phase === 'verifying' || st.phase === 'staging' || st.phase === 'restarting');
+  if (active){
+    if (bar) bar.style.width = Math.max(0, Math.min(100, Number(st.progress) || 0)) + '%';
+    if (txt) txt.textContent = st.msg || '';
+  }
+  if (applyBtn && !applyBtn.hidden){
+    const canInplace = st.can_inplace !== false;
+    applyBtn.disabled = running || !canInplace;
+    if (!canInplace && _updLast && _updLast.latest){
+      applyBtn.textContent = '开发目录不支持原地覆盖';
+      applyBtn.title = st.mode_reason || '当前在 Git 源码开发目录中，请用 git pull 或手动下载';
+    }
+  }
 }
 async function pollUpgradeStatus(){
   clearTimeout(_updPollTimer);
@@ -2938,19 +3047,30 @@ async function pollUpgradeStatus(){
       _updPollTimer = setTimeout(pollUpgradeStatus, 700);
     }
   }catch(e){
-    const txt = $('#updProgressText'), bar = $('#updProgressBar');
-    if (bar) bar.style.width = '100%';
-    if (txt) txt.textContent = '旧版正在移入回收站并重启新版，请稍候几秒刷新或等待新版看板自动打开…';
+    // 只有确实已经触发升级并处于重启阶段时，断连才表示正在替换重启；平时打开弹窗断连不误报
+    if (_updInFlight){
+      const wrap = $('#updProgressWrap'), txt = $('#updProgressText'), bar = $('#updProgressBar');
+      if (wrap) wrap.hidden = false;
+      if (bar) bar.style.width = '100%';
+      if (txt) txt.textContent = '旧版正在移入回收站并重启新版，请稍候几秒刷新或等待新版看板自动打开…';
+    }
   }
 }
 async function checkOnlineUpdate(force){
   try{
     const r = await fetch('/update/check' + (force ? '?force=1&' : '?') + 't=' + Date.now(), {cache:'no-store'});
-    if (!r.ok) return null;
+    if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
     renderUpdateInfo(d);
     return d;
-  }catch(e){ return null; }
+  }catch(e){
+    const st = $('#updState');
+    if (st && $('#updDlg') && !$('#updDlg').hidden){
+      st.textContent = '检查更新失败（无法连接本地看板服务，请确认程序仍在运行）';
+      st.style.color = 'var(--warn)';
+    }
+    return null;
+  }
 }
 function openUpdateDlg(){
   const dlg = $('#updDlg'); if (!dlg) return;
@@ -3128,6 +3248,12 @@ $('#btnLog').onclick = ()=>{
   if (MODE === 'live') window.open('/driver.log', '_blank');
   else toast('演示版：真实版本会打开 driver.log 的完整滚动日志');
 };
+if ($('#btnDiscLog')){
+  $('#btnDiscLog').onclick = ()=>{
+    if (MODE === 'live') window.open('/discuss/log', '_blank');
+    else toast('演示版：真实版本会打开讨论完整日志（discuss.log）');
+  };
+}
 $('#alertJump').onclick = ()=>{ tFilter='manual'; setDT('courses'); };
 $('#qzGo').onclick = ()=>{ tFilter='manual'; setDT('courses'); };
 
@@ -3282,12 +3408,15 @@ function pipTick(){
   /* 第二行：刷课给当前节，其它任务给这一步在干什么 */
   const n = byId('p-name');
   if (n) n.textContent = doingBrush ? (useful(c.current_section) || '—') : (T.detail || '—');
-  /* 时间和倍速只在「真在播」时有意义：暂停/拦截时留着 5:00/15:00 会像还在跑 */
+  /* 时间和倍速只在「真在播」时有意义；讨论任务时展示已处理/总数与百分比 */
   const showVideo = doingBrush && T.pct >= 0;
+  const showDisc = !doingBrush && T.who === '讨论';
   const t = byId('p-time');
-  if (t) t.textContent = showVideo ? (fmt(v.t) + ' / ' + fmt(v.d)) : '';
+  if (t) t.textContent = showVideo ? (fmt(v.t) + ' / ' + fmt(v.d))
+    : (showDisc ? (T.countText || (T.pct >= 0 ? (T.pct + '%') : '')) : '');
   const r = byId('p-rate');
-  if (r) r.textContent = showVideo ? ((v.exists ? ((v.rate||1)+'x') : '') + ' · ' + P.name) : '';
+  if (r) r.textContent = showVideo ? ((v.exists ? ((v.rate||1)+'x') : '') + ' · ' + P.name)
+    : (showDisc && T.pct >= 0 ? (T.pct + '%') : '');
   const ch = byId('p-chap');
   if (ch) ch.textContent = doingBrush
     ? (c.chapters_total ? ((c.overall_pct||0)+'% · 第 '+c.current_chapter+'/'+c.chapters_total+' 章') : '')

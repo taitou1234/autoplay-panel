@@ -44,7 +44,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: autoplay-win-x64
-          path: 挂机助手-*-win-x64.zip
+          path: AutoPlay-*-win-x64.zip
 
   build-macos:
     needs: [test]
@@ -77,11 +77,11 @@ jobs:
           ln -s /Applications dmg_stage/Applications
           cp "scripts/mac_unlock.command" "dmg_stage/首次打不开点我.command"
           chmod +x "dmg_stage/首次打不开点我.command"
-          hdiutil create -volname "挂机助手 v${VER}" -srcfolder dmg_stage -ov -format UDZO "挂机助手-v${VER}-mac-${{ matrix.arch }}.dmg"
+          hdiutil create -volname "挂机助手 v${VER}" -srcfolder dmg_stage -ov -format UDZO "AutoPlay-v${VER}-mac-${{ matrix.arch }}.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: autoplay-mac-${{ matrix.arch }}
-          path: 挂机助手-*-mac-${{ matrix.arch }}.dmg
+          path: AutoPlay-*-mac-${{ matrix.arch }}.dmg
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')

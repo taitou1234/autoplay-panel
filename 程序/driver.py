@@ -2491,6 +2491,11 @@ def _run_driver_loop(target, panel_guard):
                 except Exception:
                     pass
                 emit("已继续"); log("[控制] 手动继续")
+            elif cmd == "retry":
+                _CTL["paused"] = False; _CTL["reason"] = ""
+                _LOOP.pop("skipped_sections", None)
+                _LOOP.pop("_verr_state", None)
+                emit("已清空跳过记录，重新尝试"); log("[控制] 收到重试指令，清空跳过记录")
             # —— 平台风控拦截（超星 9010 验证码等）：优先级最高，命中就整轮什么都不做 ——
             # 为什么必须放在所有动作之前：验证页里没有 video，旧逻辑会以为"视频丢了"，
             # 40 秒后跑去点"找视频"，白折腾几分钟还可能点到别的章节。

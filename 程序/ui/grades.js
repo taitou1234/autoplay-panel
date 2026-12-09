@@ -74,6 +74,8 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     if (bg){ bg.textContent = T.course_count || ''; bg.hidden = !T.course_count; }
     const G = groupsOf(), flat = flatOf(G);
     $('#gPlatMeta').textContent = G.groups.length + ' 个平台有数据';
+    /* 先确定默认选中课，再画左列，保证首次进入左右高亮一致 */
+    if (!flat.some(x => x.k === SEL)) SEL = flat.length ? flat[0].k : '';
 
     /* 左列：只列有课的平台；没数据的折成一行小字，别混进分组冒充平台 */
     const box = $('#gCourseBox');
@@ -107,7 +109,6 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     box.querySelectorAll('.gc').forEach(el => { el.onclick = () => { SEL = el.dataset.k; render(); }; });
 
     /* 右列：选中课程的考核项明细（用分组 key 定位，不用课程自带的 platform） */
-    if (!flat.some(x => x.k === SEL)) SEL = flat.length ? flat[0].k : '';
     const hit = flat.find(x => x.k === SEL);
     const cur = hit && hit.c;
     const dbox = $('#gDetailBox');
@@ -161,7 +162,13 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
         if (r.status === 404){ staleTip($('#gStat')); return null; }
         return r.json();
       })
-      .then(d => { if (d && d.ok) render(d); })
+      .then(d => {
+        if (d && d.ok) render(d);
+        else if (d){
+          const s = $('#gStat');
+          if (s){ s.textContent = d.msg || '成绩读取失败，请点「刷新成绩」重试'; s.className = 'dpStat err'; }
+        }
+      })
       .catch(() => { const s=$('#gStat'); if (s){ s.textContent='成绩读取失败 · 面板可能没起来，稍后点「刷新成绩」重试'; s.className='dpStat err'; } });
   }
   function refresh(){

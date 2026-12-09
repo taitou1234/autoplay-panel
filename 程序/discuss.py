@@ -248,6 +248,43 @@ def write_state(**kw):
     return st
 
 
+def write_step(phase, stage, step_msg, **extra):
+    """更新当前微步骤，不覆盖外层批量任务的进度字段（task_course / task_done / task_total 等）。
+
+    当外层正在跑批量任务（已有 task_course 或 task_item）时，同步拼出带上下文的 msg，
+    让新老界面都能同时看到「哪门课第几条」和「当前正在做什么」。
+    """
+    st = read_state()
+    task_course = str(st.get("task_course") or "").strip()
+    task_item = str(st.get("task_item") or "").strip()
+    prefix_parts = [p for p in (task_course, task_item) if p]
+    full_msg = (" · ".join(prefix_parts + [step_msg])) if prefix_parts else step_msg
+    payload = dict(phase=phase, stage=stage, step=stage, step_msg=step_msg, msg=full_msg)
+    payload.update(extra)
+    return write_state(**payload)
+
+
+def emit_event(msg, level="info"):
+    """记录一条讨论关键里程碑/异常事件到 discuss_state.json，供主看板日志页同步展示。"""
+    text = str(msg or "").strip()
+    if not text:
+        return []
+    st = read_state()
+    evs = st.get("events")
+    if not isinstance(evs, list):
+        evs = []
+    now = time.time()
+    evs.append({
+        "ts": now,
+        "t": time.strftime("%H:%M:%S", time.localtime(now)),
+        "level": level if level in ("info", "ok", "warn", "err") else "info",
+        "msg": text[:240],
+    })
+    evs = evs[-30:]
+    write_state(events=evs)
+    return evs
+
+
 # ---- 已答话题记账（防重复刷同一帖）------------------------------------------
 def fp_of(text):
     """话题指纹：去掉所有空白后取 sha1 前 12 位。
@@ -351,18 +388,68 @@ def dup_check(qtext, window):
             "submitted": bool(it.get("submitted"))}
 
 
-# ---- 中途停止（协作式：不杀线程，只在等待点检查）----------------------------
+# ---- 中途停止与掉登录（协作式：不杀线程，只在等待点检查）---------------------
 class StopRequested(RuntimeError):
     """用户在看板上点了「停止」。"""
 
 
+class LoginExpired(RuntimeError):
+    """优课登录已失效（页面跳回登录页 / passport）。"""
+
+
+def is_login_url(url):
+    """判断页面 URL 是否已跳回优课/平台登录页。"""
+    u = (url or "").lower()
+    return ("/login" in u) or ("passport" in u) or ("/user/login" in u)
+
+
+def extract_course_id(url):
+    """从优课 URL 里提取课程 ID（/course/<数字>），拿不到返回空串。"""
+    m = re.search(r"/course/(\d+)", str(url or ""))
+    return m.group(1) if m else ""
+
+
+def detect_open_course(tabs, names=None):
+    """从浏览器标签页列表中识别当前打开的优课课程（纯逻辑，不发网络请求）。
+
+    返回 {"course_id": str, "url": str, "is_discuss": bool, "name": str} 或 None。
+    """
+    names = names or {}
+    cands = []
+    for t in (tabs or []):
+        if t.get("type") and t.get("type") != "page":
+            continue
+        u = str(t.get("url") or "")
+        ul = u.lower()
+        if "uooc.net.cn" not in ul or is_login_url(ul):
+            continue
+        cid = extract_course_id(u)
+        if not cid:
+            continue
+        is_disc = bool(re.search(r"discuss|topic|talk|comment|bbs", ul))
+        cands.append((0 if is_disc else 1, cid, u, is_disc))
+    if not cands:
+        return None
+    cands.sort(key=lambda x: x[0])
+    _, cid, u, is_disc = cands[0]
+    return {
+        "course_id": cid,
+        "url": u,
+        "is_discuss": is_disc,
+        "name": str(names.get(cid) or ""),
+    }
+
+
 def begin_run():
-    """开一轮：记开始时间，并把上一轮的停止标记清掉。
+    """开一轮：记开始时间，并把上一轮的停止标记、掉登录与旧任务进度清掉。
 
     必须清 —— stop_ts 留在盘上，下一轮一开头就会被自己判成"已停止"。
     """
     ts = time.time()
-    write_state(run_started=ts, stop_ts=0)
+    write_state(run_started=ts, stop_ts=0, needs_login=False,
+                step="", step_msg="",
+                task_course="", task_course_id="", task_item="",
+                task_done=0, task_total=0, task_pct=-1, task_mode="")
     return ts
 
 
@@ -451,12 +538,16 @@ def uooc_tab(port, need_composer=False):
     """挑优课的讨论标签页。
 
     排序依据：URL 里带 discuss/topic 的最优先，其次页面里真有输入框的，
-    最后按可见性。不靠单一 URL 规则 —— 优课讨论页的 hash 路由带不带
-    discuss 这个词还不确定。
+    最后按可见性。如果所有优课标签页都已跳到登录页，直接抛 LoginExpired，
+    绝不拿登录页去抓题或填框。
     """
     pool = [t for t in _tabs(port) if "uooc.net.cn" in (t.get("url") or "").lower()]
     if not pool:
         raise RuntimeError("浏览器里没有优课标签页：先打开优课的讨论页再跑")
+    non_login = [t for t in pool if not is_login_url(t.get("url"))]
+    if not non_login:
+        raise LoginExpired("优课登录已失效（浏览器停在登录页），请先在浏览器里重新登录优课")
+    pool = non_login
     def score(t):
         u = (t.get("url") or "").lower()
         s = 0
@@ -464,8 +555,6 @@ def uooc_tab(port, need_composer=False):
             s += 50
         if re.search(r"#/\d", u):
             s += 10
-        if "/login" in u or "passport" in u:
-            s -= 100
         return -s
     pool.sort(key=lambda t: (score(t), 0 if _visible(t) else 1))
     last = ""
@@ -478,12 +567,18 @@ def uooc_tab(port, need_composer=False):
             last = str(e)
             continue
         try:
+            u_now = ((c.call("Runtime.evaluate", {"expression": "location.href", "returnByValue": True}, timeout=5)
+                      or {}).get("result") or {}).get("value") or t.get("url") or ""
+            if is_login_url(u_now):
+                raise LoginExpired("优课登录已失效（页面跳到了登录页），请在浏览器里重新登录优课")
             r = c.call("Runtime.evaluate", {
                 "expression": js("discuss_core.js") + ";\n!!(window.__UC && window.__UC.hasComposer())",
                 "returnByValue": True}, timeout=10)
             if ((r or {}).get("result") or {}).get("value") is True:
                 return t
             last = "页面上没有讨论输入框"
+        except LoginExpired:
+            raise
         except Exception as e:
             last = str(e)
         finally:
@@ -493,6 +588,20 @@ def uooc_tab(port, need_composer=False):
                 pass
     raise RuntimeError("优课的标签页里找不到讨论输入框（%s）。"
                        "先手动打开讨论页、点开输入框，再跑 --dump 看看结构" % last)
+
+
+def check_uooc_page(port, expected_course_id=""):
+    """统一检测当前优课页面是否掉登录，以及（若指定）是否停在目标课程下。"""
+    u = str(_ev(port, "location.href") or "")
+    if is_login_url(u):
+        raise LoginExpired("优课登录已失效（页面跳到了登录页），请先在浏览器里重新登录优课")
+    want = str(expected_course_id or "").strip()
+    if want:
+        got = extract_course_id(u)
+        if ("/home/course/%s" % want not in u) and (got != want):
+            raise RuntimeError("页面不在目标课程 %s（当前停在 %s），已中止以防串课"
+                               % (want, (u or "未知页面")[:80]))
+    return u
 
 
 def ds_tab(port, open_if_missing=True):
@@ -735,7 +844,7 @@ def uooc_dump(port):
 
 
 def uooc_check(port):
-    """确认眼前这一页真是讨论页：输入框 + 发表按钮都得在。
+    """确认眼前这一页真是讨论页：未掉登录 + 输入框 + 发表按钮都得在。
 
     实测（2026-11-10）：优课首页也能「找到」一个输入框（顶部搜索框），
     topic() 也能从页面里掐出一段导航文字。不拦住就会把讨论回复写进搜索框、
@@ -744,9 +853,12 @@ def uooc_check(port):
     t = uooc_tab(port)
     w = Winner(t, js("discuss_core.js"))
     try:
+        u_now = str(w.ev("location.href", script=False) or t.get("url") or "")
+        if is_login_url(u_now):
+            raise LoginExpired("优课登录已失效（页面跳到了登录页），请在浏览器里重新登录优课")
         d = w.evj("JSON.stringify((function(){var b=window.__UC.submitBtn();"
                   "return {c:!!window.__UC.composer(), b:!!b, txt:b?b.text:''};})())") or {}
-        url = (t.get("url") or "")[:70]
+        url = u_now[:70]
         if not d.get("c"):
             raise RuntimeError("没找到讨论输入框（当前页 %s）——"
                                "先在优课里点进具体讨论话题再跑" % url)
@@ -783,6 +895,23 @@ def uooc_cooldown(port):
         return (int(d.get("left") or 0), d.get("raw") or "")
     except Exception:
         return (0, "")
+    finally:
+        w.close()
+
+
+def uooc_notice(port):
+    """抓取优课页面当前可见的 toast / 弹窗 / 表单报错提示，用于提交被拦时说明原因。"""
+    try:
+        t = uooc_tab(port)
+        w = Winner(t, js("discuss_core.js"))
+    except Exception:
+        return ""
+    try:
+        d = w.evj("JSON.stringify(window.__UC.notice ? window.__UC.notice() : window.__UC.cooldown())") or {}
+        txt = str(d.get("text") or d.get("raw") or "").strip()
+        return txt[:160]
+    except Exception:
+        return ""
     finally:
         w.close()
 
@@ -1057,9 +1186,9 @@ def rate_gate(conf):
         left = oldest + 3600 - now + 2
         log("[频率] 这一小时已问 %d 次（上限 %d），等 %.0f 分钟让额度滚过去"
             % (len(calls), hourly, left / 60.0))
-        write_state(phase="pacing",
-                    msg="每小时 %d 条已用完，等 %.0f 分钟继续" % (hourly, left / 60.0),
-                    next_post_at=time.time() + left)
+        write_step("pacing", "pacing",
+                   "每小时 %d 条已用完，等 %.0f 分钟继续" % (hourly, left / 60.0),
+                   next_post_at=time.time() + left)
         t0 = time.time()
         while time.time() - t0 < left:
             time.sleep(min(1.5, left - (time.time() - t0)))
@@ -1073,7 +1202,7 @@ def rate_gate(conf):
         left = calls[-1] + gap - now
         if left > 0:
             log("[频率] 距上次提问不到 %.0f 秒，等 %.0f 秒" % (gap, left))
-            write_state(phase="pacing", msg="等提问间隔 %.0fs" % left)
+            write_step("pacing", "pacing", "等提问间隔 %.0fs" % left)
             t0 = time.time()
             while time.time() - t0 < left:
                 time.sleep(min(1.5, left - (time.time() - t0)))
@@ -1169,10 +1298,9 @@ def pace_for_next(conf):
     log("[节奏] 距上条帖子 %.0f 秒，下一条 %s 发，再等 %.0f 秒"
         % (now - last if last else 0,
            time.strftime("%H:%M:%S", time.localtime(deadline)), left))
-    write_state(phase="pacing",
-                msg="下一条 %s 发" % time.strftime("%H:%M:%S",
-                                                  time.localtime(deadline)),
-                next_post_at=deadline)
+    write_step("pacing", "pacing",
+               "下一条 %s 发" % time.strftime("%H:%M:%S", time.localtime(deadline)),
+               next_post_at=deadline)
     t0 = time.time()
     while time.time() - t0 < left:
         time.sleep(min(1.5, left - (time.time() - t0)))
@@ -1229,6 +1357,9 @@ def uooc_fill(port, text):
     t = uooc_tab(port, need_composer=True)
     w = Winner(t, js("discuss_core.js"))
     try:
+        u_now = str(w.ev("location.href", script=False) or t.get("url") or "")
+        if is_login_url(u_now):
+            raise LoginExpired("优课登录已失效（页面跳到了登录页），请在浏览器里重新登录优课")
         r = w.evj("JSON.stringify(window.__UC.setText(%s))" % json.dumps(text), timeout=20)
         if not (r or {}).get("ok"):
             raise RuntimeError("写进输入框失败：%s" % (r or {}).get("msg"))
@@ -1252,6 +1383,9 @@ def uooc_submit(port):
     t = uooc_tab(port, need_composer=True)
     w = Winner(t, js("discuss_core.js"))
     try:
+        u_now = str(w.ev("location.href", script=False) or t.get("url") or "")
+        if is_login_url(u_now):
+            raise LoginExpired("优课登录已失效（页面跳到了登录页），请在浏览器里重新登录优课")
         r = w.evj("JSON.stringify(window.__UC.submit())")
         if not (r or {}).get("ok"):
             raise RuntimeError("点发表失败：%s" % (r or {}).get("msg"))
@@ -1308,7 +1442,8 @@ def wait_cooldown(port, conf, on_tick=None):
     # 面板上不再写倒计时（一门课要发 100 条时，它会整晚挂着一句「等冷却 55s」，
     # 看着像卡住了）；只在技术日志里留一行，状态行保持「谁 · 第几条」。
     log("[节奏] 下一条还要等 %.0f 秒（%s）" % (left, raw or "本地记录"))
-    write_state(phase="cooldown", cooldown_until=time.time() + left)
+    write_step("cooldown", "cooldown", "等待平台冷却 %.0fs" % left,
+               cooldown_until=time.time() + left)
     t0 = time.time()
     while True:
         left = max(0.0, left - 1.5)
@@ -1406,7 +1541,7 @@ def should_resume(prev, stage):
 
 def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_driver=True,
              meta=None, log_run=True, reset_stop=True, course_key="", course_name="",
-             pace=False, extra_hint: str = ""):
+             pace=False, extra_hint: str = "", expected_course_id: str = ""):
     """跑一轮：查重 → 抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。
 
     manage_driver=False 用于批量模式（run_all）：外层整批只暂停/恢复一次，
@@ -1416,6 +1551,7 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
     pace=True 用于批量模式：提交前把和上条帖子的间隔拉到自然值（每小时
     ds_hourly 条摊开），单条手动跑不等。
     extra_hint 非空时追加到 prompt 末尾，不改变旧调用方的 prompt。
+    expected_course_id 非空时，抓题/填框/提交前均校验当前页确实属于该课程，防串课。
     """
     port = cdp_port()
     submit = conf["auto_submit"] if submit is None else submit
@@ -1427,9 +1563,12 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
     if reset_stop:
         begin_run()
 
-    def fail(stage, msg):
+    def fail(stage, msg, phase="error", needs_login=False):
         out.update(ok=False, stage=stage, msg=msg)
-        write_state(phase="error", stage=stage, msg=msg)
+        if needs_login:
+            out["needs_login"] = True
+        write_state(phase=phase, stage=stage, step=stage, step_msg=msg,
+                    msg=msg, needs_login=bool(needs_login))
         log("[失败:%s] %s" % (stage, msg))
         # 这一轮没在页面上留下要人接手的东西，就失败退出了 —— 把刷课恢复回去。
         # 留个暂停态会让人以为程序坏了（"我点开始它不动"）。
@@ -1446,8 +1585,10 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
         if out["driver_paused"]:
             log("[驱动] 已暂停自动刷课，免得它把讨论页切走")
     try:
-        write_state(phase="extract", stage="extract", msg="抓话题")
-        uooc_check(port)                # 不是讨论页立刻失败，别白花一次提问
+        write_step("extract", "extract", "抓话题")
+        if expected_course_id:
+            check_uooc_page(port, expected_course_id=expected_course_id)
+        uooc_check(port)                # 不是讨论页/掉登录立刻失败，别白花一次提问
         topic = uooc_topic(port)
         qtext = (topic.get("title", "") + "\n" + topic.get("body", "")).strip()
         # 只把题目本身发出去：万一话题正文里带了「提交人：张三」这类行，
@@ -1480,7 +1621,7 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
         wait_cooldown(port, conf)
         rate_gate(conf)                 # 提问间隔/每小时上限；这里的 DsRisk 不记次数
         check_stop()
-        write_state(phase="ask", stage="ask", msg="问 DeepSeek")
+        write_step("ask", "ask", "问 DeepSeek")
         # stage 必须同时写进 out：失败时 fail(out.get("stage")) 拿的是这个值。
         # 不写的话从抓题阶段带过来还是 "extract"，上层会把「DeepSeek 发不出去」
         # 误判成「这帖打不开/不能回」——2026-11-12 就是这么把整门课的素材判死的。
@@ -1509,13 +1650,16 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
 
         if dry:
             out.update(ok=True, stage="dry", msg="dry-run：没写进页面")
-            write_state(phase="idle", stage="dry", msg="dry-run 完成", answer=ans)
+            write_step("idle", "dry", "dry-run 完成", answer=ans)
             # dry 没碰页面，刷课可以立刻回去
             if manage_driver and should_resume(out.get("driver_prev"), "dry"):
                 resume_control()
             return out
 
-        write_state(phase="fill", stage="fill", msg="写进输入框")
+        write_step("fill", "fill", "写进输入框")
+        out.update(stage="fill")
+        if expected_course_id:
+            check_uooc_page(port, expected_course_id=expected_course_id)
         f = uooc_fill(port, ans)
         out.update(stage="fill", fill=f)
         log("[填写] %s，回读 %d 字" % (f.get("method"), f.get("back_len")))
@@ -1524,8 +1668,8 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
 
         if not submit:
             out.update(ok=True, stage="filled", msg="已填好，等你检查后自己点发表")
-            write_state(phase="waiting", stage="filled", msg="已填，等人工发表",
-                        answer=ans, question=qtext[:200])
+            write_step("waiting", "filled", "已填，等人工发表",
+                       answer=ans, question=qtext[:200])
             if log_run:
                 run_log(action="fill", **(meta or {}),
                         title=(topic.get("title") or "")[:60],
@@ -1536,19 +1680,30 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
             # 自然节奏：和上条真帖子隔开 3600/ds_hourly±30% 秒再点「发表」，
             # 填好等这一下也像人写完在检查。只等真提交，dry/只填不发不等。
             pace_for_next(conf)
-        write_state(phase="submit", stage="submit", msg="提交")
+        write_step("submit", "submit", "提交发表")
+        out.update(stage="submit")
+        if expected_course_id:
+            check_uooc_page(port, expected_course_id=expected_course_id)
         s = uooc_submit(port)
         # 提交后回读：点了按钮不等于发出去了。输入框被页面清空是最硬的信号，
-        # 没清空就说明校验没过（字数不够/内容重复），得让人去看一眼。
+        # 没清空就说明校验没过（字数不够/内容重复/误点按钮/冷却），抓出页面可见提示。
         left = _composer_len(port)
+        notice = ""
+        submit_reason = ""
         if left < 0:
             sent, msg2 = None, "已提交（%s），没能回读输入框" % s.get("text")
         elif left == 0:
             sent, msg2 = True, "已提交（%s），输入框已清空" % s.get("text")
         else:
             sent = False
-            msg2 = ("点了「%s」，但输入框还剩 %d 字 —— 可能被拦下了，去看一眼"
-                    % (s.get("text"), left))
+            notice = uooc_notice(port)
+            if notice:
+                submit_reason = "点了「%s」但输入框还剩 %d 字（页面提示：%s）" % (
+                    s.get("text"), left, notice)
+            else:
+                submit_reason = "点了「%s」但输入框还剩 %d 字（可能被页面拦下或点错按钮）" % (
+                    s.get("text"), left)
+            msg2 = submit_reason
         now = time.time()
         nxt = 0.0
         if sent is not False:
@@ -1558,19 +1713,22 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
                 nxt = now + natural_gap(conf)
                 _NEXT_POST_AT[0] = nxt
             history_add(fp_of(qtext), topic.get("title") or qtext[:40], True)
-        out.update(ok=True, stage="submitted", submit=s, submit_ok=sent, msg=msg2)
-        write_state(phase="idle", stage="submitted",
-                    msg=msg2, submit_ok=sent,
-                    answer=ans, last_post_at=now, next_post_at=nxt)
+        out.update(ok=True, stage="submitted", submit=s, submit_ok=sent,
+                   submit_reason=submit_reason, page_notice=notice, msg=msg2)
+        write_step("idle", "submitted", msg2, submit_ok=sent,
+                   answer=ans, last_post_at=now, next_post_at=nxt)
         log("[提交] %s" % msg2)
         if log_run:
             run_log(action="submit", **(meta or {}),
                     title=(topic.get("title") or "")[:60],
                     answer=ans, chars=len(ans), submitted=(sent is not False),
-                    submit_ok=sent)
+                    submit_ok=sent, fail_reason=submit_reason, page_notice=notice)
         if manage_driver and should_resume(out.get("driver_prev"), "submitted"):
             resume_control()
         return out
+    except LoginExpired as e:
+        emit_event(str(e), level="warn")
+        return fail("login", str(e)[:300], phase="login", needs_login=True)
     except StopRequested as e:
         out["stopped"] = True
         return fail("stopped", str(e))
@@ -1702,16 +1860,35 @@ def uooc_courses(port):
 
 
 def uooc_open_board(port, course_id, board):
-    """切到「某门课 + 某个讨论版块」，等列表渲染出来。"""
-    cur = _ev(port, "location.href") or ""
-    target = "/home/course/%s" % course_id
-    if target in cur:
-        _ev(port, "location.hash='#/%s'" % board)
-    else:
-        _ev(port, "location.href=%s"
-            % json.dumps(COURSE_URL % course_id + "#/" + board))
-    # 列表是 Angular 渲染的，4 秒够；再等一轮防止慢网抢跑
-    time.sleep(4.5)
+    """切到「某门课 + 某个讨论版块」，强校验 URL 确实进入目标课程，绝不串课。
+
+    若第一次跳转后浏览器仍停在别的课（或没切过去），自动重试 1 次；
+    一旦发现跳到了登录页立刻抛 LoginExpired；重试后仍不在目标课程则抛明确中文错误。
+    """
+    cid = str(course_id or "").strip()
+    target = "/home/course/%s" % cid
+    full_url = COURSE_URL % cid + "#/" + board
+    last_url = ""
+    for attempt in (1, 2):
+        cur = str(_ev(port, "location.href") or "")
+        if is_login_url(cur):
+            raise LoginExpired("优课登录已失效（页面跳到了登录页），请在浏览器里重新登录优课")
+        if attempt == 1 and target in cur:
+            _ev(port, "location.hash='#/%s'" % board)
+        else:
+            _ev(port, "location.href=%s" % json.dumps(full_url))
+        # 等页面切到目标课程 + Angular 渲染列表
+        time.sleep(4.5)
+        after = str(_ev(port, "location.href") or "")
+        last_url = after
+        if is_login_url(after):
+            raise LoginExpired("优课登录已失效（切课后跳到了登录页），请在浏览器里重新登录优课")
+        if (target in after) or (extract_course_id(after) == cid):
+            return after
+        log("[切课] 第 %d 次切到课程 %s 未生效（当前停在 %s），准备重试…"
+            % (attempt, cid, after[:80]))
+    raise RuntimeError("切课失败：目标课程 %s，但浏览器仍停在 %s（已拦截，防止把别的课当成本课）"
+                       % (cid, (last_url or "未知页面")[:80]))
 
 
 def uooc_topic_links(port, limit=5):
@@ -1722,11 +1899,28 @@ def uooc_topic_links(port, limit=5):
         return []
 
 
-def uooc_open_topic(port, href):
-    """打开某个话题详情页。href 形如 #/discussdetail/com/123。"""
+def uooc_open_topic(port, href, expected_course_id=""):
+    """打开某个话题详情页。href 形如 #/discussdetail/com/123。
+
+    传入 expected_course_id 时，切页前后均核对仍在目标课程下，且绝不忽略掉登录。
+    """
     h = href if href.startswith("#") else "#" + href
-    _ev(port, "location.hash=%s" % json.dumps(h))
+    cid = str(expected_course_id or "").strip()
+    cur = str(_ev(port, "location.href") or "")
+    if is_login_url(cur):
+        raise LoginExpired("优课登录已失效（页面跳到了登录页），请在浏览器里重新登录优课")
+    if cid and ("/home/course/%s" % cid not in cur) and (extract_course_id(cur) != cid):
+        _ev(port, "location.href=%s" % json.dumps(COURSE_URL % cid + h))
+    else:
+        _ev(port, "location.hash=%s" % json.dumps(h))
     time.sleep(4.5)
+    after = str(_ev(port, "location.href") or "")
+    if is_login_url(after):
+        raise LoginExpired("优课登录已失效（打开话题后跳到了登录页），请在浏览器里重新登录优课")
+    if cid and ("/home/course/%s" % cid not in after) and (extract_course_id(after) != cid):
+        raise RuntimeError("打开话题失败：目标课程 %s，但浏览器仍停在 %s（已拦截，防止串课）"
+                           % (cid, (after or "未知页面")[:80]))
+    return after
 
 
 def plan_all(port=None):
@@ -1832,6 +2026,8 @@ def topic_pool(port, course_id, want=0, max_per_board=40, rounds=3):
     for board, label in BOARDS:
         try:
             uooc_open_board(port, course_id, board)
+        except LoginExpired:
+            raise
         except Exception as e:
             log("[话题池] %s 打开失败：%s" % (label, str(e)[:80]))
             continue
@@ -1918,6 +2114,10 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
                 % (tag, plan["score"], plan["cap"], plan["per_post"],
                    plan["per_post_src"], plan["need_posts"], plan["target_posts"],
                    "满档" if plan["policy"] == "full" else "参与档"))
+            if plan.get("unweighted") or float(plan.get("weight") or 0) <= 0:
+                log("[刷满] %s 讨论权重为 0%%（不计分），跳过" % tag)
+                out["courses"].append(dict(plan, posted=0, delta_score=0, skip="不计分/权重0%"))
+                continue
             if plan["full"]:
                 out["courses"].append(dict(plan, posted=0, delta_score=0))
                 continue
@@ -1940,6 +2140,7 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
             posting = 0
             i = 0
             miss = 0        # 连续几条打不开/不能回
+            submit_fail = 0 # 连续提交未清空次数
             cap = max_posts if max_posts else need   # 默认不额外限条数，目标由差额决定
             while i < len(pool) and posting < need and posting < cap:
                 if stopped():
@@ -1949,12 +2150,22 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
                 if on_step:
                     on_step({"course_id": cid, "index": posting + 1,
                              "total": need, "board": it["board"]})
+                write_state(phase="running", stage="to_full",
+                            task_mode="to_full", task_course=tag,
+                            task_course_id=str(cid),
+                            task_item="第 %d/%d 条" % (posting + 1, need),
+                            task_done=posting, task_total=need,
+                            task_pct=round(posting * 100.0 / need) if need else 0)
                 log("[刷满] %s 第 %d/%d 条 → %s" % (tag, posting + 1, need, it["board"]))
-                uooc_open_topic(port, it["href"])
+                uooc_open_topic(port, it["href"], expected_course_id=str(cid))
                 r = run_once(conf, submit=submit, dry=dry, force=True,
                              manage_driver=False, log_run=False,
                              course_key=cid, course_name="课程%s" % cid,
-                             pace=True)
+                             pace=True, expected_course_id=str(cid))
+                if r.get("needs_login") or r.get("stage") == "login":
+                    out.update(ok=False, stage="login", needs_login=True,
+                               msg=r.get("msg") or "优课登录已失效")
+                    break
                 if r.get("stage") == "dup":
                     log("[刷满] 这条话题答过，换下一个")
                     continue
@@ -1969,7 +2180,22 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
                             log("[刷满] 连续 %d 条打不开或不能回，这门课先放下" % miss)
                             break
                     continue
+                if submit and not dry and r.get("submit_ok") is False:
+                    submit_fail += 1
+                    reason = r.get("submit_reason") or r.get("msg") or "提交后输入框未清空"
+                    run_log(action="submit", course_id=str(cid), board=it["board"],
+                            href=it["href"],
+                            title=((r.get("topic") or {}).get("title") or "")[:60],
+                            answer=r.get("answer", ""), chars=len(r.get("answer") or ""),
+                            submitted=False, submit_ok=False,
+                            fail_reason=reason, page_notice=r.get("page_notice") or "")
+                    log("[刷满] 提交被拦下（连续 %d 次）：%s" % (submit_fail, reason))
+                    if submit_fail >= 2:
+                        emit_event("「%s」连续 %d 次提交被拦下已暂停：%s" % (tag, submit_fail, reason), level="err")
+                        break
+                    continue
                 miss = 0
+                submit_fail = 0
                 posting += 1
                 out["posted"] += 1
                 rec = {"course_id": str(cid), "board": it["board"], "href": it["href"],
@@ -2009,6 +2235,14 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
             out["courses"].append(dict(plan, posted=posting,
                                        score_before=score0, done_before=done0,
                                        delta_score=round((plan.get("score") or 0) - score0, 2)))
+            if out.get("needs_login"):
+                break
+
+        if out.get("needs_login"):
+            write_state(phase="login", stage="login", needs_login=True,
+                        msg=out.get("msg") or "优课登录已失效，请重新登录")
+            log("[刷满] %s" % out.get("msg"))
+            return out
 
         total_posted = out["posted"]
         done_full = sum(1 for c in out["courses"] if c.get("full"))
@@ -2026,6 +2260,11 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
                 notify_phone(title, body, level="info" if out.get("ok") else "warn")
             except Exception as e:
                 log("[通知] 组文案失败：%s" % str(e)[:80])
+    except LoginExpired as e:
+        out.update(ok=False, stage="login", needs_login=True, msg=str(e)[:300])
+        write_state(phase="login", stage="login", needs_login=True, msg=out["msg"])
+        emit_event(out["msg"], level="warn")
+        log("[刷满] 登录失效：%s" % str(e)[:200])
     except Exception as e:
         out.update(ok=False, stage="to_full", msg=str(e)[:300])
         write_state(phase="error", stage="to_full", msg=str(e)[:300])

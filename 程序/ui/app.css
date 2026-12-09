@@ -164,7 +164,7 @@ select:focus-visible{border-color:var(--info)}
 
 /* ── 侧栏 ── */
 .nav{
-  display:flex;flex-direction:column;padding:0 12px 12px;min-height:0;min-width:0;
+  width:244px;display:flex;flex-direction:column;padding:0 12px 12px;min-height:0;min-width:0;
   background:var(--nav);border-right:1px solid var(--line);
   box-shadow:1px 0 0 rgba(255,255,255,.02);
 }
@@ -204,23 +204,26 @@ select:focus-visible{border-color:var(--info)}
 .dot.warn{background:var(--warn);box-shadow:0 0 0 3px rgba(245,158,11,.18)}
 .dot.off,.dot.idle{background:#526078;box-shadow:none}
 
-/* 全局实时监视卡 */
+/* 全局实时监视卡：宽高固定，不随框内文字或窗口缩放而变化 */
 .statbox{
-  flex:none;margin:2px 0 8px;padding:12px 13px;border-radius:13px;
+  flex:none;width:220px;height:87px;margin:2px 0 8px;padding:12px 13px;border-radius:13px;
   background:linear-gradient(180deg,var(--card2),var(--card));
   border:1px solid var(--line2);box-shadow:var(--shadow-card);
-  display:flex;flex-direction:column;gap:8px;
+  display:flex;flex-direction:column;gap:8px;overflow:hidden;
 }
-.statbox .top{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--fg2)}
-.statbox .top b{color:var(--fg);font-weight:600}
-.prog{height:5px;background:var(--track);border-radius:99px;overflow:hidden}
+.statbox .top{display:flex;align-items:center;gap:7px;height:20px;font-size:12px;color:var(--fg2);min-width:0;white-space:nowrap}
+.statbox .top b{color:var(--fg);font-weight:600;flex:none;white-space:nowrap}
+#bSt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prog{flex:none;height:5px;background:var(--track);border-radius:99px;overflow:hidden}
 .prog i{
   display:block;height:100%;width:0;border-radius:99px;
   background:linear-gradient(90deg,var(--ok),#6ee7b7);
   transition:width var(--t-3) var(--e-out);
 }
-.statbox .nums{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg3);font-variant-numeric:tabular-nums}
-.statbox .nums b{color:var(--fg1);font-weight:600}
+.statbox .nums{display:flex;align-items:center;gap:6px;height:20px;font-size:12px;color:var(--fg3);font-variant-numeric:tabular-nums;min-width:0;white-space:nowrap}
+.statbox .nums b{color:var(--fg1);font-weight:600;flex:none;white-space:nowrap}
+#bSep{flex:none}
+#bTime{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #bSt.ok{color:var(--ok);font-weight:500}
 #bSt.warn{color:var(--warn);font-weight:500}
 #bSt.off{color:var(--fg3)}
@@ -858,6 +861,8 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
 }
 .dpTag.live,.dpTag.ok{color:var(--ok);border-color:rgba(52,211,153,.35);background:var(--ok-soft)}
 .dpTag.warn{color:var(--warn);border-color:rgba(245,158,11,.35);background:var(--warn-soft)}
+.dpTag.err{color:var(--err);border-color:rgba(248,113,113,.4);background:rgba(248,113,113,.12)}
+.dpTag.muted{color:var(--fg3);border-color:var(--line);background:transparent}
 .dpL2{font-size:12.5px;color:var(--fg3)}
 .dpBar{height:5px;background:var(--track);border-radius:99px;overflow:hidden;max-width:280px}
 .dpBar i{
@@ -945,6 +950,9 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
   content:'只看这门';margin-left:8px;font-size:11px;font-weight:600;color:var(--info);
   padding:1px 7px;border-radius:999px;background:rgba(59,130,246,.16);
 }
+.dpRow.muted{opacity:.76}
+.dpRun.fail{border-color:rgba(248,113,113,.42);border-left:3px solid var(--err);background:rgba(248,113,113,.06)}
+.dpRun-err{font-size:12px;color:var(--err);line-height:var(--lh-2)}
 .dpRow-l1,.dpRun-l1{display:flex;align-items:center;gap:8px}
 .dpRow-l1 b,.dpRun-l1 b{flex:1;min-width:0;font-size:13px;font-weight:600;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1663,17 +1671,11 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{animation
 }
 
 @media (max-width:1020px){
-  .app{grid-template-columns:196px minmax(0,1fr)}
-  .nav{padding:0 9px 10px}
-  .nav-hd .brand-wrap{margin-right:auto}
-  .nav-hd .ver{display:none}
-  .nav-i .badge:not(.dot){display:block;min-width:0;max-width:78px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
   .main{padding:0 15px 14px}
-  .ndlg.as-page{inset:0 0 0 196px;padding:12px 14px}
+  .ndlg.as-page{padding:12px 14px}
 }
 @media (max-width:760px){
-  .app{grid-template-columns:168px minmax(0,1fr)}
-  .ndlg.as-page{inset:0 0 0 168px;padding:10px 12px}
+  .ndlg.as-page{padding:10px 12px}
 }
 
 @container main (max-width:960px){

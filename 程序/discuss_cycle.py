@@ -159,6 +159,14 @@ def progress_write(d):
 _CLOSED_RE = re.compile(r"已关闭|已截止|禁止回复|已锁定|不可回复|仅可阅读")
 
 
+def _open_topic_checked(port, href, course_id=""):
+    """打开话题并优先传 expected_course_id 做防串课校验（兼容旧单测两参 mock）。"""
+    try:
+        return discuss.uooc_open_topic(port, href, expected_course_id=str(course_id or ""))
+    except TypeError:
+        return discuss.uooc_open_topic(port, href)
+
+
 def topic_items(port, course_id, want=0, max_pages=15, include_closed=False):
     """收集该课各个讨论区里可回的全量帖子（含作者、时间、板块）。
 
@@ -178,11 +186,18 @@ def topic_items(port, course_id, want=0, max_pages=15, include_closed=False):
     默认 False 保持旧行为（直接丢弃）。
     """
     out, seen = [], set()
+    open_ok = 0
+    last_open_err = None
     for board_key, board_name in discuss.BOARDS:
+        discuss.check_stop()
         try:
             discuss.uooc_open_board(port, course_id, board_key)
+            open_ok += 1
+        except discuss.LoginExpired:
+            raise
         except Exception as e:
-            discuss.log("[循环] %s 打开失败：%s" % (board_name, str(e)[:80]))
+            last_open_err = e
+            discuss.log("[循环] %s 打开失败：%s" % (board_name, str(e)[:120]))
             continue
         time.sleep(2)
 
@@ -201,6 +216,7 @@ def topic_items(port, course_id, want=0, max_pages=15, include_closed=False):
         # 先按分页翻（优课的真实形态）
         page = 1
         while page < max_pages:
+            discuss.check_stop()
             if want and len(out) + len(collected) >= want:
                 break
             try:
@@ -244,6 +260,8 @@ def topic_items(port, course_id, want=0, max_pages=15, include_closed=False):
             out.append(x)
         discuss.log("[循环] 课程%s %s：%d 条可回的帖子（累计 %d）"
                     % (course_id, board_name, len(out) - n0, len(out)))
+    if open_ok == 0 and last_open_err is not None:
+        raise last_open_err
     discuss.log("[循环] 课程%s 共 %d 条帖子，%d 名学生"
                 % (course_id, len(out),
                    len(set((x.get("author") or "") for x in out))))
@@ -413,12 +431,25 @@ def refresh_courses(port, only=None, max_age=None):
         name = (r.get("course") or "").strip() or ("课程 " + cid)
         if not p:
             out.append({"course_id": cid, "course": name, "status": "无讨论项",
+                        "weight": 0, "unweighted": False,
                         "done0": 0, "need": 0, "target": 0, "done": 0,
                         "posted": 0, "left": 0, "pct0": 100, "pct": 100,
                         "score": 0, "cap": 0, "per_post": 0, "policy": "",
                         "topics": 0, "students": 0, "msg": "成绩页没有讨论项"})
             continue
+        weight = float(p.get("weight") or 0)
         done0 = int(p.get("done") or 0)
+        if p.get("unweighted") or weight <= 0:
+            out.append({"course_id": cid, "course": name, "status": "不计分",
+                        "weight": 0.0, "unweighted": True,
+                        "done0": done0, "need": 0, "target": done0, "done": done0,
+                        "posted": 0, "left": 0, "pct0": 100, "pct": 100,
+                        "score": p.get("score"), "cap": p.get("cap"),
+                        "per_post": p.get("per_post"),
+                        "per_post_src": p.get("per_post_src"),
+                        "policy": "skip", "topics": 0, "students": 0,
+                        "msg": "不计分（权重 0%），不参与自动发表"})
+            continue
         need = int(p.get("target_posts") or 0)
         target = done0 + need
         pct0 = round(done0 * 100.0 / target) if target else 100
@@ -427,6 +458,7 @@ def refresh_courses(port, only=None, max_age=None):
         else:
             status = "待发表"
         out.append({"course_id": cid, "course": name, "status": status,
+                    "weight": weight, "unweighted": False,
                     "done0": done0, "need": need, "target": target,
                     "done": done0, "posted": 0, "left": need,
                     "pct0": pct0, "pct": pct0, "score": p.get("score"),
@@ -492,8 +524,10 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
          "pass": 0, "direction_now": direction, "courses": [], "total": {}}
     progress_write(d)
     discuss.write_state(phase="refresh", stage="refresh",
+                        step="refresh",
+                        step_msg="复用刚读到的成绩…" if reused else "重抓各课成绩…",
                         msg="复用刚读到的成绩…" if reused else "重抓各课成绩…",
-                        cycle_round=d["round"])
+                        task_mode="cycle", cycle_round=d["round"])
 
     def stopped():
         try:
@@ -512,26 +546,56 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                 src += "（已按上一轮发出条数更新）"
         else:
             src = "成绩已重抓"
+        todo_cnt = sum(1 for x in courses if x.get("status") == "待发表" and int(x.get("need") or 0) > 0)
         t = _write(d, courses, phase="running",
-                   msg="%s：%d 门课，本轮共需发 %d 条（%s / %s）"
-                       % (src, len(courses), total_of(courses)["need"],
+                   msg="%s：%d 门待刷（共 %d 门），本轮共需发 %d 条（%s / %s）"
+                       % (src, todo_cnt, len(courses), total_of(courses)["need"],
                           ORDER_LABEL[order], DIRECTION_LABEL[direction]))
         discuss.write_state(phase="running", stage="cycle",
+                            step="cycle", step_msg="准备进入课程讨论区",
                             msg=d["msg"], cycle_round=d["round"],
-                            cycle_total=t["need"], cycle_done=0)
+                            cycle_total=t["need"], cycle_done=0,
+                            task_mode="cycle", task_course="", task_course_id="",
+                            task_item="", task_done=0, task_total=t["need"],
+                            task_pct=0 if t["need"] else 100)
         discuss.log("[循环] 第 %d 轮：%s" % (d["round"], d["msg"]))
+        discuss.emit_event("第 %d 轮开始：%s" % (d["round"], d["msg"]), level="info")
 
         guard = SpamGuard()
-        halt = {"why": ""}
+        halt = {"why": "", "needs_login": False}
         for c in courses:
             if halt["why"] or t["left"] <= 0 or stopped():
                 break
             if c["status"] != "待发表" or c["need"] <= 0:
                 continue
             discuss.check_stop()
+            discuss.write_state(phase="running", stage="cycle",
+                                step="open_board", step_msg="切换课程并抓取话题列表",
+                                msg="正在切到「%s」抓取话题…" % c["course"],
+                                task_mode="cycle", task_course=c["course"],
+                                task_course_id=str(c["course_id"]),
+                                task_item="还差 %d 条" % c["left"],
+                                task_done=t["posted"], task_total=t["need"],
+                                task_pct=round(t["posted"] * 100.0 / t["need"]) if t["need"] else 100,
+                                cycle_total=t["need"], cycle_done=t["posted"])
             # want=0：把这个板块的帖子尽量抓全（翻页）。素材够多才不用重复回同一个帖，
             # 所以这里不按差额截断 —— 118 条素材 vs 差 65 条，每帖只需回 1 次。
-            items = topic_items(port, c["course_id"], want=0)
+            try:
+                items = topic_items(port, c["course_id"], want=0)
+            except discuss.LoginExpired as e:
+                halt["why"] = str(e)
+                halt["needs_login"] = True
+                discuss.log("[循环] 登录失效：%s" % str(e))
+                discuss.emit_event(str(e), level="warn")
+                break
+            except Exception as e:
+                err_msg = str(e)[:200]
+                c["status"] = "切课失败"
+                c["msg"] = err_msg
+                _write(d, courses, msg="「%s」切课失败：%s" % (c["course"], err_msg))
+                discuss.log("[循环] 课程%s 切课失败：%s" % (c["course_id"], err_msg))
+                discuss.emit_event("「%s」切课失败：%s" % (c["course"], err_msg), level="err")
+                continue
             c["topics"] = len(items)
             c["students"] = len(set(x["author"] for x in items if x.get("author")))
             _write(d, courses, msg="课程「%s」：%d 条帖子 / %d 名学生"
@@ -541,9 +605,11 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                 c["msg"] = "各讨论区都没有可回的帖子"
                 continue
 
-            miss = 0          # 连续几条打不开/不能回（已关闭、页面坏了）
-            env_miss = 0      # 连续几次环境故障（DeepSeek 发不出去/填不进/提交不认）
-            dup_c = 0         # 这门课因为「同一帖回够了」跳过的条数
+            miss = 0              # 连续几条打不开/不能回（已关闭、页面坏了）
+            env_miss = 0          # 连续几次环境/提交故障（DeepSeek 发不出去/填不进/提交未清空）
+            submit_fail_run = 0   # 连续几次点击提交后输入框未清空
+            last_fail_msg = ""    # 最近一次提交被拦/环境故障的原因（含页面提示）
+            dup_c = 0             # 这门课因为「同一帖回够了」跳过的条数
             # 要不要重复、重复几次，由「帖子总量 vs 还差多少」决定（2026-11-12 用户口径）：
             # 帖子够 → 一趟就发完，根本不该出现重复；帖子不够 → 按差额摊到每条帖上。
             # 光靠限制次数是拍脑袋，先算一遍再决定。
@@ -593,22 +659,54 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                     if on_step:
                         on_step("%s → %s（第 %d/%d 条）"
                                 % (c["course"], it["author"], idx, tot))
+                    item_desc = "%s · 第 %d/%d 条" % (it["author"], idx, tot)
+                    cur_pct = round(t["posted"] * 100.0 / t["need"]) if t["need"] else 100
                     discuss.write_state(phase="running", stage="cycle",
+                                        step="open_topic", step_msg="打开话题",
                                         msg="%s：%s · 第 %d/%d 条 · 第 %d 轮%s"
                                             % (c["course"], it["author"], idx, tot,
                                                pno, DIRECTION_LABEL[dir_now]),
+                                        task_mode="cycle", task_course=c["course"],
+                                        task_course_id=str(c["course_id"]),
+                                        task_item=item_desc,
+                                        task_done=t["posted"], task_total=t["need"],
+                                        task_pct=cur_pct,
                                         cycle_total=t["need"],
                                         cycle_done=t["posted"])
-                    discuss.uooc_open_topic(port, it["href"])
+                    try:
+                        _open_topic_checked(port, it["href"], c["course_id"])
+                    except discuss.LoginExpired as e:
+                        halt["why"] = str(e)
+                        halt["needs_login"] = True
+                        discuss.log("[循环] 登录失效：%s" % str(e))
+                        discuss.emit_event(str(e), level="warn")
+                        break
+                    except Exception as e:
+                        err_msg = str(e)[:180]
+                        discuss.log("[循环] 打开话题失败：%s" % err_msg)
+                        env_miss += 1
+                        last_fail_msg = err_msg
+                        if env_miss >= 2:
+                            discuss.emit_event("「%s」连续 %d 次切帖异常已暂停：%s"
+                                               % (c["course"], env_miss, err_msg), level="err")
+                            break
+                        continue
                     r = discuss.run_once(conf, submit=submit, dry=dry, force=True,
                                          manage_driver=False, log_run=False,
                                          reset_stop=False, pace=True,
                                          course_key=c["course_id"],
-                                         course_name=c["course"])
+                                         course_name=c["course"],
+                                         expected_course_id=str(c["course_id"]))
+                    if r.get("needs_login") or r.get("stage") == "login":
+                        halt["why"] = r.get("msg") or "优课登录已失效，请重新登录"
+                        halt["needs_login"] = True
+                        discuss.log("[循环] 登录失效：%s" % halt["why"])
+                        break
                     if not r.get("ok"):
                         st = r.get("stage")
+                        last_fail_msg = str(r.get("msg") or "")[:180]
                         discuss.log("[循环] 跳过（%s）：%s"
-                                    % (st, str(r.get("msg"))[:100]))
+                                    % (st, last_fail_msg[:100]))
                         if st == "cdp":
                             break
                         if st in ("ask", "fill", "submit"):
@@ -621,6 +719,9 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                                 discuss.log("[循环] 连续 %d 次卡在「%s」，"
                                             "「%s」这一轮先跳过（不是帖子的问题）"
                                             % (env_miss, st, c["course"]))
+                                discuss.emit_event("「%s」连续 %d 次卡在「%s」已暂停：%s"
+                                                   % (c["course"], env_miss, st, last_fail_msg),
+                                                   level="err")
                                 break
                             continue
                         if st == "extract":
@@ -632,9 +733,14 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                                             "「%s」先放下" % (miss, c["course"]))
                                 break
                         continue
-                    miss = 0
-                    env_miss = 0
+
+                    # 关键防呆：点了提交但输入框未清空（submit_ok is False）
+                    # 绝不能清零 env_miss，必须计入连续提交失败并写入流水！
+                    submit_blocked = bool(submit and not dry and r.get("submit_ok") is False)
                     counted = bool(submit and not dry and r.get("submit_ok") is not False)
+                    fail_reason = (r.get("submit_reason") or r.get("msg") or "点击提交后输入框未清空") if submit_blocked else ""
+                    page_notice = str(r.get("page_notice") or "") if submit_blocked else ""
+
                     rec = {"action": "cycle", "round": d["round"],
                            "course_id": c["course_id"], "course": c["course"],
                            "board": it.get("board") or BOARD_NAME,
@@ -644,10 +750,34 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                            "href": it["href"], "title": it["title"],
                            "answer": r.get("answer") or "",
                            "chars": len(r.get("answer") or ""),
-                           "submitted": bool(r.get("submit_ok")),
+                           "submitted": bool(r.get("submit_ok")) if r.get("submit_ok") is not None else counted,
                            "submit_ok": r.get("submit_ok"), "counted": counted,
+                           "fail_reason": fail_reason, "page_notice": page_notice,
                            "score_start": c["score"], "per_post": c["per_post"],
                            "need": c["need"], "posted_before": c["posted"]}
+                    if submit_blocked:
+                        env_miss += 1
+                        submit_fail_run += 1
+                        last_fail_msg = fail_reason
+                        rec.update(posted_after=c["posted"], left_after=c["left"],
+                                   pct_after=c["pct"], total_posted=t["posted"],
+                                   total_left=t["left"])
+                        discuss.run_log(**rec)
+                        discuss.log("[循环] 提交被拦下（连续 %d 次）：%s"
+                                    % (submit_fail_run, fail_reason))
+                        if submit_fail_run >= 2 or env_miss >= 2:
+                            discuss.log("[循环] 连续 %d 次提交后输入框未清空，「%s」先暂停"
+                                        % (submit_fail_run, c["course"]))
+                            discuss.emit_event(
+                                "「%s」连续 %d 次提交被拦下已暂停：%s"
+                                % (c["course"], submit_fail_run, fail_reason),
+                                level="err")
+                            break
+                        continue
+
+                    miss = 0
+                    env_miss = 0
+                    submit_fail_run = 0
                     if counted:
                         c["posted"] += 1
                         c["done"] = c["done0"] + c["posted"]
@@ -656,6 +786,10 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                                     if c["target"] else 100)
                         out["posted"] += 1
                         t = _write(d, courses)
+                        discuss.write_state(
+                            task_done=t["posted"], task_total=t["need"],
+                            task_pct=round(t["posted"] * 100.0 / t["need"]) if t["need"] else 100,
+                            cycle_done=t["posted"], cycle_total=t["need"])
                     rec.update(posted_after=c["posted"], left_after=c["left"],
                                pct_after=c["pct"], total_posted=t["posted"],
                                total_left=t["left"])
@@ -665,20 +799,32 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                     if not ok_go:
                         halt["why"] = why
                         discuss.log("[防刷屏] %s" % why)
+                        discuss.emit_event("触发防刷屏保护已停下：%s" % why, level="warn")
                         break
                     if c["left"] <= 0:
                         break
                 if halt["why"] or t["left"] <= 0 or c["left"] <= 0 or stopped() \
-                        or miss >= 3 or env_miss >= 2:
+                        or miss >= 3 or env_miss >= 2 or submit_fail_run >= 2:
                     break
-            c["status"] = "已发满" if c["left"] <= 0 else "部分完成"
-            if c["left"] > 0 and env_miss >= 2:
+            if halt["needs_login"]:
+                c["status"] = "需登录"
+                c["msg"] = halt["why"]
+            elif c["left"] <= 0:
+                c["status"] = "已发满"
+            elif submit_fail_run >= 2:
+                c["status"] = "提交被拦"
+                c["msg"] = "连续 %d 次提交后输入框未清空，已暂停该课：%s" % (
+                    submit_fail_run, last_fail_msg or "请检查优课讨论页提示")
+            elif env_miss >= 2:
+                c["status"] = "部分完成"
                 # 这条要说清「不是没素材」，否则用户以为是课程帖子回完了
-                c["msg"] = ("卡在环境故障（DeepSeek 没发出去 / 填不进 / 提交没被页面认），"
-                            "这一轮先跳过——不是这课没帖子可回")
-            elif c["left"] > 0 and miss >= 3:
+                c["msg"] = ("卡在环境/提交故障（%s），这一轮先跳过——不是这课没帖子可回"
+                            % (last_fail_msg or "DeepSeek 没发出去 / 填不进 / 提交没被页面认"))
+            elif miss >= 3:
+                c["status"] = "部分完成"
                 c["msg"] = "连续几条帖子打不开或不能回，先跳过这门课"
-            elif c["left"] > 0:
+            else:
+                c["status"] = "部分完成"
                 c["msg"] = ("素材不够：讨论区只找到 %d 条可回的帖子，"
                             "两轮走完还差 %d 条" % (c["topics"], c["left"]))
                 if dup_c:
@@ -690,9 +836,32 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
         out["left"] = t["left"]
         out["pct"] = t["pct"]
         out["stopped"] = stopped()
+        if halt["needs_login"]:
+            out["ok"] = False
+            out["stage"] = "login"
+            out["needs_login"] = True
+            out["halt_reason"] = halt["why"]
+            out["msg"] = halt["why"]
+            d["finished_at"] = now_h()
+            _write(d, courses, phase="login", msg=out["msg"])
+            discuss.write_state(phase="login", stage="login", needs_login=True,
+                                step="login", step_msg="登录已失效，请重新登录",
+                                msg=out["msg"],
+                                task_done=t["posted"], task_total=t["need"],
+                                task_pct=round(t["posted"] * 100.0 / t["need"]) if t["need"] else 100,
+                                cycle_total=t["need"], cycle_done=t["posted"])
+            discuss.log("[循环] %s" % out["msg"])
+            return out
         out["msg"] = ("第 %d 轮结束：已发 %d 条，总进度 %d%%，还剩 %d 条%s"
                       % (d["round"], t["posted"], t["pct"], t["left"],
                          "（你点了停止）" if out["stopped"] else ""))
+        # 若本轮有课程因「提交被拦 / 切课失败」中止，把原因直接带进总结文案
+        block_notes = [
+            "%s：%s" % (x.get("course") or x.get("course_id"), x.get("msg") or x.get("status"))
+            for x in courses if x.get("status") in ("提交被拦", "切课失败")
+        ]
+        if block_notes and t["posted"] == 0:
+            out["msg"] += "；" + "；".join(block_notes[:2])
         if dup_skipped:
             # 差值算不清的时候，用户第一个疑问就是「为什么不继续发」——
             # 直接写清楚是「帖子已经回过太多次」被主动跳过的，不是程序坏了。
@@ -705,9 +874,13 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
         d["finished_at"] = now_h()
         _write(d, courses, phase="stopped" if out["stopped"] else "done", msg=out["msg"])
         discuss.write_state(phase="idle" if not out["stopped"] else "error",
-                            stage="cycle_done", msg=out["msg"],
+                            stage="cycle_done", step="cycle_done", step_msg=out["msg"],
+                            msg=out["msg"],
+                            task_done=t["posted"], task_total=t["need"],
+                            task_pct=round(t["posted"] * 100.0 / t["need"]) if t["need"] else 100,
                             cycle_total=t["need"], cycle_done=t["posted"])
         discuss.log("[循环] %s" % out["msg"])
+        discuss.emit_event(out["msg"], level="ok" if t["posted"] > 0 else ("warn" if block_notes else "info"))
         if out["posted"] > 0 and conf.get("notify_batch", True):
             try:
                 title = "讨论本轮发了 %d 条" % out["posted"]
@@ -715,6 +888,15 @@ def run_cycle(conf, submit=True, dry=False, order="asc", direction="new_first",
                 discuss.notify_phone(title, body, level="info")
             except Exception as e:
                 discuss.log("[通知] 组文案失败：%s" % str(e)[:80])
+    except discuss.LoginExpired as e:
+        out.update(ok=False, stage="login", needs_login=True, msg=str(e)[:300])
+        d["finished_at"] = now_h()
+        _write(d, d["courses"], phase="login", msg=out["msg"])
+        discuss.write_state(phase="login", stage="login", needs_login=True,
+                            step="login", step_msg="登录已失效，请重新登录",
+                            msg=out["msg"])
+        discuss.emit_event(out["msg"], level="warn")
+        discuss.log("[循环] 登录失效：%s" % str(e)[:200])
     except discuss.StopRequested:
         out.update(ok=False, stopped=True, msg="已停止（你点了停止）")
         _write(d, out.get("courses") or d["courses"], phase="stopped", msg=out["msg"])

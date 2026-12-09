@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""线上版本检查（路线 A：GitHub Releases / 自定义 JSON 清单 + 浏览器直链下载）。
+"""线上版本检查与安全原地升级（GitHub Releases / 自定义 JSON 清单 + 自动降级网页通道）。
 
 设计原则（零外部依赖、绝不自毁变砖）：
-  1. 只做版本比对与下载链接匹配，不原地覆盖运行中的二进制文件。
+  1. 优先走 GitHub Releases API，遇到 403 限流或异常时自动降级走 GitHub 网页跳转通道（不限流）。
   2. 支持两种更新源：
-     - GitHub Releases（填 owner/repo，例如 yourname/autoplay-panel，可选国内镜像前缀）
+     - GitHub Releases（填 owner/repo，例如 taitou1234/autoplay-panel，可选国内镜像前缀，下载失败自动镜像↔直连回退）
      - 自定义 JSON 清单地址（manifest_url，返回 {version, notes, page_url, assets:[{name, url}]}）
-  3. 30 分钟内存缓存，避免看板反复打开触发 GitHub 匿名接口限流（60 次/小时）。
+  3. 30 分钟内存缓存，避免看板反复打开频繁请求外部接口；原地升级采用独立脚本，旧版移入回收站。
 """
 import json
 import os
@@ -112,14 +112,38 @@ def _write_conf(data):
         return False
 
 
-def save_conf(repo="", manifest_url="", mirror=""):
-    """保存更新源配置到用户数据目录 update.json（原子写盘，保留 seen_version）。"""
+def _normalize_repo(raw):
+    """将用户粘贴的 GitHub 仓库或 Releases 链接规范化为 owner/repo。"""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"^https?://(?:www\.)?github\.com/", "", s, flags=re.I)
+    s = re.sub(r"^github\.com/", "", s, flags=re.I)
+    s = s.split("?", 1)[0].split("#", 1)[0].strip("/")
+    parts = [p for p in s.split("/") if p]
+    if len(parts) >= 2:
+        owner = parts[0]
+        name = re.sub(r"\.git$", "", parts[1], flags=re.I)
+        if re.match(r"^[A-Za-z0-9_.-]+$", owner) and re.match(r"^[A-Za-z0-9_.-]+$", name):
+            return "%s/%s" % (owner, name)
+    return s
+
+
+def save_conf(repo="", manifest_url=None, mirror=""):
+    """保存更新源配置到用户数据目录 update.json（原子写盘，保留 seen_version 与未传字段）。"""
     prev = load_conf()
-    repo = str(repo or "").strip().strip("/")
-    if repo.startswith("https://github.com/"):
-        repo = repo[len("https://github.com/"):].strip("/")
-    manifest_url = str(manifest_url or "").strip()
+    repo = _normalize_repo(repo)
+    if repo and not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        return False, {"error": "仓库格式不对，请填写 owner/repo（例如 taitou1234/autoplay-panel）"}
+    if manifest_url is None:
+        manifest_url = prev.get("manifest_url", "")
+    else:
+        manifest_url = str(manifest_url or "").strip()
+        if manifest_url and not manifest_url.startswith(("http://", "https://")):
+            return False, {"error": "自定义清单地址必须以 http:// 或 https:// 开头"}
     mirror = str(mirror or "").strip()
+    if mirror and not mirror.startswith(("http://", "https://")):
+        return False, {"error": "加速镜像地址必须以 http:// 或 https:// 开头（或留空直连）"}
     data = {"repo": repo, "manifest_url": manifest_url, "mirror": mirror,
             "seen_version": prev.get("seen_version", ""),
             "updated": time.strftime("%Y-%m-%d %H:%M:%S")}
@@ -245,12 +269,119 @@ def _http_get_json(url, timeout=8):
     return json.loads(raw or "{}")
 
 
+def _strip_mirror(url, mirror=""):
+    """从镜像加速链接中还原原始 GitHub 直链。"""
+    u = str(url or "").strip()
+    if not u:
+        return u
+    for prefix in (mirror, DEFAULT_MIRROR):
+        m = str(prefix or "").strip()
+        if not m:
+            continue
+        if not m.endswith("/"):
+            m += "/"
+        if u.startswith(m):
+            return u[len(m):]
+    idx = u.find("https://github.com/")
+    if idx > 0:
+        return u[idx:]
+    return u
+
+
+def _friendly_asset_name(name):
+    """修正 GitHub 去掉中文前缀后变成 '-v1.31.3-...' 的展示文件名。"""
+    s = str(name or "").strip()
+    if s.startswith("-v"):
+        return "挂机助手" + s
+    return s
+
+
+def _humanize_net_err(err):
+    s = str(err or "")
+    low = s.lower()
+    if "403" in low and ("rate limit" in low or "forbidden" in low):
+        return "GitHub 接口暂时限流，请稍后再试或直接点「打开发布页」手动下载"
+    if "404" in low:
+        return "未找到该仓库的发布版本（404），请检查仓库名是否正确"
+    if "timed out" in low or "timeout" in low:
+        return "连接 GitHub 超时，可填写加速镜像或稍后重试"
+    if "nodename nor servname" in low or "getaddrinfo" in low or "temporary failure in name resolution" in low:
+        return "网络连接不可用或 DNS 解析失败，请检查网络"
+    if "ssl" in low or "certificate" in low:
+        return "HTTPS 证书校验失败，请检查系统时间或网络代理"
+    return s[:120]
+
+
+def _fetch_github_release_web(repo, timeout=10):
+    """不走 api.github.com 的公开网页兜底：通过 releases/latest 跳转与 expanded_assets 获取最新版本（不受 60次/小时 限流）。"""
+    import urllib.parse
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    latest_url = "https://github.com/%s/releases/latest" % repo
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=_ssl_context()),
+        _NoRedirect,
+    )
+    req = urllib.request.Request(latest_url, headers={"User-Agent": "Mozilla/5.0 autoplay-panel/%s" % CURRENT_VERSION})
+    tag = ""
+    page_url = latest_url
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            final_url = resp.geturl() or ""
+            m = re.search(r"/releases/tag/([^/?#]+)", final_url)
+            if m:
+                tag = urllib.parse.unquote(m.group(1))
+                page_url = final_url
+    except urllib.error.HTTPError as e:
+        loc = (e.headers.get("Location") or "") if e.headers else ""
+        if e.code in (301, 302, 303, 307, 308) and loc:
+            m = re.search(r"/releases/tag/([^/?#]+)", loc)
+            if m:
+                tag = urllib.parse.unquote(m.group(1))
+                page_url = loc if loc.startswith("http") else ("https://github.com" + loc)
+        else:
+            raise
+    if not tag:
+        raise ValueError("未能从发布页解析到最新版本号")
+
+    assets = []
+    exp_url = "https://github.com/%s/releases/expanded_assets/%s" % (repo, urllib.parse.quote(tag))
+    req2 = urllib.request.Request(exp_url, headers={"User-Agent": "Mozilla/5.0 autoplay-panel/%s" % CURRENT_VERSION})
+    try:
+        with urllib.request.urlopen(req2, timeout=timeout, context=_ssl_context()) as resp2:
+            html = resp2.read().decode("utf-8", "replace")
+        pat = r'href="(/' + re.escape(repo) + r'/releases/download/[^"]+)"'
+        seen_urls = set()
+        for rel_href in re.findall(pat, html):
+            full = "https://github.com" + rel_href
+            if full in seen_urls:
+                continue
+            seen_urls.add(full)
+            aname = urllib.parse.unquote(rel_href.rsplit("/", 1)[-1])
+            assets.append({"name": aname, "browser_download_url": full})
+    except Exception:
+        pass
+
+    return {
+        "tag_name": tag,
+        "name": tag,
+        "html_url": page_url,
+        "assets": assets,
+        "body": "",
+        "_via": "web",
+    }
+
+
 def check_update(force=False, timeout=8, fetcher=None):
     """检查是否有新版本。永远返回结构化 dict，不抛未捕获异常。"""
     conf = load_conf()
     repo = conf.get("repo") or ""
     manifest_url = conf.get("manifest_url") or ""
     mirror = conf.get("mirror") or ""
+    default_page = ("https://github.com/%s/releases/latest" % repo) if repo else ""
     base = {
         "ok": True,
         "configured": bool(repo or manifest_url),
@@ -261,8 +392,9 @@ def check_update(force=False, timeout=8, fetcher=None):
         "notes": "",
         "published_at": "",
         "download_url": "",
-        "page_url": "",
+        "page_url": default_page,
         "asset_name": "",
+        "display_asset_name": "",
         "repo": repo,
         "manifest_url": manifest_url,
         "mirror": mirror,
@@ -284,7 +416,17 @@ def check_update(force=False, timeout=8, fetcher=None):
     url = manifest_url or ("https://api.github.com/repos/%s/releases/latest" % repo)
     fn = fetcher or _http_get_json
     try:
-        d = fn(url, timeout=timeout) or {}
+        try:
+            d = fn(url, timeout=timeout) or {}
+        except Exception as api_err:
+            # 仅当使用默认 GitHub API 且未注入自定义 fetcher 时，自动降级走网页跳转通道（规避 403 限流）
+            if (not manifest_url) and (fetcher is None) and repo:
+                try:
+                    d = _fetch_github_release_web(repo, timeout=max(timeout, 10))
+                except Exception:
+                    raise api_err
+            else:
+                raise
         latest = str(d.get("tag_name") or d.get("version") or "").strip()
         if not latest:
             base.update(ok=False, msg="更新源返回数据里没有版本号")
@@ -293,8 +435,7 @@ def check_update(force=False, timeout=8, fetcher=None):
         has_upd = compare_ver(CURRENT_VERSION, latest_clean) < 0
         aname, aurl = pick_asset(d.get("assets") or [])
         aurl = _apply_mirror(aurl, mirror)
-        page_url = str(d.get("html_url") or d.get("page_url") or
-                       ("https://github.com/%s/releases/latest" % repo if repo else ""))
+        page_url = str(d.get("html_url") or d.get("page_url") or default_page)
         notes = str(d.get("body") or d.get("notes") or "").strip()[:3000]
         base.update(
             ok=True,
@@ -306,13 +447,14 @@ def check_update(force=False, timeout=8, fetcher=None):
             download_url=aurl or page_url,
             page_url=page_url,
             asset_name=aname,
+            display_asset_name=_friendly_asset_name(aname),
             msg=("发现新版本 v%s" % latest_clean) if has_upd else ("当前已是最新版 v%s" % CURRENT_VERSION),
         )
         with _LOCK:
             _CACHE.update(ts=time.time(), key=ckey, data=dict(base))
         return base
     except Exception as e:
-        base.update(ok=False, msg="检查更新失败（%s）" % str(e)[:120])
+        base.update(ok=False, msg="检查更新失败（%s）" % _humanize_net_err(e))
         return base
 
 
@@ -1238,7 +1380,35 @@ def start_inplace_upgrade(download_url="", asset_name="", target_version="",
                     msg = "正在下载新版… %.1f MB" % (written / (1024 * 1024.0))
                 _set_upgrade_state(phase="downloading", progress=p, msg=msg)
 
-            dl_fn(url, pkg_path, progress_cb=_on_prog)
+            # 下载安装包：支持「加速镜像 <-> 直连 GitHub」自动回退
+            dl_candidates = [url]
+            if downloader is None:
+                conf = load_conf()
+                direct_u = _strip_mirror(url, conf.get("mirror") or "")
+                if direct_u != url and direct_u.startswith(("http://", "https://")):
+                    dl_candidates.append(direct_u)
+                elif direct_u.startswith("https://github.com/") and DEFAULT_MIRROR:
+                    mir_u = _apply_mirror(direct_u, DEFAULT_MIRROR)
+                    if mir_u != url:
+                        dl_candidates.append(mir_u)
+
+            last_dl_err = None
+            for idx, cand_url in enumerate(dl_candidates):
+                if idx > 0:
+                    _set_upgrade_state(phase="downloading", progress=6, msg="主线路下载失败，正在切换备用线路重试…")
+                try:
+                    dl_fn(cand_url, pkg_path, progress_cb=_on_prog)
+                    last_dl_err = None
+                    break
+                except Exception as dl_err:
+                    last_dl_err = dl_err
+                    try:
+                        if os.path.isfile(pkg_path):
+                            os.remove(pkg_path)
+                    except OSError:
+                        pass
+            if last_dl_err is not None:
+                raise last_dl_err
             _set_upgrade_state(phase="verifying", progress=75, msg="正在校验安装包完整性与内容…")
 
             if is_dmg:

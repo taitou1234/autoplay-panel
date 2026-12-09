@@ -31,7 +31,7 @@ def pack_win_zip(src=DEFAULT_SRC, out_dir=ROOT, version=None, root_name="挂机�
     out_dir = os.path.abspath(out_dir)
     os.makedirs(out_dir, exist_ok=True)
 
-    zip_name = f"挂机助手-v{ver}-win-x64.zip"
+    zip_name = f"AutoPlay-v{ver}-win-x64.zip"
     dst = os.path.join(out_dir, zip_name)
 
     launchers = [

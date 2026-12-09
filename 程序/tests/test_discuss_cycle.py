@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import time
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -60,6 +61,8 @@ def fake_plan(done, need, score=40.0):
 
 
 def main():
+    LINES.clear()
+    FAILS[0] = 0
     # ---- 1. 方向排序 --------------------------------------------------------
     a = dc.sort_items(items(), "new_first")
     b = dc.sort_items(items(), "old_first")
@@ -405,10 +408,129 @@ def main():
     ck("间隔有 75 秒下限，不会贴着平台冷却打",
        discuss.natural_gap({"ds_hourly": 120}) == 75.0)
 
+    # ---- 9. 防呆回归：0权重过滤 / 连续submit_ok=False止损 / 切课失败 / 掉登录 ----
+    tmpdir2 = tempfile.mkdtemp(prefix="cyc-guard-")
+    old_p2, old_r2 = dc.PROGRESS_PATH, discuss.RUNLOG_PATH
+    dc.PROGRESS_PATH = os.path.join(tmpdir2, "progress.json")
+    discuss.RUNLOG_PATH = os.path.join(tmpdir2, "runs.jsonl")
+    orig2 = (grades.all_courses, discuss.pause_driver, discuss.resume_control,
+             discuss.should_resume, discuss.begin_run, discuss.write_state,
+             discuss.read_state, discuss.check_stop, discuss.cdp_port,
+             discuss.uooc_open_topic, discuss.run_once, discuss.notify_phone,
+             discuss.log, dc.topic_items, dc.refresh_courses)
+    try:
+        st_box = {"stop_ts": 0, "run_started": 0, "events": []}
+        discuss.cdp_port = lambda: 9222
+        discuss.pause_driver = lambda: ""
+        discuss.resume_control = lambda: True
+        discuss.should_resume = lambda prev, stage: False
+        discuss.begin_run = lambda: st_box.update(stop_ts=0, needs_login=False)
+        discuss.write_state = lambda **kw: (st_box.update(kw), st_box)[1]
+        discuss.read_state = lambda: dict(st_box)
+        discuss.check_stop = lambda: None
+        discuss.notify_phone = lambda *a, **kw: True
+        discuss.log = lambda *a, **kw: None
+        discuss.uooc_open_topic = lambda port, href, expected_course_id="": ""
+
+        # 9a. 权重 0 课程被标为「不计分」，在 asc 模式下绝不排到待刷课前面
+        zero_plan = grades.plan_discuss(
+            "1337647066",
+            {"name": "讨论", "weight_v": 0.0, "score_v": 0.0, "done_v": 0},
+            {"courses": {}, "default": dict(grades.DEFAULT_CONF)}, {})
+        real_plan = grades.plan_discuss(
+            "1249260683",
+            {"name": "讨论", "weight_v": 10.0, "score_v": 4.0, "done_v": 4},
+            {"courses": {}, "default": dict(grades.DEFAULT_CONF)}, {})
+        ref_rows = dc._real_refresh_shim([
+            {"course_id": "1337647066", "course": "生活中的化学", "discuss": zero_plan},
+            {"course_id": "1249260683", "course": "环境化学", "discuss": real_plan},
+        ])
+        ordered_c = dc.order_courses(ref_rows, "asc")
+        ck("权重 0 课程标为不计分且 need=0",
+           any(x["course_id"] == "1337647066" and x["status"] == "不计分" and x["need"] == 0 for x in ref_rows),
+           ref_rows)
+        ck("asc 排序下真实待刷课排在 0 权重课程前面",
+           ordered_c[0]["course_id"] == "1249260683",
+           [x["course_id"] for x in ordered_c])
+
+        # 9b. 连续 2 次 submit_ok=False（提交后输入框未清空）触发止损，不空转
+        once_cnt = [0]
+        dc.refresh_courses = lambda port, only=None, max_age=None: dc._real_refresh_shim([
+            {"course_id": "1249260683", "course": "环境化学", "discuss": fake_plan(0, 5, 0.0)},
+        ])
+        dc.topic_items = lambda port, cid, **kw: items()
+
+        def fake_once_blocked(conf, **kw):
+            once_cnt[0] += 1
+            return {"ok": True, "stage": "submitted", "submit_ok": False,
+                    "submit_reason": "点了「回复」但输入框还剩 120 字（页面提示：内容包含敏感词）",
+                    "page_notice": "内容包含敏感词",
+                    "answer": ANSWERS[once_cnt[0] % len(ANSWERS)],
+                    "msg": "点了「回复」但输入框还剩 120 字（页面提示：内容包含敏感词）"}
+
+        discuss.run_once = fake_once_blocked
+        rb = dc.run_cycle({"notify_batch": False, "ds_same_post_max": 6, "ds_same_post_gap": 0},
+                          submit=True, order="asc", direction="new_first")
+        c_res = rb["courses"][0]
+        fail_runs = [json.loads(ln) for ln in open(discuss.RUNLOG_PATH, encoding="utf-8") if ln.strip()]
+        ck("连续 2 次 submit_ok=False 立刻止损（只试 2 次不空转）",
+           once_cnt[0] == 2 and rb["posted"] == 0,
+           (once_cnt[0], rb["posted"]))
+        ck("课程标为「提交被拦」且带出页面提示",
+           c_res["status"] == "提交被拦" and "敏感词" in c_res["msg"],
+           (c_res["status"], c_res["msg"]))
+        ck("失败记录写入流水且带 fail_reason 与 submit_ok=False",
+           len(fail_runs) == 2 and all(x.get("submit_ok") is False and "敏感词" in (x.get("fail_reason") or "")
+                                       for x in fail_runs),
+           fail_runs[:1])
+
+        # 9c. 切课失败不谎报「无话题」，明确记为「切课失败」
+        def boom_switch(port, cid, **kw):
+            raise RuntimeError("切课失败：目标课程 1249260683，但浏览器仍停在别的课")
+
+        dc.topic_items = boom_switch
+        rs = dc.run_cycle({"notify_batch": False}, submit=True)
+        ck("切课失败标为「切课失败」而非「无话题」",
+           rs["courses"][0]["status"] == "切课失败" and "切课失败" in rs["courses"][0]["msg"],
+           rs["courses"][0])
+
+        # 9d. 掉登录立即中止整轮，返回 needs_login=True 且 phase=login
+        dc.topic_items = lambda port, cid, **kw: items()
+        discuss.run_once = lambda conf, **kw: {
+            "ok": False, "stage": "login", "needs_login": True,
+            "msg": "优课登录已失效（页面跳到了登录页），请在浏览器里重新登录优课"
+        }
+        rl = dc.run_cycle({"notify_batch": False}, submit=True)
+        ck("掉登录立即中止本轮并标为 login 提醒",
+           rl["ok"] is False and rl.get("needs_login") is True
+           and rl.get("stage") == "login" and st_box.get("phase") == "login",
+           (rl.get("ok"), rl.get("needs_login"), rl.get("stage"), st_box.get("phase")))
+    finally:
+        (grades.all_courses, discuss.pause_driver, discuss.resume_control,
+         discuss.should_resume, discuss.begin_run, discuss.write_state,
+         discuss.read_state, discuss.check_stop, discuss.cdp_port,
+         discuss.uooc_open_topic, discuss.run_once, discuss.notify_phone,
+         discuss.log, dc.topic_items, dc.refresh_courses) = orig2
+        dc.PROGRESS_PATH, discuss.RUNLOG_PATH = old_p2, old_r2
+        for fn in ("progress.json", "runs.jsonl"):
+            try:
+                os.remove(os.path.join(tmpdir2, fn))
+            except Exception:
+                pass
+        try:
+            os.rmdir(tmpdir2)
+        except Exception:
+            pass
+
     print("\n".join(LINES))
     print("\n结果：%s（%d 项）" % ("全部通过" if FAILS[0] == 0 else
                                 "有 %d 项失败" % FAILS[0], len(LINES)))
     return 1 if FAILS[0] else 0
+
+
+class TestDiscussCycle(unittest.TestCase):
+    def test_all(self):
+        self.assertEqual(main(), 0)
 
 
 # 用真实的 refresh_courses 逻辑处理假成绩行，保证「重抓」走的是同一套算法

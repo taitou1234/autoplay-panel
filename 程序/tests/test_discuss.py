@@ -19,6 +19,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -55,6 +56,14 @@ button{height:30px}
        data-placeholder="说点什么…"></div>
   <button class="layui-btn layui-btn-primary" id="cancelBtn">取消</button>
   <button class="layui-btn layui-btn-normal" id="sendBtn">发表</button>
+</div>
+
+<div class="comment-list">
+  <div class="comment-item">
+    <div class="author">张三</div>
+    <p>我觉得算法推荐挺方便的。</p>
+    <button class="layui-btn" id="floorReplyBtn">回复</button>
+  </div>
 </div>
 
 <div class="toast layui-layer-content" id="toast">发表太频繁，请等待 45 秒后再试</div>
@@ -97,14 +106,28 @@ function run() {
   check("内容真的进了编辑器", /算法推荐/.test(back) && back.length > 20, back.slice(0, 30));
   check("写入方式是 execCommand（框架能收到）", r.method === "execCommand", r.method);
 
-  /* 5. 发表按钮：命中「发表」，不能是「取消」 */
+  /* 5. 发表按钮：命中「发表」，不能是「取消」也不能是楼层里的「回复」 */
   var b = U.submitBtn();
-  check("找到「发表」按钮", !!b && b.text === "发表", b && { text: b.text, tag: b.el.tagName });
+  check("找到「发表」按钮且不是楼层回复按钮",
+        !!b && b.text === "发表" && b.el.id === "sendBtn",
+        b && { text: b.text, id: b.el.id, tag: b.el.tagName });
   check("没有点发表（只是找）", window.__sent === 0, window.__sent);
+
+  /* 5b. 可见提示抓取：notice() 能抓出当前可见的 toast */
+  var nt = U.notice();
+  check("notice() 抓到页面可见提示", !!nt && /45\s*秒/.test(nt.text), nt);
 
   /* 6. 冷却消失后解析为 0 */
   document.getElementById("toast").style.display = "none";
   check("提示消失后冷却归零", U.cooldown().left === 0, U.cooldown());
+
+  /* 6b. 输入框在表单内，哪怕按钮文字叫「回复」，也要优先命中输入框内按钮而不是楼层「回复」 */
+  document.getElementById("sendBtn").textContent = "回复";
+  var b2 = U.submitBtn();
+  check("同名「回复」按钮优先命中输入框所属区域（不是楼层回复）",
+        !!b2 && b2.el.id === "sendBtn",
+        b2 && { text: b2.text, id: b2.el.id, score: b2.score });
+  document.getElementById("sendBtn").textContent = "发表";
 
   /* 7. dump 诊断字段齐全 */
   var d = U.dump();
@@ -403,6 +426,110 @@ def flow_cases():
         ck("历史最多留 %d 条" % discuss.HISTORY_MAX,
            len(discuss.history_read()["items"]) <= discuss.HISTORY_MAX,
            len(discuss.history_read()["items"]))
+
+        # 8. 切课强校验 + 重试 1 次 + 掉登录拦截 + 独立进度不互相覆盖
+        old_ev = discuss._ev
+        old_sleep = discuss.time.sleep
+        old_tabs = discuss._tabs
+        old_log = discuss.log
+        try:
+            discuss.time.sleep = lambda s: None
+            discuss.log = lambda *a: None
+
+            # 8a. 切课一直停在旧课 1249260683 → 重试 1 次后抛明确中文错误
+            ev_calls = []
+
+            def fake_ev_stuck(port, expr, **kw):
+                ev_calls.append(expr)
+                if expr == "location.href":
+                    return "https://www.uooc.net.cn/home/course/1249260683#/discusscom"
+                return ""
+
+            discuss._ev = fake_ev_stuck
+            stuck_err = ""
+            try:
+                discuss.uooc_open_board(9222, "1337647066", "discusscom")
+            except RuntimeError as e:
+                stuck_err = str(e)
+            ck("切课未生效时重试 1 次并抛出明确中文错误",
+               "切课失败" in stuck_err and "1337647066" in stuck_err
+               and sum(1 for x in ev_calls if "location.href=" in x) == 2,
+               (stuck_err, len(ev_calls)))
+
+            # 8b. 切课第 1 次没切过去，第 2 次成功切到目标课 → 正常返回
+            href_seq = [
+                "https://www.uooc.net.cn/home/course/1249260683#/discusscom",  # 切前
+                "https://www.uooc.net.cn/home/course/1249260683#/discusscom",  # 第 1 次切后仍在旧课
+                "https://www.uooc.net.cn/home/course/1249260683#/discusscom",  # 第 2 次切前
+                "https://www.uooc.net.cn/home/course/1337647066#/discusscom",  # 第 2 次切后成功
+            ]
+            idx_h = [0]
+
+            def fake_ev_retry_ok(port, expr, **kw):
+                if expr == "location.href":
+                    v = href_seq[min(idx_h[0], len(href_seq) - 1)]
+                    idx_h[0] += 1
+                    return v
+                return ""
+
+            discuss._ev = fake_ev_retry_ok
+            got_u = discuss.uooc_open_board(9222, "1337647066", "discusscom")
+            ck("切课第 2 次重试成功时正常返回目标 URL", "1337647066" in got_u, got_u)
+
+            # 8c. 切课/打开话题遇到登录页 → 立即抛 LoginExpired
+            discuss._ev = lambda port, expr, **kw: (
+                "https://www.uooc.net.cn/user/login" if expr == "location.href" else ""
+            )
+            login_hit = False
+            try:
+                discuss.uooc_open_board(9222, "1249260683", "discusscom")
+            except discuss.LoginExpired:
+                login_hit = True
+            ck("切课跳回 /user/login 立刻抛 LoginExpired", login_hit)
+
+            login_hit2 = False
+            try:
+                discuss.uooc_open_topic(9222, "#/discussdetail/com/1", expected_course_id="1249260683")
+            except discuss.LoginExpired:
+                login_hit2 = True
+            ck("打开话题跳回 /user/login 立刻抛 LoginExpired", login_hit2)
+
+            # 8d. 所有优课标签都是登录页 → uooc_tab 直接抛 LoginExpired
+            discuss._tabs = lambda port: [{"url": "https://www.uooc.net.cn/user/login", "type": "page"}]
+            tab_login = False
+            try:
+                discuss.uooc_tab(9222)
+            except discuss.LoginExpired:
+                tab_login = True
+            ck("优课标签全在登录页时 uooc_tab 抛 LoginExpired", tab_login)
+
+            # 8e. detect_open_course 识别当前打开课程，忽略登录页
+            cur_c = discuss.detect_open_course([
+                {"type": "page", "url": "https://www.uooc.net.cn/user/login"},
+                {"type": "page", "url": "https://www.uooc.net.cn/home/course/1249260683#/discusscom"},
+            ], names={"1249260683": "环境化学"})
+            ck("detect_open_course 识别出当前打开的讨论课程",
+               bool(cur_c) and cur_c["course_id"] == "1249260683"
+               and cur_c["is_discuss"] is True and cur_c["name"] == "环境化学",
+               cur_c)
+
+            # 8f. 独立进度字段：write_step 不覆盖外层任务进度
+            discuss.write_state(task_course="环境化学", task_item="第 3/10 条",
+                                task_done=3, task_total=10, task_pct=30)
+            st_after = discuss.write_step("ask", "ask", "问 DeepSeek")
+            ck("write_step 不覆盖 task_course / task_done / task_total",
+               st_after.get("task_course") == "环境化学"
+               and st_after.get("task_done") == 3
+               and st_after.get("task_total") == 10
+               and st_after.get("step_msg") == "问 DeepSeek"
+               and "环境化学" in st_after.get("msg", "")
+               and "问 DeepSeek" in st_after.get("msg", ""),
+               st_after)
+        finally:
+            discuss._ev = old_ev
+            discuss.time.sleep = old_sleep
+            discuss._tabs = old_tabs
+            discuss.log = old_log
     finally:
         discuss.HISTORY_PATH, discuss.STATE_PATH = old
 
@@ -446,6 +573,11 @@ def main():
     print("\n结果：%s" % ("全部通过（%d 项）" % len(re.findall(r"^PASS", txt, re.M))
                         if fails == 0 else "失败 %d 项" % fails))
     return 0 if fails == 0 else 1
+
+
+class TestDiscuss(unittest.TestCase):
+    def test_all(self):
+        self.assertEqual(main(), 0)
 
 
 if __name__ == "__main__":

@@ -177,7 +177,7 @@ def run_targeted(targets, *, course_id="", global_hint="", submit=False,
                 # 已有真帖要发下一条：走现有节奏闸门，不无间隔连发。
                 if submit and posted > 0:
                     discuss.pace_for_next(conf)
-                discuss.uooc_open_topic(port, _normalize_href(href))
+                discuss_cycle._open_topic_checked(port, _normalize_href(href), course_id)
                 r = discuss.run_once(
                     conf,
                     submit=submit,
@@ -189,16 +189,23 @@ def run_targeted(targets, *, course_id="", global_hint="", submit=False,
                     meta={"href": href, "course_id": str(course_id or "")},
                     pace=False,                   # 节奏由本函数显式控制
                     extra_hint=_merged_hint(t["hint"], global_hint),
+                    expected_course_id=str(course_id or ""),
                 )
                 stage = str(r.get("stage") or "")
                 last_stage = stage
+                submit_failed = bool(submit and r.get("submit_ok") is False)
                 out["results"].append({
                     "href": href, "stage": stage,
-                    "status": "ok" if r.get("ok") else "error",
-                    "reason": str(r.get("msg") or ""),
+                    "status": "ok" if (r.get("ok") and not submit_failed) else "error",
+                    "reason": str(r.get("submit_reason") or r.get("msg") or ""),
                 })
                 _emit(stage or "done", i + 1, len(rows))
-                if not r.get("ok"):
+                if r.get("needs_login") or stage == "login":
+                    out["ok"] = False
+                    out["stage"] = "login"
+                    out["needs_login"] = True
+                    break
+                if not r.get("ok") or submit_failed:
                     continue
                 # 半自动填框态：立刻停，再翻页会冲掉已经填好的输入框。
                 if stage == "filled":
@@ -215,6 +222,15 @@ def run_targeted(targets, *, course_id="", global_hint="", submit=False,
                         _emit("spam", i + 1, len(rows))
                         out["stage"] = "spam"
                         break
+            except discuss.LoginExpired as e:
+                out["results"].append({"href": href, "stage": "login",
+                                       "status": "error", "reason": str(e)[:200]})
+                _emit("login", i + 1, len(rows))
+                out["ok"] = False
+                out["stage"] = "login"
+                out["needs_login"] = True
+                last_stage = "login"
+                break
             except discuss.StopRequested as e:
                 out["results"].append({"href": href, "stage": "stopped",
                                        "status": "stopped", "reason": str(e)[:200]})

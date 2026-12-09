@@ -70,14 +70,8 @@ def read(name, default=""):
     return default
 
 
-def tail(name, n=1000):
-    """日志尾部 n 行。
-
-    以前是 readlines()[-n:] —— 把整个 driver.log 读进内存再切片。日志只在
-    拉起驱动时轮转，长期挂机能到几十 MB，每次打开日志页都整份读一遍。
-    现在从文件尾按块回读，凑够 n 行就停（2026-10-25 修复）。
-    """
-    p = os.path.join(APP_DIR, name)
+def tail_file(p, n=1000):
+    """按块回读任意路径文件的最后 n 行，避免大日志整份读进内存。"""
     try:
         pos = os.path.getsize(p)
     except Exception:
@@ -94,6 +88,16 @@ def tail(name, n=1000):
         return b"".join(lines).decode("utf-8", "replace")
     except Exception:
         return ""
+
+
+def tail(name, n=1000):
+    """日志尾部 n 行。
+
+    以前是 readlines()[-n:] —— 把整个 driver.log 读进内存再切片。日志只在
+    拉起驱动时轮转，长期挂机能到几十 MB，每次打开日志页都整份读一遍。
+    现在从文件尾按块回读，凑够 n 行就停（2026-10-25 修复）。
+    """
+    return tail_file(os.path.join(APP_DIR, name), n=n)
 
 
 def driver_pid():
@@ -1602,6 +1606,23 @@ _DISCUSS = {"busy": False, "started": 0.0, "round": 0, "last": {}, "loop": False
 _DISCUSS_LOCK = threading.Lock()
 
 
+def _live_uooc_course():
+    """轻量探测当前调试浏览器里打开的优课课程（仅读 /json/list，不碰 DOM、不阻塞）。"""
+    try:
+        import urllib.request as _ur
+        import discuss
+        import grades
+        port = _cdp_port()
+        op = _ur.build_opener(_ur.ProxyHandler({}))
+        with op.open("http://127.0.0.1:%d/json/list" % port, timeout=0.8) as r:
+            tabs = json.loads(r.read().decode("utf-8", "replace") or "[]")
+        if not isinstance(tabs, list):
+            return None
+        return discuss.detect_open_course(tabs, names=grades.local_names())
+    except Exception:
+        return None
+
+
 def discuss_state():
     import discuss
     st = discuss.read_state()
@@ -1618,6 +1639,9 @@ def discuss_state():
     st["loop"] = bool(_DISCUSS.get("loop"))   # 连轮模式：前端好显示「自动连轮中」
     st["fetching"] = bool(_DISCUSS.get("fetching"))
     st["targeted"] = dict(_DISCUSS.get("targeted") or {})
+    st["current_course"] = _live_uooc_course()
+    st["needs_login"] = bool(st.get("needs_login") or st.get("phase") == "login"
+                             or (st.get("last") or {}).get("needs_login"))
     # 成绩缓存的年龄：界面要写「成绩读于 14:02（可复用）」，别让用户以为每次都在重抓
     try:
         import grades
@@ -1631,6 +1655,25 @@ def discuss_state():
         st["progress"] = discuss_cycle.progress_read()
     except Exception:
         st["progress"] = {}
+    # 若外层在跑定向讨论且状态文件还没写入 task_total，用 targeted 快照兜底，
+    # 保证左侧状态卡与置顶小窗在各种讨论模式下都能显示真实条数与百分比。
+    tg = st.get("targeted") or {}
+    if st["busy"] and not int(st.get("task_total") or 0):
+        if int(tg.get("total") or 0) > 0:
+            done_n = int(tg.get("index") or 0)
+            tot_n = int(tg.get("total") or 0)
+            st["task_mode"] = "targeted"
+            st["task_done"] = done_n
+            st["task_total"] = tot_n
+            st["task_pct"] = round(done_n * 100.0 / tot_n) if tot_n else -1
+        else:
+            pt = (st.get("progress") or {}).get("total") or {}
+            if int(pt.get("need") or 0) > 0:
+                done_n = int(pt.get("posted") or 0)
+                tot_n = int(pt.get("need") or 0)
+                st["task_done"] = done_n
+                st["task_total"] = tot_n
+                st["task_pct"] = round(done_n * 100.0 / tot_n) if tot_n else -1
     return st
 
 
@@ -1667,9 +1710,9 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
                 _DISCUSS["last"] = {k: v for k, v in r.items() if k in
                                     ("ok", "stage", "msg", "driver_paused",
                                      "posted", "left", "pct", "stopped",
-                                     "halt_reason", "grades_reused")}
-                if not r.get("ok") or r.get("stopped"):
-                    break                      # 出错 / 你点了停止 → 收
+                                     "halt_reason", "grades_reused", "needs_login")}
+                if not r.get("ok") or r.get("stopped") or r.get("needs_login"):
+                    break                      # 出错 / 掉登录 / 你点了停止 → 收
                 left = int(r.get("left") or 0)
                 posted = int(r.get("posted") or 0)
                 if left <= 0:
@@ -1715,24 +1758,47 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
                                     only=courses or None)
             _DISCUSS["last"] = {k: v for k, v in r.items() if k in
                                 ("ok", "stage", "msg", "driver_paused",
-                                 "posted", "delta_score")}
+                                 "posted", "delta_score", "needs_login")}
         elif mode == "targeted":
             # 定向讨论：暂停/恢复由 discuss_targeted.run_targeted 顶层统一做，
             # worker 这里绝不再暂停（双重暂停会让失败后刷课卡死）。
             import discuss_targeted
+            import grades
+            tg_cname = grades.local_names().get(str(course_id or ""), "") or (
+                ("课程 %s" % course_id) if course_id else "")
             with _DISCUSS_LOCK:
                 _DISCUSS["targeted"] = {"stage": "running", "course_id": str(course_id or ""),
                                         "index": 0, "total": len(targets or []), "results": []}
+            discuss.begin_run()
+            discuss.write_state(phase="running", stage="targeted",
+                                step="targeted", step_msg="开始定向处理",
+                                msg="定向讨论开始：%d 条" % len(targets or []),
+                                task_mode="targeted", task_course=tg_cname,
+                                task_course_id=str(course_id or ""),
+                                task_item="0/%d 条" % len(targets or []),
+                                task_done=0, task_total=len(targets or []),
+                                task_pct=0 if targets else 100)
 
             def _on_targeted(snap):
+                idx_n = int(snap.get("targeted_index") or 0)
+                tot_n = int(snap.get("targeted_total") or 0)
                 with _DISCUSS_LOCK:
                     _DISCUSS["targeted"].update({
                         "stage": snap.get("targeted_stage") or "",
                         "course_id": str(course_id or ""),
-                        "index": int(snap.get("targeted_index") or 0),
-                        "total": int(snap.get("targeted_total") or 0),
+                        "index": idx_n,
+                        "total": tot_n,
                         "results": list(snap.get("targeted_results") or []),
                     })
+                try:
+                    discuss.write_state(
+                        task_mode="targeted", task_course=tg_cname,
+                        task_course_id=str(course_id or ""),
+                        task_item="第 %d/%d 条" % (idx_n, tot_n),
+                        task_done=idx_n, task_total=tot_n,
+                        task_pct=round(idx_n * 100.0 / tot_n) if tot_n else 100)
+                except Exception:
+                    pass
 
             r = discuss_targeted.run_targeted(
                 targets or [], course_id=course_id or "",
@@ -1740,12 +1806,13 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
                 ignore_dup=ignore_dup, on_progress=_on_targeted)
             _DISCUSS["last"] = {k: v for k, v in r.items() if k in
                                 ("ok", "stage", "msg", "driver_paused",
-                                 "total", "done", "posted")}
+                                 "total", "done", "posted", "needs_login")}
         else:
             r = discuss.run_once(conf, submit=submit, dry=dry, force=force)
             _DISCUSS["last"] = {k: v for k, v in r.items() if k in
                                 ("ok", "stage", "msg", "answer", "question",
-                                 "driver_paused", "submit_ok", "stopped")}
+                                 "driver_paused", "submit_ok", "submit_reason",
+                                 "page_notice", "stopped", "needs_login")}
     except Exception as e:
         _DISCUSS["last"] = {"ok": False, "stage": "worker", "msg": str(e)[:300]}
         try:
@@ -2129,7 +2196,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._json({"ok": True, "msg": "已在运行", "pid": driver_pid()})
                 pid = spawn_driver()
                 return self._json({"ok": bool(pid), "msg": "已启动" if pid else "启动失败", "pid": pid})
-            if cmd in ("pause", "resume", "stop"):
+            if cmd in ("pause", "resume", "stop", "retry"):
                 if cmd == "stop":
                     STOPPED["v"] = True
                 ok = write_control(cmd)
@@ -2358,6 +2425,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": e.msg}, 409)
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
+        if p == "/discuss/log":
+            # 只读讨论详细日志（从 discuss.LOG_PATH 读尾部 N 行，兼容打包后的 sysplat.app_dir()）
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
+            try:
+                import discuss
+                q = urllib.parse.parse_qs(parsed.query)
+                try:
+                    n = int((q.get("lines") or ["400"])[0])
+                except (TypeError, ValueError):
+                    n = 400
+                n = max(20, min(n, 2000))
+                txt = tail_file(discuss.LOG_PATH, n=n)
+                if not txt:
+                    txt = "（暂无讨论日志，运行一次讨论任务后会在这里记录详细过程）\n"
+                return self._send(txt, "text/plain; charset=utf-8")
+            except Exception as e:
+                return self._send("读取讨论日志失败：%s\n" % str(e)[:200],
+                                  "text/plain; charset=utf-8", 500)
         if p == "/discuss/stop":
             # 让正在跑的那一轮停下（协作式，最多 1.2 秒）
             if not self._origin_ok():
@@ -2666,11 +2752,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 import updater
                 ok, conf = updater.save_conf(
                     repo=body.get("repo", ""),
-                    manifest_url=body.get("manifest_url", ""),
+                    manifest_url=body.get("manifest_url") if "manifest_url" in body else None,
                     mirror=body.get("mirror", ""),
                 )
-                return self._json({"ok": ok, "conf": conf,
-                                   "msg": "已保存更新源" if ok else "写盘失败"})
+                err_msg = conf.get("error") if isinstance(conf, dict) else ""
+                return self._json({"ok": ok, "conf": conf if ok else {},
+                                   "msg": "已保存更新源" if ok else (err_msg or "写盘失败")},
+                                  200 if ok else 400)
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]}, 500)
         if parsed.path == "/update/seen":

@@ -12,10 +12,11 @@
   } else {
     applyDemo('chaoxing');
   }
-  /* 书签直达成绩统计 / 作业：live 态不走 applyDemo，这里补一次 */
+  /* 书签直达各板块：实盘模式不走 applyDemo，统一在这里按 hash 切换 */
   const want = (location.hash || '').slice(1);
-  if (want === 'grades') setDT('grades');
-  if (want === 'hw') setDT('hw');
+  if (['courses','logs','discuss','quiz','grades','hw','academic','notify','pref','feedback'].includes(want)){
+    setDT(want);
+  }
   /* 没进作业板块也要把侧栏那个「24 小时内」的红点算出来 —— 不然得点进去才知道 */
   setTimeout(()=>document.dispatchEvent(new CustomEvent('hw:open')), 1500);
 })();
@@ -47,7 +48,7 @@ setTimeout(()=>{
 const ELLIPSIS_SEL = '.cn,.fk-c,.pill .tt,.he-item span:last-child,.drows .row .t1,'
   + '.drows .row .tval,.drows.log .row .tt,.qs-h .qstat,.dpRow-l1 b,.dpRun-l1 b,'
   + '.gc-l1 b,.gi .n,.hw-n .nm,.hw-meta,#hwHeroT .u,.dlg-list li .on,#toast,'
-  + '#fdbg .fmeta,.qd-list li .qd-name,.dpRun-ans';
+  + '#fdbg .fmeta,.qd-list li .qd-name,.dpRun-ans,#bTime,#bSt';
 function syncEllipsisTitles(){
   let list = [];
   try { list = document.querySelectorAll(ELLIPSIS_SEL); } catch(_) { return; }

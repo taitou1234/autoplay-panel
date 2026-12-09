@@ -15,7 +15,9 @@ import json
 import os
 import socketserver
 import sys
+import tempfile
 import threading
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -50,6 +52,8 @@ def req(port, path, method="GET", headers=None, body=None, conn=None):
 
 
 def main():
+    PASS.clear()
+    FAIL.clear()
     srv, port = start_server()
     try:
         # --- 1) 静态资源白名单 ---
@@ -234,12 +238,58 @@ def main():
                 os.environ.pop("AUTOPLAY_CDP_PORT", None)
             else:
                 os.environ["AUTOPLAY_CDP_PORT"] = old_env_cdp
+
+        # --- 9) /discuss/log 只读路由 & /discuss/state 进度与当前课字段 ---
+        import discuss
+        td_log = tempfile.mkdtemp(prefix="disc-log-")
+        old_log_path = discuss.LOG_PATH
+        old_live_c = serve._live_uooc_course
+        try:
+            discuss.LOG_PATH = os.path.join(td_log, "discuss.log")
+            st_empty, b_empty, _ = req(port, "/discuss/log")
+            check("/discuss/log 无日志文件时返回友好中文提示",
+                  st_empty == 200 and "暂无讨论日志" in b_empty.decode("utf-8"),
+                  (st_empty, b_empty.decode("utf-8")[:40]))
+            with open(discuss.LOG_PATH, "w", encoding="utf-8") as lf:
+                for i in range(1, 31):
+                    lf.write("12:00:%02d [测试] 第 %d 行\n" % (i, i))
+            st_log, b_log, _ = req(port, "/discuss/log?lines=20")
+            txt_log = b_log.decode("utf-8")
+            check("/discuss/log?lines=20 返回最后 20 行",
+                  st_log == 200 and "第 30 行" in txt_log and "第 11 行" in txt_log and "第 10 行" not in txt_log,
+                  (st_log, len(txt_log.splitlines())))
+            st_cors, _, _ = req(port, "/discuss/log", headers={"Origin": "http://evil.example"})
+            check("跨站 GET /discuss/log 被拒", st_cors == 403, "HTTP %s" % st_cors)
+
+            serve._live_uooc_course = lambda: {"course_id": "1249260683", "name": "环境化学",
+                                               "url": "https://www.uooc.net.cn/home/course/1249260683#/discusscom",
+                                               "is_discuss": True}
+            st_ds, b_ds, _ = req(port, "/discuss/state")
+            j_ds = json.loads(b_ds.decode("utf-8"))
+            check("/discuss/state 带 current_course 与 needs_login 字段",
+                  st_ds == 200 and (j_ds.get("current_course") or {}).get("course_id") == "1249260683"
+                  and "needs_login" in j_ds,
+                  (st_ds, j_ds.get("current_course")))
+        finally:
+            discuss.LOG_PATH = old_log_path
+            serve._live_uooc_course = old_live_c
+            try:
+                if os.path.exists(os.path.join(td_log, "discuss.log")):
+                    os.remove(os.path.join(td_log, "discuss.log"))
+                os.rmdir(td_log)
+            except Exception:
+                pass
     finally:
         srv.shutdown()
 
     print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL
                          else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))
     return 0 if not FAIL else 1
+
+
+class TestServe(unittest.TestCase):
+    def test_all(self):
+        self.assertEqual(main(), 0)
 
 
 if __name__ == "__main__":

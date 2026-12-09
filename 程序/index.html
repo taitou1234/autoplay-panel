@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>挂机台</title>
-<link rel="stylesheet" href="/ui/app.css?v=1.31.3">
-<script>const VER = '1.31.3';</script>
-<script defer src="/ui/debug_overlay.js?v=1.31.3"></script>
-<script defer src="/ui/core.js?v=1.31.3"></script>
-<script defer src="/ui/quiz.js?v=1.31.3"></script>
-<script defer src="/ui/discuss.js?v=1.31.3"></script>
-<script defer src="/ui/grades.js?v=1.31.3"></script>
-<script defer src="/ui/hw.js?v=1.31.3"></script>
-<script defer src="/ui/overview.js?v=1.31.3"></script>
-<script defer src="/ui/boot.js?v=1.31.3"></script>
+<link rel="stylesheet" href="/ui/app.css?v=1.32.0">
+<script>const VER = '1.32.0';</script>
+<script defer src="/ui/debug_overlay.js?v=1.32.0"></script>
+<script defer src="/ui/core.js?v=1.32.0"></script>
+<script defer src="/ui/quiz.js?v=1.32.0"></script>
+<script defer src="/ui/discuss.js?v=1.32.0"></script>
+<script defer src="/ui/grades.js?v=1.32.0"></script>
+<script defer src="/ui/hw.js?v=1.32.0"></script>
+<script defer src="/ui/overview.js?v=1.32.0"></script>
+<script defer src="/ui/boot.js?v=1.32.0"></script>
 </head>
 <body data-boot>
 <div class="app">
@@ -27,7 +27,7 @@
         </span>
         <span class="brand">挂机台</span>
       </div>
-      <span class="ver" id="verTag" title="点击检查更新与公告">v1.31.3</span>
+      <span class="ver" id="verTag" title="点击检查更新与公告">v1.32.0</span>
       <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
       </button>
@@ -323,7 +323,7 @@
         </div>
         <div class="col col-discuss-right">
           <div class="col-hd"><b id="dsRunHd">最近发了什么</b>
-            <span class="r"><span class="num" id="dsRunsMeta"></span><button class="link" id="dsRuns2" type="button">刷新</button></span>
+            <span class="r"><span class="num" id="dsRunsMeta"></span><button class="link" id="dsLogBtn" type="button" title="打开讨论完整日志（discuss.log）">查看讨论日志</button><button class="link" id="dsRuns2" type="button">刷新</button></span>
           </div>
           <div class="col-body dbox" id="dsRunBox">
             <div class="dbox-hint">还没有记录。发过一条就出现在这里。</div>
@@ -611,6 +611,7 @@
         <span class="sub">驱动动作 · 被平台拦的记录也在这里</span>
         <div class="right">
           <button class="btn ghost" id="btnFdbg" type="button">前端调试日志</button>
+          <button class="btn ghost" id="btnDiscLog" type="button">查看讨论日志</button>
           <button class="btn ghost" id="btnLog" type="button">查看运行日志</button>
         </div>
       </header>
@@ -852,7 +853,7 @@
   </div>
 </div>
 
-<!-- 线上更新检查弹窗（点侧栏版本号打开；只检查与直链下载，绝不原地覆盖变砖） -->
+<!-- 线上更新检查与安全原地升级弹窗（点侧栏版本号打开） -->
 <div id="updDlg" class="dlg" hidden>
   <div class="dlg-scrim" id="updScrim"></div>
   <div class="dlg-box" role="dialog" aria-modal="true" aria-labelledby="updTitle">
@@ -869,15 +870,16 @@
     </div>
     <pre class="qpreview" id="updNotes" hidden></pre>
     <div style="display:flex;flex-direction:column;gap:7px;padding-top:4px;border-top:1px solid var(--line)">
-      <span class="sm dim2">更新源配置（GitHub 仓库如 <code>owner/autoplay-panel</code>，填一次以后自动查）</span>
-      <input class="nin" id="updRepo" placeholder="GitHub 仓库：例如 yourname/autoplay-panel" autocomplete="off" spellcheck="false">
-      <input class="nin" id="updMirror" placeholder="可选国内加速镜像前缀（留空直连 GitHub）" autocomplete="off" spellcheck="false">
+      <span class="sm dim2">更新源配置（支持直接粘贴 GitHub 仓库或发布页网址，留空镜像则直连 GitHub）</span>
+      <input class="nin" id="updRepo" placeholder="GitHub 仓库：默认 taitou1234/autoplay-panel" autocomplete="off" spellcheck="false">
+      <input class="nin" id="updMirror" placeholder="国内加速镜像前缀：例如 https://gh-proxy.com/（留空直连）" autocomplete="off" spellcheck="false">
     </div>
     <div class="dlg-foot" style="flex-wrap:wrap">
       <button class="btn-ghost" id="updShowNotes" type="button">本版更新公告</button>
       <button class="btn-ghost" id="updSyncShortcuts" type="button" title="扫描桌面与开始菜单，把指向旧版启动器/关闭器的快捷方式刷新到当前版本">同步快捷方式</button>
       <button class="btn-ghost" id="updSave" type="button">保存更新源</button>
       <button class="btn-ghost" id="updRecheck" type="button">重新检查</button>
+      <a class="btn-ghost" id="updPage" href="#" target="_blank" rel="noopener" hidden style="display:inline-flex;align-items:center;text-decoration:none">打开发布页</a>
       <a class="btn-ghost" id="updDown" href="#" target="_blank" rel="noopener" hidden style="display:inline-flex;align-items:center;text-decoration:none">手动下载</a>
       <button class="btn-main" id="updApply" type="button" hidden>一键原地更新</button>
     </div>
@@ -923,8 +925,9 @@
     <div class="dlg-head"><b id="cfTitle">确认一下</b></div>
     <p class="dlg-desc" id="cfDesc"></p>
     <div class="dlg-foot">
-      <button class="btn-ghost" id="cfCancel">再想想</button>
-      <button class="btn-main danger" id="cfOk">确定</button>
+      <button class="btn-ghost" id="cfCancel" type="button">再想想</button>
+      <button class="btn-ghost" id="cfAlt" type="button" hidden></button>
+      <button class="btn-main danger" id="cfOk" type="button">确定</button>
     </div>
   </div>
 </div>

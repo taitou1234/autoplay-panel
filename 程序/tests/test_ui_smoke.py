@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -41,6 +42,9 @@ def free_port():
 
 
 def main():
+    PASS.clear()
+    FAIL.clear()
+    SKIP.clear()
     exe = sysplat.find_edge() or sysplat.find_chrome()
     if not exe:
         print("SKIP: 没找到 Edge/Chrome，跳过前端冒烟")
@@ -232,6 +236,23 @@ def main():
         code2 = (st2 or {}).get("result", {}).get("value")
         check("页面里也读不到 /ui/notify.json", code2 == 404, code2)
 
+        # 讨论日志入口与状态卡讨论进度联动验证
+        disc_ui = ev("(function(){"
+                     "var b1=!!document.querySelector('#dsLogBtn');"
+                     "var b2=!!document.querySelector('#btnDiscLog');"
+                     "var b3=!!document.querySelector('#cfAlt');"
+                     "var old=window.DISC_STATE;"
+                     "window.DISC_STATE={busy:true,phase:'ask',done:3,total:10,pct:30,course:'环境化学',step:'问 DeepSeek'};"
+                     "var t=currentTask({plat:'uooc',s:{running:true,paused:true,video:{exists:false}}});"
+                     "window.DISC_STATE=old;"
+                     "return JSON.stringify({b1:b1,b2:b2,b3:b3,pct:t.pct,detail:t.detail,count:t.countText});"
+                     "})()")
+        check("讨论日志入口存在且状态卡显示讨论真实进度与条数",
+              bool(disc_ui) and '"b1":true' in disc_ui and '"b2":true' in disc_ui
+              and '"b3":true' in disc_ui and '"pct":30' in disc_ui
+              and '3/10' in disc_ui and '环境化学' in disc_ui,
+              disc_ui)
+
         check("全程没有 JS 异常/console.error", not errs, errs[:3])
         try:
             c.ws.close()
@@ -248,6 +269,11 @@ def main():
     print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL
                          else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))
     return 0 if not FAIL else 1
+
+
+class TestUiSmoke(unittest.TestCase):
+    def test_all(self):
+        self.assertEqual(main(), 0)
 
 
 if __name__ == "__main__":

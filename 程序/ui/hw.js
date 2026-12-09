@@ -500,10 +500,12 @@
         if (ITEMS.length){ paintFoot(); return; }
         map = lsMap(); DUE_SRC = 'local';
       }
-      if (map && Object.keys(map).length){
+      if (MODE !== 'live' && DUE_SRC === 'local'){
+        ITEMS = demoItems(map);
+      } else if (map && Object.keys(map).length){
         ITEMS = buildFromList(map);
       } else if (MODE !== 'live'){
-        ITEMS = demoItems(DUE_SRC === 'local' ? map : null);
+        ITEMS = demoItems(null);
       } else {
         ITEMS = [];
       }
@@ -530,6 +532,7 @@
     const foot = $('#hwFoot');
     if (foot) foot.textContent = '正在逐课打开优课作业页读截止时间（约 5~25 秒）…';
     loading = true;
+    let shouldReload = false;
     try{
       const r = await fetch('/hw/refresh?t=' + Date.now(), {method:'POST',
         headers:{'Content-Type':'application/json'}, body:'{}'});
@@ -537,8 +540,12 @@
       const j = await r.json().catch(()=>null);
       if (!j || !j.ok){
         toast((j && j.msg) || '抓取失败');
-        if (j && j.errors && j.errors.length)
-          $('#hwFoot').textContent = '抓取出错：' + j.errors.map(e=>e.course + '：' + e.msg).join('；');
+        if (foot){
+          if (j && j.errors && j.errors.length)
+            foot.textContent = '抓取出错：' + j.errors.map(e=>e.course + '：' + e.msg).join('；');
+          else
+            foot.textContent = '抓取失败：' + ((j && j.msg) || '请稍后重试');
+        }
         return;
       }
       if (j.hint === 'no_courses' || !j.courses_all){
@@ -546,14 +553,16 @@
         if (foot) foot.textContent = j.msg || '还没扫到课程，先让刷课跑几分钟';
         return;
       }
+      shouldReload = true;
       const errn = (j.errors || []).length;
       toast('抓到 ' + j.auto + ' 条作业' + (errn ? ('，' + errn + ' 门课失败') : ''));
     }catch(e){
       toast('连不上看板');
+      if (foot) foot.textContent = '连不上看板服务，请确认刷课程序正在运行';
     }finally{
       loading = false;
       if (btn){ btn.disabled = false; btn.textContent = old; }
-      await load(true);
+      if (shouldReload) await load(true);
     }
   }
 
