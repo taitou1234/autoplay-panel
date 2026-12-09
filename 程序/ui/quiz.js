@@ -32,9 +32,9 @@
      题目全文和填入结果都在同一块内容区，不再各开一块卡。 */
   const paneBox = document.querySelector('#quizPane .qbox');
   const VIEW_META = {
-    qs1:{k:'第 1 步 / 共 3 步', t:'抓题并复制',    f:'抓完题会自动进第 2 步'},
-    qs2:{k:'第 2 步 / 共 3 步', t:'把答案贴回来',  f:'答案写「题号+答案」，一行一题；⌘/Ctrl+↵ 也能填入'},
-    qs3:{k:'第 3 步 / 共 3 步', t:'自己检查后提交', f:'确认无误后，自己回题目页交卷'}
+    qs1:{k:'第 1 步', t:'抓题并复制', f:''},
+    qs2:{k:'第 2 步', t:'填入答案',   f:'⌘/Ctrl + ↵ 快速填入'},
+    qs3:{k:'第 3 步', t:'核对提交',   f:''}
   };
   const renderQuizView = (id)=>{
     if (!paneBox) return;
@@ -180,7 +180,7 @@
     preview.textContent = '';
     preview.hidden = true;
     setStep('qs1', 'active', '抓题并复制');
-    setStep('qs2', 'idle', '把答案贴回来');
+    setStep('qs2', 'idle', '填入答案');
     setStep('qs3', 'idle');
     grabStat.textContent = '';
     grabStat.className = 'qstat';
@@ -212,7 +212,7 @@
       const d = new Date();
       const hhmm = [d.getHours(), d.getMinutes()].map(n=>('0'+n).slice(-2)).join(':');
       setStep('qs1', 'done', '已抓到 ' + r.count + ' 题 · ' + hhmm);
-      setStep('qs2', 'active', '把答案贴回来');   // 标题要改回来，别留着上次的「已填 18/18」
+      setStep('qs2', 'active', '填入答案');   // 标题要改回来，别留着上次的「已填 18/18」
       setStep('qs3', 'idle');      // 新一套题，第 3 步的提醒不该还亮着
       // 换下一套题：题数、全量题目文本、答案、逐题结果一起换，
       // 否则新题号会跟旧答案对上号（2026-10-28）。
@@ -283,7 +283,7 @@
       const d = new Date();
       const hm = [d.getHours(), d.getMinutes()].map(n=>('0'+n).slice(-2)).join(':');
       setStep('qs1', 'done', '手动模式 · ' + hm);
-      setStep('qs2', 'active', '把答案贴回来');   // 标题要改回来，别留着上次的「已填 18/18」
+      setStep('qs2', 'active', '填入答案');   // 标题要改回来，别留着上次的「已填 18/18」
       setStep('qs3', 'idle');
       // 手动模式不知道这套题共几题：对账只报「多少条」，不报缺哪几题。
       quizTotal = 0;
@@ -352,7 +352,7 @@
     autoGrow();
     updateAnsMeta();
     const wrap = document.getElementById('qs2');
-    if (wrap && wrap.dataset.state === 'kept') setStep('qs2', 'active', '把答案贴回来');
+    if (wrap && wrap.dataset.state === 'kept') setStep('qs2', 'active', '填入答案');
     setStep('qs3', 'idle');        // 第 3 步是「填完自己检查」，答案清了它就别再亮着
     setStat(fillStat, '已清空（页面上的选择没动）');
   };

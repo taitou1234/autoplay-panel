@@ -64,27 +64,20 @@
                    x.verified ? '' : '未实测 / 未接入'].filter(Boolean).join(' · ');
       return '<div class="ac-src ' + esc(x.status) + '" title="' + esc(tip) + '">'
         + '<span class="s"></span><div class="b"><b>' + esc(x.name) + '</b>'
-        + '<span>' + esc(x.verified ? '' : '未实测 · ') + esc(detail)
+        + '<span>' + esc(detail)
         + '</span></div></div>';
     }).join('');
     const p = AC.pol;
     if (p && p.policy){
       const pr = p.policy.priority || {};
       h += '<details style="margin-top:12px;font-size:12px;color:var(--fg3)">'
-        + '<summary style="cursor:pointer;color:var(--fg2);padding:6px 0">抓取范围与优先级</summary>';
+        + '<summary style="cursor:pointer;color:var(--fg2);padding:6px 0">数据优先级说明</summary>';
       Object.keys(pr).forEach(k=>{
         h += '<div style="margin:8px 0 2px;color:var(--fg2)">' + esc(k) + '</div>'
           + '<ol style="margin:0;padding-left:18px;line-height:var(--lh-2)">'
           + (pr[k]||[]).map(v=>'<li>'+esc(v)+'</li>').join('') + '</ol>';
       });
-      h += '<div style="margin:8px 0 2px;color:var(--fg2)">缺失数据怎么处理</div>'
-        + '<ul style="margin:0;padding-left:18px;line-height:var(--lh-2)">'
-        + (p.policy.missing||[]).map(v=>'<li>'+esc(v)+'</li>').join('') + '</ul>';
-      h += '<div style="margin:8px 0 2px;color:var(--fg2)">字段解析规则</div>'
-        + (p.rules||[]).map(r=>'<div style="margin-bottom:6px"><b style="color:var(--fg2)">'
-          + esc(r.id) + ' ' + esc(r.field) + '</b> · ' + esc(r.rule) + '</div>').join('');
-      h += '<div style="margin:8px 0 2px;color:var(--fg2)">邮箱范围</div><div>'
-        + esc((p.scope||{}).reason || '') + '</div></details>';
+      h += '</details>';
     }
     $('#acSrc').innerHTML = h || empty('还没有来源');
   }
@@ -144,17 +137,16 @@
       + (d.precision === 'day' ? ' <span style="color:var(--fg3)">· 只写了日期</span>' : '')
       + ' <span style="color:var(--fg3)">· ' + esc(d.src_name) + '</span>'
       : '<span style="color:var(--fg3)">' + esc(d.msg || '没截止时间') + '</span>', dcls);
-    h += kv('课程信息', esc(info.task_count || 0) + ' 个章节 / 已完成 '
-      + esc(info.done_count || 0) + (info.verified ? '' : ' · 未实测'), info.verified ? '' : 'warn');
-    if (d.pending_tasks) h += kv('待办', esc(d.pending_tasks) + ' 个章节测验没写时间', 'warn');
-    h += '<div class="ac-grp">要注意的 <span class="n">' + (c.issues||[]).length + ' 条</span></div>';
-    h += (c.issues||[]).length
-      ? c.issues.map(i => noteHtml({level:i.level, msg:i.msg, action:i.action})).join('')
-      : noteHtml({level:'ok', msg:'这门课的数据齐了', action:''});
-    /* 手填默认收起：不然右栏首屏会露出半个输入框，像被切掉一样 */
+    h += kv('章节', esc(info.done_count || 0) + ' / ' + esc(info.task_count || 0) + ' 已完成', '');
+    if (d.pending_tasks) h += kv('待办', esc(d.pending_tasks) + ' 个测验未设截止', 'warn');
+    if ((c.issues || []).length){
+      h += '<div class="ac-grp">提醒 <span class="n">' + c.issues.length + ' 条</span></div>';
+      h += c.issues.map(i => noteHtml({level:i.level, msg:i.msg, action:i.action})).join('');
+    }
+    /* 手动修改默认收起 */
     h += '<details style="margin-top:10px">'
       + '<summary style="cursor:pointer;font-size:12px;color:var(--fg2);padding:7px 0">'
-      + '自己填（会盖过平台和邮件，点开）</summary><div style="padding:4px 0 8px">'
+      + '手动修改成绩 / 截止</summary><div style="padding:4px 0 8px">'
       + '<div class="hw-kv"><span class="k">成绩</span><span class="v">'
       + '<input class="hw-in" id="acInGrade" type="text" inputmode="decimal" placeholder="例如 88.5"'
       + ' value="' + (g.src === 'override' ? esc(g.value) : '') + '"></span></div>'
@@ -180,8 +172,7 @@
         n++;
         const label = {score:'成绩', due:'截止时间', course:'课程名', platform:'平台'}[f.kind] || f.kind;
         h += '<div class="ac-f"><div class="b"><b>' + esc(label) + ' · '
-          + esc(f.value === '' ? '没解析出值' : f.value) + ' <span style="color:var(--fg3);font-weight:400">'
-          + esc(f.confidence) + ' / ' + esc(f.rule) + '</span></b><span>'
+          + esc(f.value === '' ? '未识别' : f.value) + '</b><span>'
           + esc(f.raw || f.mail_subject || '') + (f.note ? ' · ' + esc(f.note) : '')
           + ' · '           + esc(m.subject || '无主题') + '</span></div><div class="ops">'
           /* 课程名 / 平台候选只用来给成绩和截止时间认课程，采信它不会改变汇总，
@@ -197,7 +188,7 @@
         + '<button class="hw-clear" data-ac-act="drop" data-m="' + esc(m.id)
         + '" type="button">移除这封邮件</button></div>';
     });
-    if (!n) h += '<div class="hw-tip">还没有待确认的邮件内容。点右上角「导入邮件」把通知贴进来。</div>';
+    if (!n) h += '<div class="hw-tip">暂无待确认邮件</div>';
     const un = AC.sum.unassigned || [];
     if (un.length) h += '<div class="ac-grp">没对上课程的 <span class="n">' + un.length + ' 条</span></div>'
       + un.map(u => '<div class="ac-f"><div class="b"><b>' + esc(String(u.value)) + '</b><span>'

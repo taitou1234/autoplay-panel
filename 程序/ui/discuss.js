@@ -187,7 +187,7 @@
       leftEl.parentNode.classList.add('blank');
       unitEl.hidden = true;
       setProg(0);
-      subEl.textContent = '点「重读这门成绩」只读它（约 15 秒），其他课不动';
+      subEl.textContent = '点「重读这门成绩」加载进度';
       roundTag.hidden = true;
     } else {
       /* 还没数据时不要摆一个「— 条待发」：读起来像坏了 */
@@ -195,7 +195,7 @@
       leftEl.parentNode.classList.add('blank');
       unitEl.hidden = true;
       setProg(0);
-      subEl.textContent = '点「重读成绩」读一次（每门约 15 秒）';
+      subEl.textContent = '点「重读成绩」加载各课进度';
       roundTag.hidden = true;
     }
     /* 侧栏「讨论」行角标：跟这块大数字同源，切走也看得见还差多少 */
@@ -311,8 +311,8 @@
     }
     if (dtProgress){
       dtProgress.textContent = cid
-        ? ('已选「' + courseNameOf(cid) + '」，点「拉取话题」开始')
-        : '选定一门课后可按话题单独作答';
+        ? ('已选《' + courseNameOf(cid) + '》')
+        : '选定课程后可按话题勾选';
     }
     renderCourseSelect(mergedRows());
     syncCourseUi();
@@ -339,8 +339,8 @@
     if (!rows.length){
       gBox.classList.add('empty');
       gBox.appendChild(el('div', 'dbox-hint', courseSel
-        ? '这门课还没读到成绩。点「重读这门成绩」只读它，其他课不动。'
-        : '读完这里会按「还差几条」列出每门课。十五分钟内重复点不会重新读页面。'));
+        ? '尚未读取这门课成绩，点「重读这门成绩」加载'
+        : '点「重读成绩」加载各课讨论进度'));
       gMeta.textContent = '';
       return;
     }
@@ -411,8 +411,8 @@
     rBox.innerHTML = '';
     if (!rows || !rows.length){
       rBox.appendChild(el('div', 'dbox-hint', courseSel
-        ? '这门课还没有发表记录。发过一条就出现在这里。'
-        : '还没有记录。发过一条就出现在这里。'));
+        ? '这门课暂无发表记录'
+        : '暂无记录'));
       rMeta.textContent = '';
       return;
     }
@@ -681,11 +681,11 @@
       }
     }
     const scope = courseSel
-      ? ('只跑「' + courseNameOf(courseSel) + '」这一门，其他课不碰。')
-      : '按全部课程跑（权重 0% 不计分课程会自动跳过）。';
+      ? ('仅处理《' + courseNameOf(courseSel) + '》。')
+      : '将按全部课程依次处理（不计分课程自动跳过）。';
     const msg = scope + ((m === 'to_full')
-      ? '按成绩页的差额真发帖：单条分值高的课刷满，1 分/条那类只发到参与档。开始？'
-      : '按课程进度逐课发：综合讨论+随堂讨论自动补素材，每名学生一条；跑完一轮歇 1 分钟自动开下一轮，直到发完或你点停止。开始？');
+      ? '按成绩差额自动发表，确认开始？'
+      : '逐课自动发表并循环至完成或手动停止，确认开始？');
     askConfirm({title: courseSel ? '只刷这门课？' : '开始刷讨论？', desc: msg, ok:'开始'})
       .then(ok => { if (!ok) return; go(false, false, m); });
   };
@@ -810,8 +810,8 @@
     dtList.innerHTML = '';
     if (!rows.length){
       dtList.appendChild(el('div', 'dbox-hint',
-        topicRows.length ? '没有匹配的话题，换个关键词试试。'
-        : '还没拉取话题。先在上面选一门课，再点「拉取话题」。'));
+        topicRows.length ? '无匹配话题'
+        : '先在上方选一门课，再点「拉取话题」'));
       dtSyncTargets();
       return;
     }

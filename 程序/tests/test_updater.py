@@ -330,6 +330,65 @@ def main():
         finally:
             updater.CONF_PATH = old_conf_path
 
+        # 9) 多线程 Range 分片并发下载 + 不支持 Range 回退单线程
+        import hashlib, http.server, threading
+        blob = (b"AUTOPLAY-RANGE-TEST-0123456789ABCDEF" * 35000)  # ~1.26 MB
+        blob_sha = hashlib.sha256(blob).hexdigest()
+        range_hits = [0]
+
+        class _RangeHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_GET(self):
+                if self.path == "/ranged.bin":
+                    rng = self.headers.get("Range") or ""
+                    if rng.startswith("bytes="):
+                        range_hits[0] += 1
+                        s_str, e_str = rng[6:].split("-", 1)
+                        s = int(s_str)
+                        e = int(e_str) if e_str else (len(blob) - 1)
+                        chunk = blob[s:e + 1]
+                        self.send_response(206)
+                        self.send_header("Accept-Ranges", "bytes")
+                        self.send_header("Content-Range", f"bytes {s}-{e}/{len(blob)}")
+                        self.send_header("Content-Length", str(len(chunk)))
+                        self.end_headers()
+                        self.wfile.write(chunk)
+                        return
+                    self.send_response(200)
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Length", str(len(blob)))
+                    self.end_headers()
+                    self.wfile.write(blob)
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(blob)))
+                    self.end_headers()
+                    try:
+                        self.wfile.write(blob)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RangeHandler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            out1 = os.path.join(tmp, "dl_ranged.bin")
+            n1 = updater.download_file(f"http://127.0.0.1:{port}/ranged.bin", out1, workers=4)
+            sha1 = hashlib.sha256(open(out1, "rb").read()).hexdigest()
+            check("4线程 Range 分片下载合并后 SHA256 与源文件 100% 一致",
+                  n1 == len(blob) and sha1 == blob_sha and range_hits[0] >= 5, (n1, range_hits[0]))
+
+            out2 = os.path.join(tmp, "dl_plain.bin")
+            n2 = updater.download_file(f"http://127.0.0.1:{port}/plain.bin", out2, workers=4)
+            sha2 = hashlib.sha256(open(out2, "rb").read()).hexdigest()
+            check("不支持 Range 的服务器自动平滑回退单线程下载",
+                  n2 == len(blob) and sha2 == blob_sha, n2)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     finally:
         if old_trash_env is None:
             os.environ.pop("AUTOPLAY_TRASH_DIR", None)

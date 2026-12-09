@@ -220,9 +220,8 @@
     const meta = $('#hwListMeta');
     if (meta) meta.textContent = ITEMS.length ? (rows.length + ' 项') : '';
     if (!rows.length){
-      body.innerHTML = '<div class="hw-empty"><b>没有要交的作业</b>'
-        + '<span>点右上角「刷新列表」去优课作业页抓一次。'
-        + '抓不到的话，通常是在浏览器里登录失效了。</span></div>';
+      body.innerHTML = '<div class="hw-empty"><b>暂无待交作业</b>'
+        + '<span>点右上角「刷新列表」重新抓取</span></div>';
       return;
     }
     const buckets = {hot:[], later:[], over:[], done:[], none:[], task:[]};
@@ -277,27 +276,19 @@
       const n = live[0];
       big.textContent = leftText(n.due - now);
       bu.textContent = '后截止 · ' + n.name;
-      bs.textContent = '最近一项在 ' + fmtIn(n.dueRaw) + ' 截止'
-        + (n.src === 'auto' ? '（优课作业页）' : '')
-        + ' · 共 ' + live.length + ' 项计时中'
-        + (soon ? ('，其中 ' + soon + ' 项在 24 小时内') : '')
-        + (none ? (' · 另有 ' + none + ' 项未设截止') : '');
+      bs.textContent = (n.course ? n.course + ' · ' : '') + fmtIn(n.dueRaw) + ' 截止';
     } else if (none > 0){
       big.textContent = String(none);
-      bu.textContent = over ? '项待做（未设截止）' : '项待做 · 均未设截止时间';
-      bs.textContent = over
-        ? ('另有 ' + over + ' 项已过截止时间；点左侧任意项，可在右侧补设时间开启倒计时')
-        : '点左侧任意一项，在右侧填上截止时间后即开启倒计时提醒';
+      bu.textContent = '项未设截止';
+      bs.textContent = '选中左侧作业可在右侧补充截止时间';
     } else if (over > 0){
       big.textContent = String(over);
-      bu.textContent = '项已过截止时间';
-      bs.textContent = '已截止的项仍在下方清单中，点开可调整截止时间或清除';
+      bu.textContent = '项已截止';
+      bs.textContent = '选中左侧项可修改或清除时间';
     } else {
       big.textContent = String(done || 0);
-      bu.textContent = done ? '项作业 · 都已完成' : '暂无作业';
-      bs.textContent = done
-        ? '平台已经批改，不用再管了'
-        : '点右上角「刷新列表」，去优课作业页抓一次';
+      bu.textContent = done ? '项已完成' : '暂无作业';
+      bs.textContent = done ? '全部已批改' : '点右上角「刷新列表」抓取';
     }
 
     const near = live[0];
@@ -328,9 +319,8 @@
     const SRC_W = {auto:'自动抓取', manual:'手动设置', task:'章节测验', demo:'演示'};
     if (meta) meta.textContent = it ? (SRC_W[it.src] || '') : '';
     if (!it){
-      pane.innerHTML = '<div class="hw-empty"><b>选一项作业</b>'
-        + '<span>点左边任意一项，右边就能看详情、改截止时间。'
-        + '设好后列表按剩余时间排序，24 小时内变橙、2 小时内变红。</span></div>';
+      pane.innerHTML = '<div class="hw-empty"><b>选择一项作业</b>'
+        + '<span>在左侧点击作业可查看或修改截止时间</span></div>';
       return;
     }
     const now = Date.now(), ms = it.due ? it.due - now : 0, lv = lvOf(it, ms);
@@ -349,21 +339,18 @@
       + leftTxt + '</span></div>'
       + '<div class="hw-kv"><span class="k">截止</span><span class="v">'
       + (it.due ? esc(fmtIn(it.dueRaw)) : '—') + '</span></div>'
-      + (it.src === 'auto'
-          ? '<div class="hw-tip">这个时间是优课作业页上写的，每次「刷新列表」都会覆盖。'
-            + '你手改一次之后，就以你的为准，不再被覆盖。</div>'
-          : '')
-      + '<div class="hw-lb">改截止时间</div>'
+      + '<div class="hw-lb">设置截止时间</div>'
       + '<input class="hw-in" id="hwIn" type="datetime-local" value="' + esc(it.dueRaw) + '">'
       + '<div class="hw-quick">'
       + '<button type="button" data-q="tonight">今晚 23:59</button>'
       + '<button type="button" data-q="tomorrow">明天 23:59</button>'
       + '<button type="button" data-q="sunday">本周日</button>'
       + '</div>'
-      + '<div class="hw-acts"><button class="cta" id="hwSave" type="button">保存截止时间</button>'
+      + '<div class="hw-acts"><button class="cta" id="hwSave" type="button">保存</button>'
       + '<button class="hw-clear" id="hwClear" type="button">清除</button></div>'
-      + '<div class="hw-tip">时区按本机时间。保存后列表立即按新时间重排；'
-      + '剩余不到 24 小时会标橙，不到 2 小时会标红，过了就写「已截止」。</div>'
+      + (it.src === 'auto'
+          ? '<div class="hw-tip">手动修改后将以你的设置为准，刷新不会被覆盖。</div>'
+          : '')
       + '</div>';
 
     const inp = pane.querySelector('#hwIn');
@@ -380,7 +367,7 @@
       if (saving) return;
       saving = true; btn.disabled = true; btn.textContent = '保存中…';
       const r = await putDue(it, v);
-      saving = false; btn.disabled = false; btn.textContent = '保存截止时间';
+      saving = false; btn.disabled = false; btn.textContent = '保存';
       if (r.ok || r.local){
         lsPut(it, v);                 /* 双写：后端在就以后端为准，不在也能立刻用 */
         it.dueRaw = v; it.due = parseDue(v); it.src = 'manual';
@@ -451,12 +438,12 @@
   function paintFoot(){
     paintWhen();
     const src = DUE_SRC === 'server'
-      ? '截止时间自动抓自优课作业页，手改过的那几条不会被覆盖'
+      ? '优课自动抓取 · 手动修改优先'
       : (MODE === 'live'
-          ? '看板是旧版，没有作业接口 —— 截止时间暂时只存在这个浏览器里'
-          : '演示模式：截止时间只存在这个浏览器里，真实版本会存到看板');
+          ? '本地保存（服务未接作业接口）'
+          : '演示模式 · 仅保存在本机浏览器');
     const el = $('#hwFoot');
-    if (el) el.textContent = src + ' · 倒计时每 15 秒刷新';
+    if (el) el.textContent = src;
   }
   function paintAll(){ paintHero(); paintList(); paintPane(); paintFoot(); }
 

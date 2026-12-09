@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>挂机台</title>
-<link rel="stylesheet" href="/ui/app.css?v=1.32.0">
-<script>const VER = '1.32.0';</script>
-<script defer src="/ui/debug_overlay.js?v=1.32.0"></script>
-<script defer src="/ui/core.js?v=1.32.0"></script>
-<script defer src="/ui/quiz.js?v=1.32.0"></script>
-<script defer src="/ui/discuss.js?v=1.32.0"></script>
-<script defer src="/ui/grades.js?v=1.32.0"></script>
-<script defer src="/ui/hw.js?v=1.32.0"></script>
-<script defer src="/ui/overview.js?v=1.32.0"></script>
-<script defer src="/ui/boot.js?v=1.32.0"></script>
+<link rel="stylesheet" href="/ui/app.css?v=1.32.1">
+<script>const VER = '1.32.1';</script>
+<script defer src="/ui/debug_overlay.js?v=1.32.1"></script>
+<script defer src="/ui/core.js?v=1.32.1"></script>
+<script defer src="/ui/quiz.js?v=1.32.1"></script>
+<script defer src="/ui/discuss.js?v=1.32.1"></script>
+<script defer src="/ui/grades.js?v=1.32.1"></script>
+<script defer src="/ui/hw.js?v=1.32.1"></script>
+<script defer src="/ui/overview.js?v=1.32.1"></script>
+<script defer src="/ui/boot.js?v=1.32.1"></script>
 </head>
 <body data-boot>
 <div class="app">
@@ -25,16 +25,25 @@
         <span class="brand-mark" aria-hidden="true">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M5.2 3.3L12.6 8l-7.4 4.7V3.3z" fill="currentColor"/></svg>
         </span>
-        <span class="brand">挂机台</span>
+        <div class="brand-txt">
+          <span class="brand">挂机台</span>
+          <span class="ver" id="verTag" title="点击检查更新与公告">v1.32.1</span>
+        </div>
       </div>
-      <span class="ver" id="verTag" title="点击检查更新与公告">v1.32.0</span>
-      <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
-      </button>
-      <button class="icon-btn" id="quitBtn" title="退出挂机助手（先存进度再停服务）">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>
-      </button>
+      <div class="nav-hd-acts">
+        <button class="icon-btn" id="themeBtn" title="切换主题（深 / 浅 / 跟随系统）">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        </button>
+        <button class="icon-btn" id="quitBtn" title="退出挂机助手（先存进度再停服务）">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>
+        </button>
+      </div>
     </div>
+    <button class="upd-banner" id="updBanner" type="button" hidden title="点击查看更新日志并一键升级">
+      <span class="upd-b-dot" aria-hidden="true"></span>
+      <span class="upd-b-txt" id="updBannerTxt">发现新版本</span>
+      <span class="upd-b-act">更新 →</span>
+    </button>
 
     <!-- 全局状态卡：切到任何板块都看得见刷课在干什么 -->
     <div class="statbox" id="bStat">
@@ -142,26 +151,26 @@
             <span id="stSessWrap" hidden>本次 <b id="stElapsed">—</b> · 完成 <b id="stSessDone">0</b> 节</span>
             <span id="stEtaWrap" hidden title="按平均一节约 15 分钟、除以当前倍速估算，仅供参考">还需 <b id="stEta">—</b></span>
           </div>
-          <div class="standby-guide" aria-label="三步快速开始">
+          <div class="standby-guide" aria-label="快速开始">
             <div class="sg-card">
-              <span class="sg-num">01</span>
+              <span class="sg-num">1</span>
               <div class="sg-body">
-                <b>选一个课程平台</b>
-                <span>点下方「优课」或「学习通」，自动打开专属窗口</span>
+                <b>打开平台</b>
+                <span>点下方「优课」或「学习通」</span>
               </div>
             </div>
             <div class="sg-card">
-              <span class="sg-num">02</span>
+              <span class="sg-num">2</span>
               <div class="sg-body">
-                <b>登录并进入小节</b>
-                <span>首次需登录一次，点进要刷的那一节播放页</span>
+                <b>进入课程</b>
+                <span>登录后打开任意视频小节</span>
               </div>
             </div>
             <div class="sg-card">
-              <span class="sg-num">03</span>
+              <span class="sg-num">3</span>
               <div class="sg-body">
-                <b>一键自动挂机</b>
-                <span>回到这里点「开始刷课」，静音自动连播切节</span>
+                <b>开始挂机</b>
+                <span>回到这里点「开始刷课」</span>
               </div>
             </div>
           </div>
@@ -171,14 +180,12 @@
         </div>
         <div class="alert-help" id="alertHelp" hidden>
           <div class="help-set" id="helpBlock">
-            <div class="step"><i class="n">1</i><span>切到<b>刷课用的那个浏览器窗口</b>，找到正在刷课的平台标签</span></div>
-            <div class="step"><i class="n">2</i><span>照着页面上的图输<b>验证码</b>，点「提交」</span></div>
-            <div class="step"><i class="n">3</i><span>回到这里，最多 5 秒会自动变绿接着刷，<b>不用重启</b></span></div>
+            <div class="step"><i class="n">1</i><span>切到刷课浏览器，完成页面验证码并提交</span></div>
+            <div class="step"><i class="n">2</i><span>几秒内会自动恢复，无需重启</span></div>
           </div>
           <div class="help-set" id="helpLogin" hidden>
-            <div class="step"><i class="n">1</i><span>切到刷课浏览器，<b>重新登录</b>当前课程平台</span></div>
-            <div class="step"><i class="n">2</i><span>回到这里点右上角<b>「登录好了 · 继续」</b></span></div>
-            <div class="step"><i class="n">3</i><span>进度已记住，<b>不用重启</b>，会自动接着刷</span></div>
+            <div class="step"><i class="n">1</i><span>在刷课浏览器中重新登录平台</span></div>
+            <div class="step"><i class="n">2</i><span>回到这里点「登录好了 · 继续」，进度已保留</span></div>
           </div>
         </div>
         <div class="focus-acts">
@@ -206,7 +213,7 @@
     <section class="panel" id="p-discuss" hidden>
       <header class="main-hd">
         <h1>讨论</h1>
-        <span class="sub">先看各课差额，一键自动发表 · 想挑指定话题可展开下方定向讨论</span>
+        <span class="sub"></span>
       </header>
 
       <div class="panelview" id="discussPane" hidden>
@@ -217,7 +224,7 @@
             <b class="big" id="dsLeft">—</b><span class="u" id="dsLeftUnit">条待发</span>
             <span class="dpTag" id="dsRoundTag" hidden></span>
           </div>
-          <div class="dpL2" id="dsSub">还没读成绩 · 开跑时会先读一次</div>
+          <div class="dpL2" id="dsSub">尚未读取成绩</div>
           <!-- 进度条必须带标签和数字：以前是一根光秃秃的蓝线，读起来像条分割线 -->
           <div class="dpProg">
             <span class="dpProgCap">本轮进度</span>
@@ -267,8 +274,8 @@
           <span class="dt-ico" aria-hidden="true">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
           </span>
-          <b>定向精准讨论</b>
-          <span id="dtProgress">想只挑某几条话题来回？先在上面选一门课，再点右侧拉取话题</span>
+          <b>指定话题</b>
+          <span id="dtProgress">选定课程后可按话题勾选</span>
           <span class="r">
             <label>板块
               <select id="dtBoard" title="只拉取这一个板块的话题">
@@ -282,17 +289,17 @@
         </div>
         <div class="dt-body" id="dtBody">
           <div class="dt-foot">
-            <input id="dtFilter" type="text" placeholder="按标题/作者过滤">
+            <input id="dtFilter" type="text" placeholder="搜索标题或作者">
             <button class="link" id="dtClear" type="button">清空勾选</button>
             <span id="dtCount">已选 0 条</span>
           </div>
           <div class="dt-list" id="dtList">
-            <div class="dbox-hint">先在上面选一门课，再拉取话题。已关闭的帖会灰显且不可勾选。</div>
+            <div class="dbox-hint">先在上方选一门课，再点「拉取话题」</div>
           </div>
           <div class="dt-foot">
-            <input id="dtHint" type="text" placeholder="全局补充要求（可选）">
-            <label title="勾选则填完直接点发表；不勾则只填进输入框停手等你检查"><input id="dtSubmit" type="checkbox"> 填完直接发表</label>
-            <label><input id="dtIgnore" type="checkbox"> 允许重发已回帖</label>
+            <input id="dtHint" type="text" placeholder="补充要求（可选）">
+            <label title="不勾选则只填入输入框，不自动发表"><input id="dtSubmit" type="checkbox"> 自动发表</label>
+            <label><input id="dtIgnore" type="checkbox"> 含已回帖</label>
             <button class="qbtn" id="dtRun" type="button">定向执行（已选 0 条）</button>
             <button class="qbtn qbtn-stop" id="dtStop" type="button" hidden>停止</button>
           </div>
@@ -306,27 +313,31 @@
             <span class="r"><span class="num" id="dsGradeMeta"></span><button class="link" id="dsGradeAll" type="button" hidden>看全部</button><button class="link" id="dsGrades" type="button">重读成绩</button></span>
           </div>
           <div class="col-body dbox" id="dsGradeBox">
-            <div class="dbox-hint">读完这里会按「还差几条」列出每门课。十五分钟内重复点不会重新读页面。</div>
+            <div class="dbox-hint">点「重读成绩」加载各课讨论进度</div>
           </div>
           <div class="cur">
-            <div class="cur-hd"><b>单题快捷处理</b><span class="cur-tip">仅针对浏览器当前打开的讨论页</span><span class="r qhist" id="dsHist"></span></div>
+            <div class="cur-hd"><b>当前页面单题</b><span class="r qhist" id="dsHist"></span></div>
             <div class="qrow qrow-wrap cur-acts">
               <button class="qbtn cur-primary" id="dsRun" type="button">答这一题</button>
               <button class="qmini" id="dsAuto" type="button">发表：关</button>
-              <span class="cur-div" aria-hidden="true"></span>
-              <button class="qmini cur-adv" id="dsForce" type="button" title="同一话题也再答一次（跳过两小时查重）">重答</button>
-              <button class="qmini cur-adv" id="dsDry" type="button" title="仅测试通道连通性，不发帖">只试通道</button>
-              <button class="qmini cur-adv" id="dsDump" type="button" title="排查页面元素识别问题">看页面结构</button>
+              <button class="qmini" id="dsForce" type="button" title="跳过查重再答一次">重答</button>
+              <details class="cur-more">
+                <summary>调试</summary>
+                <div class="cur-more-body">
+                  <button class="qmini cur-adv" id="dsDry" type="button" title="仅测试通道连通性，不发帖">只试通道</button>
+                  <button class="qmini cur-adv" id="dsDump" type="button" title="排查页面元素识别问题">页面结构</button>
+                </div>
+              </details>
             </div>
             <pre class="qpreview" id="dsPreview" hidden></pre>
           </div>
         </div>
         <div class="col col-discuss-right">
           <div class="col-hd"><b id="dsRunHd">最近发了什么</b>
-            <span class="r"><span class="num" id="dsRunsMeta"></span><button class="link" id="dsLogBtn" type="button" title="打开讨论完整日志（discuss.log）">查看讨论日志</button><button class="link" id="dsRuns2" type="button">刷新</button></span>
+            <span class="r"><span class="num" id="dsRunsMeta"></span><button class="link" id="dsLogBtn" type="button" title="打开讨论日志">日志</button><button class="link" id="dsRuns2" type="button">刷新</button></span>
           </div>
           <div class="col-body dbox" id="dsRunBox">
-            <div class="dbox-hint">还没有记录。发过一条就出现在这里。</div>
+            <div class="dbox-hint">暂无记录</div>
           </div>
         </div>
       </div>
@@ -337,52 +348,45 @@
     <section class="panel" id="p-quiz" hidden>
       <header class="main-hd">
         <h1>答题</h1>
-        <span class="sub">停在题目页 → 抓题问 AI → 贴回自动填 · 绝不误点提交</span>
-        <div class="right"><button class="btn ghost" id="qzGo" type="button">去看要处理的</button></div>
+        <span class="sub"></span>
+        <div class="right"><button class="btn ghost" id="qzGo" type="button">待处理章节</button></div>
       </header>
 
       <div class="content qz-content">
         <div class="riskpane" id="quizPane" hidden>
           <div class="rbox qbox" data-view="qs1">
-            <!-- 左：三步，只保留状态。竖线把均匀分布的三步串成一条流程轴 -->
+            <!-- 左：三步流程 -->
             <div class="qz-rail">
-              <div class="qz-rail-hd"><b>答题向导</b><span>3 步完成</span></div>
+              <div class="qz-rail-hd"><b>步骤</b></div>
               <div class="qz-steps">
                 <button class="qs qz-step" id="qs1" data-state="active" type="button">
                   <i class="n">1</i>
                   <span class="qz-step-tx">
                     <span class="qs-t">抓题并复制</span>
-                    <span class="qs-d">自动读取当前题目页</span>
                   </span>
                   <span class="qstat" id="quizGrabStat" aria-live="polite"></span>
                 </button>
                 <button class="qs qz-step" id="qs2" data-state="idle" type="button">
                   <i class="n">2</i>
                   <span class="qz-step-tx">
-                    <span class="qs-t">把答案贴回来</span>
-                    <span class="qs-d">支持 DeepSeek 等 AI</span>
+                    <span class="qs-t">填入答案</span>
                   </span>
                   <span class="qstat" id="quizFillStat" aria-live="polite"></span>
                 </button>
                 <button class="qs qz-step" id="qs3" data-state="idle" type="button">
                   <i class="n">3</i>
                   <span class="qz-step-tx">
-                    <span class="qs-t">自己检查后提交</span>
-                    <span class="qs-d">程序绝不误点提交</span>
+                    <span class="qs-t">核对提交</span>
                   </span>
                 </button>
               </div>
-              <div class="qz-rail-tip">
-                <b>小贴士</b>
-                <span>点任意一步可随时切回查看；只填选项和填空，最终提交权始终在你手里。</span>
-              </div>
             </div>
 
-            <!-- 右：只显示当前步，内容顶到上面，不再把空白拉进卡片里 -->
+            <!-- 右：当前步骤操作区 -->
             <div class="qz-work">
               <header class="qz-work-hd">
                 <div class="qz-work-tx">
-                  <span class="qz-kicker" id="qzKicker">第 1 步 / 共 3 步</span>
+                  <span class="qz-kicker" id="qzKicker">第 1 步</span>
                   <h2 id="qzTitle">抓题并复制</h2>
                 </div>
                 <div class="qs-acts qz-acts">
@@ -392,10 +396,9 @@
                 </div>
               </header>
 
-              <!-- 操作区：一个标题、一句说明、一行按钮。只做当前这一步 -->
               <div class="qz-work-bd">
                 <section class="qs-b qz-panel" data-panel="qs1">
-                  <p class="qhint">停在题目页点一下，题目全文会自动复制到剪贴板。</p>
+                  <p class="qhint">读取当前题目页并复制到剪贴板</p>
                   <div class="qrow">
                     <button class="qbtn qbtn-main" id="quizGrab">抓题并复制</button>
                     <button class="qbtn" id="quizManual" type="button">手动粘题目</button>
@@ -403,7 +406,6 @@
                 </section>
 
                 <section class="qs-b qz-panel" data-panel="qs2">
-                  <p class="qhint">把 AI 回的「题号+答案」贴进框里，一行一题。</p>
                   <div class="qrow qrow-wrap">
                     <button class="qbtn" id="quizDs" type="button">打开 DeepSeek</button>
                     <button class="qmini" id="quizCopy" type="button">再复制题目</button>
@@ -411,13 +413,13 @@
                   <div class="qlabel-row">
                     <span class="qlabel">答案<b class="qans-meta" id="quizAnsMeta"></b></span>
                     <span class="qmini-group">
-                      <button class="qmini" id="quizPaste" type="button">粘贴剪贴板</button>
+                      <button class="qmini" id="quizPaste" type="button">粘贴</button>
                       <button class="qmini" id="quizClear" type="button">清空</button>
                     </span>
                   </div>
                   <div class="qans-wrap" id="quizAnsWrap">
                     <textarea class="qans" id="quizAnswers" rows="4"
-                      placeholder="1.B 2.ACD 3.对"></textarea>
+                      placeholder="一行一题，如：1.B 2.ACD 3.对"></textarea>
                     <div class="qrow">
                       <button class="qbtn qbtn-main" id="quizFill">填入答案</button>
                       <span class="qkbd"><kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>↵</kbd></span>
@@ -425,24 +427,21 @@
                   </div>
                   <div class="qans-fold" id="quizAnsFold" hidden>
                     <span id="quizAnsFoldText"></span>
-                    <button class="qmini" id="quizAnsEdit" type="button">展开改</button>
+                    <button class="qmini" id="quizAnsEdit" type="button">修改</button>
                   </div>
                 </section>
 
                 <section class="qs-b qz-panel" data-panel="qs3">
-                  <p class="qhint warn">程序只点选项 / 写填空，不碰提交按钮；填空格式不一致时手动改。</p>
-                  <p class="qhint">确认题号和选项都对，回题目页自己点提交。</p>
+                  <p class="qhint">只填选项和填空，不自动交卷。检查无误后请自行提交。</p>
                 </section>
               </div>
 
-              <!-- 输出面板：题目全文和填入结果写在同一块里，像终端一样靠左上 -->
+              <!-- 输出面板 -->
               <div class="qz-data">
-                <div class="qz-data-hd"><b>输出</b><span>题目全文 · 填入结果</span></div>
+                <div class="qz-data-hd"><b>输出</b></div>
                 <div class="qz-console">
                   <div class="qz-console-empty">
-                    <span>&gt; 等待操作</span>
-                    <span>点「抓题并复制」，题目全文会显示在这里。</span>
-                    <span>填入答案后，这里会列出每道题的结果。</span>
+                    <span>暂无内容</span>
                   </div>
                   <div class="qz-data-blk">
                     <div class="qz-data-hd"><b>抓到的题目</b></div>
@@ -456,25 +455,18 @@
               </div>
 
               <footer class="qz-work-ft">
-                <span class="qz-ft-hint" id="qzFootHint">抓完题会自动进第 2 步</span>
+                <span class="qz-ft-hint" id="qzFootHint"></span>
               </footer>
             </div>
           </div>
         </div>
-        <!-- 空态：浏览器不在题目页时 riskpane 是隐藏的，content 里不能什么都没有 -->
+        <!-- 空态 -->
         <div class="hw-empty qz-empty-card" id="quizEmpty" style="flex:1" hidden>
           <div class="empty-ico" aria-hidden="true">
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m9 12 2 2 4-4"/></svg>
           </div>
           <b>当前不在题目页</b>
-          <span>在刷课浏览器里打开任意测验或作业题目页，这里会自动亮起三步答题向导。也可以点右上角「去看要处理的」快速定位待做章节。</span>
-          <div class="empty-flow" aria-hidden="true">
-            <span><i>1</i>一键抓题复制</span>
-            <em>→</em>
-            <span><i>2</i>问 AI 拿到答案</span>
-            <em>→</em>
-            <span><i>3</i>贴回自动填选项</span>
-          </div>
+          <span>在刷课浏览器中打开测验或作业页即可开始</span>
         </div>
       </div>
     </section>
@@ -483,7 +475,7 @@
     <section class="panel" id="p-hw" hidden>
       <header class="main-hd">
         <h1>作业</h1>
-        <span class="sub">自动抓取优课截止时间 · 点左侧任意项可在右侧补设或修改倒计时</span>
+        <span class="sub"></span>
         <div class="right">
           <button class="btn ghost" id="btnHwReload" type="button">刷新列表</button>
         </div>
@@ -521,11 +513,9 @@
     <!-- ---- 板块 5：成绩统计 ---- -->
     <section class="panel" id="p-grades" hidden>
       <header class="main-hd">
-        <h1>成绩统计</h1>
-        <span class="sub">左看刷课完成度 · 中看已抓成绩 · 右看考核项明细</span>
+        <h1>成绩</h1>
+        <span class="sub"></span>
         <div class="right">
-          <!-- 课程总览降级为成绩页的一个视图：侧栏不再平级占一个入口，
-               但邮件导入 / 缺成绩缺截止这些能力原样保留 -->
           <button class="btn ghost" id="btnGoAcademic" type="button">课程总览<span class="badge bn warn" id="bNAcademic" hidden></span></button>
           <button class="btn ghost" id="btnGradeRefresh" type="button">刷新成绩</button>
         </div>
@@ -568,10 +558,10 @@
     <section class="panel" id="p-academic" hidden>
       <header class="main-hd">
         <h1>课程总览</h1>
-        <span class="sub">平台 / 邮件 / 手设 · 缺什么写清楚，不拿 0 分冒充</span>
+        <span class="sub"></span>
         <div class="right">
           <button class="btn ghost" id="btnAcBack" type="button">← 回成绩</button>
-          <button class="btn ghost" id="btnAcRefresh" type="button">刷新浏览器课程</button>
+          <button class="btn ghost" id="btnAcRefresh" type="button">刷新课程</button>
           <button class="btn ghost" id="btnAcMail" type="button">导入邮件</button>
         </div>
       </header>
@@ -608,11 +598,11 @@
     <section class="panel" id="p-logs" hidden>
       <header class="main-hd">
         <h1>日志</h1>
-        <span class="sub">驱动动作 · 被平台拦的记录也在这里</span>
+        <span class="sub"></span>
         <div class="right">
-          <button class="btn ghost" id="btnFdbg" type="button">前端调试日志</button>
-          <button class="btn ghost" id="btnDiscLog" type="button">查看讨论日志</button>
-          <button class="btn ghost" id="btnLog" type="button">查看运行日志</button>
+          <button class="btn ghost" id="btnFdbg" type="button">前端日志</button>
+          <button class="btn ghost" id="btnDiscLog" type="button">讨论日志</button>
+          <button class="btn ghost" id="btnLog" type="button">运行日志</button>
         </div>
       </header>
       <div class="riskpane" id="riskPane" hidden>
@@ -634,8 +624,8 @@
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
     </div>
-    <p class="dlg-desc">把成绩 / 截止时间的通知邮件全文粘进来，或选一个 .eml 文件。程序只认文字，不会连邮箱、不会发信。认出来的内容先进「待确认」，你点采信后才算进汇总。</p>
-    <textarea class="ac-area" id="acMailRaw" placeholder="把邮件全文（含主题、发件人、正文）粘在这里…"></textarea>
+    <p class="dlg-desc">粘贴成绩或截止通知邮件全文，或选择 .eml 文件。仅本地解析，不连接邮箱。</p>
+    <textarea class="ac-area" id="acMailRaw" placeholder="粘贴邮件全文…"></textarea>
     <div class="dlg-list" id="acMailParsed"></div>
     <div class="dlg-foot">
       <label class="btn-ghost" for="acMailFile" style="cursor:pointer">选 .eml 文件</label>
@@ -680,46 +670,41 @@
     </div>
 
     <div class="nitem" id="card-bark">
-      <div class="ntop"><b>Bark</b><span class="ntag">iPhone · 最省事</span><span class="ndot" id="dot-bark"></span></div>
+      <div class="ntop"><b>Bark</b><span class="ntag">iPhone</span><span class="ndot" id="dot-bark"></span></div>
       <ol class="nsteps">
-        <li>App Store 搜 <b>Bark</b> 装上，免费，不用注册</li>
-        <li>打开它，第一行有一串 <code>https://api.day.app/xxxxxx</code></li>
-        <li>把 <code>xxxxxx</code> 那段复制到下面</li>
+        <li>App Store 安装 <b>Bark</b>（免费，无需注册）</li>
+        <li>复制首页地址 <code>https://api.day.app/xxxxxx</code> 中的 <code>xxxxxx</code></li>
       </ol>
-      <input class="nin" id="in-bark" placeholder="粘贴 xxxxxx 那段字符" autocomplete="off" spellcheck="false">
-      <a class="nlink" href="https://apps.apple.com/app/bark-custom-notifications/id1403753865" target="_blank" rel="noopener">没装 App？点这里去 App Store</a>
+      <input class="nin" id="in-bark" placeholder="粘贴 Key" autocomplete="off" spellcheck="false">
+      <a class="nlink" href="https://apps.apple.com/app/bark-custom-notifications/id1403753865" target="_blank" rel="noopener">前往 App Store</a>
     </div>
 
     <div class="nitem" id="card-serverchan">
-      <div class="ntop"><b>Server酱</b><span class="ntag">微信收 · 安卓也行</span><span class="ndot" id="dot-serverchan"></span></div>
+      <div class="ntop"><b>Server酱</b><span class="ntag">微信推送</span><span class="ndot" id="dot-serverchan"></span></div>
       <ol class="nsteps">
-        <li>打开 <code>sct.ftqq.com</code>，微信扫码登录</li>
-        <li>页面上会给你一串 <b>SendKey</b>（SCT 开头）</li>
-        <li>复制到下面。免费每天 5 条，只在出问题时推，够用</li>
+        <li>访问 <code>sct.ftqq.com</code> 微信扫码登录</li>
+        <li>复制 <b>SendKey</b>（SCT 开头）粘贴到下方</li>
       </ol>
-      <input class="nin" id="in-serverchan" placeholder="粘贴 SCT 开头那串" autocomplete="off" spellcheck="false">
-      <a class="nlink" href="https://sct.ftqq.com" target="_blank" rel="noopener">打开 Server酱 官网</a>
+      <input class="nin" id="in-serverchan" placeholder="粘贴 SendKey（SCT 开头）" autocomplete="off" spellcheck="false">
+      <a class="nlink" href="https://sct.ftqq.com" target="_blank" rel="noopener">打开 Server酱</a>
     </div>
 
     <div class="nitem" id="card-wecom">
-      <div class="ntop"><b>企业微信机器人</b><span class="ntag">不限量 · 不用装 App</span><span class="ndot" id="dot-wecom"></span></div>
+      <div class="ntop"><b>企业微信机器人</b><span class="ntag">不限量</span><span class="ndot" id="dot-wecom"></span></div>
       <ol class="nsteps">
-        <li>电脑上打开企业微信，随便建一个群（只有自己也行）</li>
-        <li>群里右上角 <b>···</b> → <b>消息推送</b> → 添加</li>
-        <li>复制它给的 <b>Webhook 地址</b> 到下面</li>
+        <li>在企业微信群右上角 <b>···</b> → <b>消息推送</b> → 添加机器人</li>
+        <li>复制 <b>Webhook 地址</b> 粘贴到下方</li>
       </ol>
-      <input class="nin" id="in-wecom" placeholder="粘贴 https://qyapi.weixin.qq.com/... 整段" autocomplete="off" spellcheck="false">
+      <input class="nin" id="in-wecom" placeholder="粘贴 Webhook 地址" autocomplete="off" spellcheck="false">
     </div>
 
     <div class="nitem" id="card-pushdeer">
-      <div class="ntop"><b>PushDeer</b><span class="ntag">可自建 · 折腾党</span><span class="ndot" id="dot-pushdeer"></span></div>
+      <div class="ntop"><b>PushDeer</b><span class="ntag">开源推送</span><span class="ndot" id="dot-pushdeer"></span></div>
       <ol class="nsteps">
-        <li>装 PushDeer App（App Store / 应用商店）</li>
-        <li>App 里会显示一串 Key</li>
-        <li>复制到下面</li>
+        <li>安装 PushDeer App 并复制 Key 粘贴到下方</li>
       </ol>
       <input class="nin" id="in-pushdeer" placeholder="粘贴 Key" autocomplete="off" spellcheck="false">
-      <a class="nlink" href="https://github.com/easychen/pushdeer" target="_blank" rel="noopener">PushDeer 是什么</a>
+      <a class="nlink" href="https://github.com/easychen/pushdeer" target="_blank" rel="noopener">了解 PushDeer</a>
     </div>
 
     <div class="nfoot">
@@ -737,7 +722,7 @@
       <b>刷课偏好</b>
       <button class="btn ghost" id="sClose" type="button" title="返回刷课">返回</button>
     </div>
-    <div class="nstate" id="sState">改完点右下角「保存并生效」，不用重启，约 3 秒自动跟上。</div>
+    <div class="nstate" id="sState">保存后约 3 秒自动生效，无需重启</div>
 
     <div class="npick">
       <span class="npcap">播放速度</span>
@@ -746,33 +731,32 @@
       <button data-rate="1.25">1.25x</button>
       <button data-rate="1.5">1.5x</button>
       <button data-rate="1.75">1.75x</button>
-      <button data-rate="2">2x 官方档</button>
+      <button data-rate="2">2x</button>
     </div>
-    <p class="nhint">决定视频放多快、时长积累多快。「2x」是学习通/优课的官方最高档，最稳；想低调就选 1x。更高就不提供了——超档多见的下场是进度被清零重看。</p>
+    <p class="nhint">最高支持官方 2x 档位，避免超速导致进度失效。</p>
 
     <div class="npick">
       <span class="npcap">声音</span>
-      <button data-sound="0" class="on">全程静音（默认）</button>
-      <button data-sound="1">允许出声</button>
+      <button data-sound="0" class="on">静音（默认）</button>
+      <button data-sound="1">有声</button>
     </div>
-    <p class="nhint">默认静悄悄，挂着去干别的不受打扰。允许出声后视频按原声播，弹题和验证码更容易第一时间发现，也费一点电。</p>
+    <p class="nhint">后台挂机推荐静音。</p>
 
     <div class="npick">
-      <span class="npcap">刷课节奏</span>
-      <button data-pace="fast">紧凑（快）</button>
+      <span class="npcap">切节节奏</span>
+      <button data-pace="fast">紧凑</button>
       <button data-pace="normal" class="on">稳妥（默认）</button>
-      <button data-pace="slow">悠着点（慢）</button>
+      <button data-pace="slow">宽松</button>
     </div>
-    <p class="nhint">控制每节课之间停多久、每几节歇一次。紧凑≈几乎不停；稳妥=和人点手上片差不多；悠着点=休息更勤、间隔更大，最像真人在学。</p>
+    <p class="nhint">控制每节之间的停顿和休息频率。</p>
 
     <div class="npick">
-      <span class="npcap">任务点到手后</span>
-      <button data-finish="finish" class="on">看完这节再走（默认）</button>
-      <button data-finish="skip">90% 就走 · 随机晾几秒</button>
+      <span class="npcap">完成后</span>
+      <button data-finish="finish" class="on">播完再切（默认）</button>
+      <button data-finish="skip">90% 提前切</button>
     </div>
-    <p class="nhint">平台在播到 90% 左右就记完成、发任务点。「看完再走」把尾巴也放完再翻页，行为最像真人；「90% 就走」随机停 3~10 秒直接切下一节，整体快一些。</p>
+    <p class="nhint">90% 提前切会随机停顿几秒后进入下一节。</p>
 
-    <p class="nhint">被平台拦的记录（几点/隔多久/间隔规律）在「日志」板块里，连着驱动动作一起看；偏好只管速度、声音、节奏、走法这四件事。</p>
     <div class="nfoot">
       <span class="nstat" id="sStat"></span>
       <button class="cta" id="sSave">保存并生效</button>
@@ -787,10 +771,10 @@
       <b>问题反馈</b>
       <button class="btn ghost" id="fbClose" type="button" title="返回刷课">返回</button>
     </div>
-    <div class="nstate" id="fbState">遇到刷课卡住、题目识别异常或有功能建议，可以直接提交；也可一键复制或导出脱敏诊断包发给开发者。</div>
+    <div class="nstate" id="fbState">可直接提交反馈，或复制 / 导出脱敏诊断包发送给开发者。</div>
 
     <div class="npick" id="fbCats">
-      <span class="npcap">问题类型</span>
+      <span class="npcap">类型</span>
       <button type="button" data-fbcat="刷课异常" class="on">刷课异常</button>
       <button type="button" data-fbcat="讨论问题">讨论问题</button>
       <button type="button" data-fbcat="答题问题">答题问题</button>
@@ -800,34 +784,34 @@
 
     <div class="fb-field">
       <label class="fb-lbl" for="fbDesc">问题描述 <span class="fb-req">*</span></label>
-      <textarea class="nin fb-area" id="fbDesc" rows="5" placeholder="简单说一下发生了什么，例如：学习通第 4 章某个任务点刷不了、点击什么按钮没反应…"></textarea>
+      <textarea class="nin fb-area" id="fbDesc" rows="5" placeholder="描述遇到的问题或建议…"></textarea>
     </div>
 
     <div class="fb-field">
       <label class="fb-lbl" for="fbContact">联系方式（选填）</label>
-      <input class="nin" id="fbContact" type="text" placeholder="微信 / QQ / 邮箱（方便修好后通知你，可留空）" autocomplete="off">
+      <input class="nin" id="fbContact" type="text" placeholder="微信 / QQ / 邮箱" autocomplete="off">
     </div>
 
     <div class="nitem fb-card">
       <div class="ntop fb-top">
         <label class="fb-check"><input type="checkbox" id="fbAttach" checked> <b>附带脱敏运行摘要</b></label>
-        <span class="ntag on">已过滤 Cookie / 密码 / 密钥</span>
-        <button class="link" id="fbTogglePrev" type="button" style="margin-left:auto">预览摘要</button>
+        <span class="ntag on">已隐藏敏感信息</span>
+        <button class="link" id="fbTogglePrev" type="button" style="margin-left:auto">预览</button>
       </div>
-      <p class="nhint" style="margin:0">自动带上当前版本号、系统版本、所在板块、前端最近报错和后端日志尾部关键行；严格过滤 Cookie、密码、Token、推送密钥与系统用户名。</p>
+      <p class="nhint" style="margin:0">包含版本号、系统信息与近期报错，已自动过滤 Cookie、密码与密钥。</p>
       <pre class="qpreview fb-prev" id="fbPreview" hidden></pre>
     </div>
 
     <div class="nitem fb-card">
       <div class="ntop fb-top">
-        <b>直推通道设置（Webhook）</b>
+        <b>Webhook 推送</b>
         <span class="ntag" id="fbHookBadge">未配置</span>
-        <button class="link" id="fbCfgToggle" type="button" style="margin-left:auto">展开配置</button>
+        <button class="link" id="fbCfgToggle" type="button" style="margin-left:auto">配置</button>
       </div>
-      <p class="nhint" id="fbHookHint" style="margin:0">支持飞书群机器人、飞书多维表格 Webhook、企业微信机器人或通用 JSON Webhook；未配置时可点下方「一键复制摘要」或「导出诊断包 .txt」。</p>
+      <p class="nhint" id="fbHookHint" style="margin:0">未配置时可点击下方复制摘要或导出诊断包。</p>
       <div class="fb-cfg" id="fbCfgBox" hidden>
         <div class="fb-cfg-row">
-          <input class="nin" id="fbWebhook" type="text" placeholder="粘贴 Webhook 地址（如 https://open.feishu.cn/open-apis/bot/v2/hook/...）" autocomplete="off" spellcheck="false">
+          <input class="nin" id="fbWebhook" type="text" placeholder="粘贴 Webhook 地址" autocomplete="off" spellcheck="false">
           <select class="nin fb-sel" id="fbWebhookType" title="通道格式">
             <option value="auto">自动识别</option>
             <option value="feishu">飞书机器人</option>
@@ -838,16 +822,16 @@
           </select>
         </div>
         <div class="fb-cfg-row">
-          <input class="nin" id="fbSecret" type="password" placeholder="可选：飞书机器人签名密钥（未开签名校验请留空）" autocomplete="off" spellcheck="false">
-          <button class="btn-ghost" id="fbSaveCfg" type="button" style="flex:none">保存通道</button>
+          <input class="nin" id="fbSecret" type="password" placeholder="签名密钥（选填）" autocomplete="off" spellcheck="false">
+          <button class="btn-ghost" id="fbSaveCfg" type="button" style="flex:none">保存</button>
         </div>
       </div>
     </div>
 
     <div class="nfoot fb-foot">
       <span class="nstat" id="fbStat"></span>
-      <button class="btn-ghost" id="fbCopy" type="button">一键复制摘要</button>
-      <button class="btn-ghost" id="fbExport" type="button">导出诊断包 .txt</button>
+      <button class="btn-ghost" id="fbCopy" type="button">复制摘要</button>
+      <button class="btn-ghost" id="fbExport" type="button">导出诊断包</button>
       <button class="cta" id="fbSend" type="button">提交反馈</button>
     </div>
   </div>
@@ -870,9 +854,9 @@
     </div>
     <pre class="qpreview" id="updNotes" hidden></pre>
     <div style="display:flex;flex-direction:column;gap:7px;padding-top:4px;border-top:1px solid var(--line)">
-      <span class="sm dim2">更新源配置（支持直接粘贴 GitHub 仓库或发布页网址，留空镜像则直连 GitHub）</span>
-      <input class="nin" id="updRepo" placeholder="GitHub 仓库：默认 taitou1234/autoplay-panel" autocomplete="off" spellcheck="false">
-      <input class="nin" id="updMirror" placeholder="国内加速镜像前缀：例如 https://gh-proxy.com/（留空直连）" autocomplete="off" spellcheck="false">
+      <span class="sm dim2">更新源</span>
+      <input class="nin" id="updRepo" placeholder="GitHub 仓库（默认 taitou1234/autoplay-panel）" autocomplete="off" spellcheck="false">
+      <input class="nin" id="updMirror" placeholder="加速镜像前缀（选填，留空直连）" autocomplete="off" spellcheck="false">
     </div>
     <div class="dlg-foot" style="flex-wrap:wrap">
       <button class="btn-ghost" id="updShowNotes" type="button">本版更新公告</button>
@@ -910,7 +894,7 @@
   <div class="dlg-scrim" id="quitScrim"></div>
   <div class="dlg-box" role="dialog" aria-modal="true" aria-labelledby="quitTitle">
     <div class="dlg-head"><b id="quitTitle">彻底退出挂机助手</b></div>
-    <p class="dlg-desc" id="quitDesc">将先保存当前刷课进度，再依次停止后台驱动、看板服务和专用调试浏览器（所有设置与记录都会保留，下次打开接着用）。</p>
+    <p class="dlg-desc" id="quitDesc">保存当前进度并关闭后台服务与专用浏览器，所有设置会保留。</p>
     <div class="dlg-foot" id="quitFoot">
       <button class="btn-ghost" id="quitCancel" type="button">再想想</button>
       <button class="btn-main danger" id="quitOk" type="button">保存并退出</button>

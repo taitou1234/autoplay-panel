@@ -41,6 +41,7 @@ except Exception:
 DEFAULT_REPO = "taitou1234/autoplay-panel"
 DEFAULT_MANIFEST_URL = ""
 DEFAULT_MIRROR = "https://gh-proxy.com/"
+BACKUP_MIRRORS = ("https://gh-proxy.com/", "https://ghfast.top/")
 
 CONF_PATH = os.path.join(sysplat.app_dir(), "update.json")
 CACHE_TTL = 1800  # 30 分钟缓存
@@ -649,8 +650,74 @@ def get_upgrade_status(install_root=None):
     return st
 
 
-def download_file(url, dest_path, timeout=90, progress_cb=None):
-    """流式下载安装包到本地临时文件，返回写入字节数。"""
+def _probe_url(url, timeout=6):
+    """用极小的 Range 0-0 请求探测线路可用性、响应延迟、文件总大小及是否支持分片下载。"""
+    t0 = time.monotonic()
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "autoplay-panel/%s" % CURRENT_VERSION,
+            "Range": "bytes=0-0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
+            status = getattr(resp, "status", None) or resp.getcode() or 200
+            resp.read(1)
+            dt = time.monotonic() - t0
+            total = 0
+            accept_ranges = False
+            cr = resp.headers.get("Content-Range") or ""
+            m = re.search(r"/(\d+)\s*$", cr)
+            if status == 206 and m:
+                total = int(m.group(1))
+                accept_ranges = True
+            else:
+                try:
+                    total = int(resp.headers.get("Content-Length") or 0)
+                except Exception:
+                    total = 0
+                ar = (resp.headers.get("Accept-Ranges") or "").lower()
+                accept_ranges = ("bytes" in ar) and (total > 0)
+            return {
+                "url": url,
+                "ok": status in (200, 206),
+                "latency": dt,
+                "total": total,
+                "accept_ranges": accept_ranges,
+            }
+    except Exception as e:
+        return {"url": url, "ok": False, "latency": 999.0, "total": 0, "accept_ranges": False, "err": str(e)}
+
+
+def _race_download_urls(urls, timeout=6):
+    """并发探测多条下载线路，返回按响应速度从快到慢排序的探测结果列表。"""
+    dedup = []
+    for u in (urls or []):
+        s = str(u or "").strip()
+        if s and s not in dedup:
+            dedup.append(s)
+    if len(dedup) <= 1:
+        return [_probe_url(dedup[0], timeout=timeout)] if dedup else []
+
+    from concurrent.futures import ThreadPoolExecutor
+    results = []
+    with ThreadPoolExecutor(max_workers=min(4, len(dedup))) as pool:
+        futs = [pool.submit(_probe_url, u, timeout) for u in dedup]
+        for f in futs:
+            try:
+                results.append(f.result())
+            except Exception:
+                pass
+    ok_list = sorted([r for r in results if r.get("ok")], key=lambda x: x.get("latency", 999.0))
+    if ok_list:
+        return ok_list
+    # 全部探测异常时保留原始顺序兜底，让后续真实下载报出明确错误
+    return [{"url": u, "ok": False, "latency": 999.0, "total": 0, "accept_ranges": False} for u in dedup]
+
+
+def _download_single(url, dest_path, timeout=90, progress_cb=None):
+    """单线程流式下载安装包到本地临时文件，返回写入字节数。"""
     os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
     req = urllib.request.Request(
         url,
@@ -658,6 +725,7 @@ def download_file(url, dest_path, timeout=90, progress_cb=None):
     )
     total = 0
     written = 0
+    last_cb = 0.0
     with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
         try:
             total = int(resp.headers.get("Content-Length") or 0)
@@ -671,11 +739,130 @@ def download_file(url, dest_path, timeout=90, progress_cb=None):
                 fh.write(chunk)
                 written += len(chunk)
                 if progress_cb:
-                    pct = int(min(99, written * 100 / total)) if total > 0 else 0
-                    progress_cb(written, total, pct)
+                    now = time.monotonic()
+                    if (now - last_cb >= 0.2) or (total > 0 and written >= total):
+                        last_cb = now
+                        pct = int(min(99, written * 100 / total)) if total > 0 else 0
+                        progress_cb(written, total, pct)
     if written <= 0:
         raise ValueError("下载到的文件为空")
     return written
+
+
+def _download_ranged(url, dest_path, total, workers=4, timeout=90, progress_cb=None):
+    """多线程 HTTP Range 分片并发下载：每个分片独立落盘后按序合并，突破单连接限速。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    workers = max(2, min(int(workers or 4), 6))
+    part_size = (total + workers - 1) // workers
+    ranges = []
+    start = 0
+    idx = 0
+    while start < total:
+        end = min(total - 1, start + part_size - 1)
+        ranges.append((idx, start, end))
+        start = end + 1
+        idx += 1
+
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    part_paths = [dest_path + ".part%d" % i for i, _, _ in ranges]
+    lock = threading.Lock()
+    state = {"written": 0, "last_cb": 0.0}
+
+    def _fetch_part(i, s, e):
+        expected = e - s + 1
+        pfile = part_paths[i]
+        last_err = None
+        for attempt in range(2):
+            part_got = 0
+            try:
+                req = urllib.request.Request(
+                    url,
+                    headers={
+                        "User-Agent": "autoplay-panel/%s" % CURRENT_VERSION,
+                        "Range": "bytes=%d-%d" % (s, e),
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
+                    code = getattr(resp, "status", None) or resp.getcode() or 200
+                    if code != 206:
+                        raise ValueError("服务器未返回分片数据 (HTTP %s)" % code)
+                    with open(pfile, "wb") as fh:
+                        while True:
+                            chunk = resp.read(65536)
+                            if not chunk:
+                                break
+                            fh.write(chunk)
+                            n = len(chunk)
+                            part_got += n
+                            with lock:
+                                state["written"] += n
+                                now = time.monotonic()
+                                if progress_cb and ((now - state["last_cb"] >= 0.2) or state["written"] >= total):
+                                    state["last_cb"] = now
+                                    pct = int(min(99, state["written"] * 100 / total))
+                                    progress_cb(state["written"], total, pct)
+                if part_got != expected:
+                    raise ValueError("分片 %d 长度不符（期望 %d 实际 %d）" % (i, expected, part_got))
+                return part_got
+            except Exception as exc:
+                last_err = exc
+                with lock:
+                    state["written"] = max(0, state["written"] - part_got)
+                try:
+                    if os.path.isfile(pfile):
+                        os.remove(pfile)
+                except OSError:
+                    pass
+                if attempt == 0:
+                    time.sleep(0.4)
+        raise last_err
+
+    try:
+        with ThreadPoolExecutor(max_workers=len(ranges)) as pool:
+            futs = [pool.submit(_fetch_part, i, s, e) for i, s, e in ranges]
+            for f in futs:
+                f.result()
+
+        merged = 0
+        with open(dest_path, "wb") as out_fh:
+            for pfile in part_paths:
+                with open(pfile, "rb") as in_fh:
+                    shutil.copyfileobj(in_fh, out_fh, length=262144)
+                merged += os.path.getsize(pfile)
+        if merged != total:
+            raise ValueError("合并后文件大小不符（期望 %d 实际 %d）" % (total, merged))
+        if progress_cb:
+            progress_cb(total, total, 99)
+        return merged
+    finally:
+        for pfile in part_paths:
+            try:
+                if os.path.isfile(pfile):
+                    os.remove(pfile)
+            except OSError:
+                pass
+
+
+def download_file(url, dest_path, timeout=90, progress_cb=None, workers=4, probe_info=None):
+    """下载安装包到本地临时文件：支持 Range 且 >=1MB 时自动 4 线程并发分片下载，否则平滑回退单线程。"""
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    w = int(workers or 1)
+    if w >= 2:
+        info = probe_info if isinstance(probe_info, dict) else _probe_url(url, timeout=min(timeout, 8))
+        total = int(info.get("total") or 0)
+        if info.get("ok") and info.get("accept_ranges") and total >= 1024 * 1024:
+            try:
+                return _download_ranged(url, dest_path, total=total, workers=w,
+                                        timeout=timeout, progress_cb=progress_cb)
+            except Exception:
+                # 分片下载若被中间代理拒绝或中断，自动平滑回退到单线程流式下载
+                try:
+                    if os.path.isfile(dest_path):
+                        os.remove(dest_path)
+                except OSError:
+                    pass
+    return _download_single(url, dest_path, timeout=timeout, progress_cb=progress_cb)
 
 
 def _read_version_py(path):
@@ -1370,34 +1557,63 @@ def start_inplace_upgrade(download_url="", asset_name="", target_version="",
             pkg_path = os.path.join(work_dir, aname or ("update" + ext))
             dl_fn = downloader or download_file
 
+            dl_start_ts = [time.monotonic()]
+            cur_route_label = [""]
+
+            def _fmt_speed(bps):
+                if bps >= 1024 * 1024:
+                    return "%.2f MB/s" % (bps / (1024 * 1024.0))
+                if bps >= 1024:
+                    return "%.0f KB/s" % (bps / 1024.0)
+                return "%d B/s" % int(max(0, bps))
+
             def _on_prog(written, total, pct):
                 p = 5 + int(pct * 0.65)
+                dt = max(0.2, time.monotonic() - dl_start_ts[0])
+                spd = _fmt_speed(written / dt)
+                tag = ("（%s）" % cur_route_label[0]) if cur_route_label[0] else ""
                 if total > 0:
                     mb_w = written / (1024 * 1024.0)
                     mb_t = total / (1024 * 1024.0)
-                    msg = "正在下载新版… %.1f / %.1f MB (%d%%)" % (mb_w, mb_t, pct)
+                    msg = "正在下载新版%s… %.1f / %.1f MB (%d%%) · %s" % (tag, mb_w, mb_t, pct, spd)
                 else:
-                    msg = "正在下载新版… %.1f MB" % (written / (1024 * 1024.0))
+                    msg = "正在下载新版%s… %.1f MB · %s" % (tag, written / (1024 * 1024.0), spd)
                 _set_upgrade_state(phase="downloading", progress=p, msg=msg)
 
-            # 下载安装包：支持「加速镜像 <-> 直连 GitHub」自动回退
+            # 构建候选下载线路并自动并发竞速（用户镜像 + 备用镜像 + 直连 GitHub）
+            probe_map = {}
             dl_candidates = [url]
             if downloader is None:
                 conf = load_conf()
                 direct_u = _strip_mirror(url, conf.get("mirror") or "")
-                if direct_u != url and direct_u.startswith(("http://", "https://")):
-                    dl_candidates.append(direct_u)
-                elif direct_u.startswith("https://github.com/") and DEFAULT_MIRROR:
-                    mir_u = _apply_mirror(direct_u, DEFAULT_MIRROR)
-                    if mir_u != url:
-                        dl_candidates.append(mir_u)
+                raw_cands = [url]
+                if direct_u.startswith("https://github.com/"):
+                    for mir in BACKUP_MIRRORS:
+                        mu = _apply_mirror(direct_u, mir)
+                        if mu not in raw_cands:
+                            raw_cands.append(mu)
+                    if direct_u not in raw_cands:
+                        raw_cands.append(direct_u)
+                elif direct_u != url and direct_u.startswith(("http://", "https://")):
+                    raw_cands.append(direct_u)
+                _set_upgrade_state(phase="downloading", progress=5, msg="正在测速选择最快的下载线路…")
+                raced = _race_download_urls(raw_cands, timeout=6)
+                dl_candidates = [r["url"] for r in raced] if raced else raw_cands
+                for r in raced:
+                    probe_map[r["url"]] = r
 
             last_dl_err = None
             for idx, cand_url in enumerate(dl_candidates):
+                dl_start_ts[0] = time.monotonic()
+                cur_route_label[0] = "直连" if cand_url.startswith("https://github.com/") else "加速线路"
                 if idx > 0:
-                    _set_upgrade_state(phase="downloading", progress=6, msg="主线路下载失败，正在切换备用线路重试…")
+                    _set_upgrade_state(phase="downloading", progress=6, msg="当前线路下载失败，正在切换备用线路重试…")
                 try:
-                    dl_fn(cand_url, pkg_path, progress_cb=_on_prog)
+                    if downloader is None:
+                        download_file(cand_url, pkg_path, progress_cb=_on_prog,
+                                      workers=4, probe_info=probe_map.get(cand_url))
+                    else:
+                        dl_fn(cand_url, pkg_path, progress_cb=_on_prog)
                     last_dl_err = None
                     break
                 except Exception as dl_err:

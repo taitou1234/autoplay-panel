@@ -65,11 +65,9 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     gm.title = snap || '';
     const gs = $('#gStat');
     gs.className = 'dpStat' + (STATS.empty ? ' warn' : '');
-    /* 这里原来直接拼后端字段 STATS.source，界面上出现「grades.all_courses · 共 3 门课」——
-       函数名是给日志看的，不是给人看的 */
     gs.textContent = STATS.hint || (demo
-      ? '未连接面板 · 从面板地址打开可看真实成绩'
-      : (list.length ? '分数取各课成绩页「当前得分」，逐门见中栏' : ''));
+      ? '演示模式（未连接本地服务）'
+      : '');
     const bg = $('#bNGrades');
     if (bg){ bg.textContent = T.course_count || ''; bg.hidden = !T.course_count; }
     const G = groupsOf(), flat = flatOf(G);
@@ -92,10 +90,8 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
            + '<div class="gc-l1"><b>' + esc(c.course) + '</b>'
            + '<span class="v">' + n2(c.total) + '</span></div>'
            + '<div class="dpBar"><i style="width:' + Math.max(0, Math.min(100, +c.total || 0)) + '%"></i></div>'
-           + '<div class="gc-l2">' + (c.item_count || 0) + ' 项 · Σ加权 ' + n2(c.weighted_sum)
-           + ' · ' + esc(owner)
-           + (owner === '归属待确认' ? '（' + esc(c.platform_src || '缺平台标签') + '）'
-                                    : ' · 归属 ' + esc(c.platform_src || ''))
+           + '<div class="gc-l2">' + (c.item_count || 0) + ' 项'
+           + (owner === '归属待确认' ? ' · 归属待确认' : '')
            + '</div></div>';
       });
     });
@@ -114,7 +110,7 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     const dbox = $('#gDetailBox');
     $('#gDetailMeta').textContent = cur ? (cur.item_count + ' 项 · 总分 ' + n2(cur.total)) : '';
     if (!cur){
-      dbox.innerHTML = '<div class="dbox-hint">点左边一门课，看它每一项的成绩。</div>';
+      dbox.innerHTML = '<div class="dbox-hint">选择左侧课程查看考核项明细</div>';
     } else {
       let d = '<div class="gi hd"><span class="n">考核项</span><span class="num">权重</span>'
             + '<span class="num">累计分</span><span class="num">完成</span><span class="num">加权</span></div>';
@@ -131,21 +127,14 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
       dbox.innerHTML = d;
     }
 
-    /* 核对条：口径、去重、平台小计与合计、页面总分差额 */
+    /* 核对条：平时保持干净，只在数据异常或总分有差额时提醒 */
     const ok = A.coverage_ok !== false;
-    let au = '<b>口径</b> ' + esc(A.formula || '') + '。' + esc(A.check_formula || '') + '<br>';
-    au += '<b>核对</b> 上游 ' + (A.source_courses || 0) + ' 行 → 去重后 '
-        + (A.unique_courses || 0) + ' 门课（丢弃 ' + (A.dropped_courses || 0) + '）；考核项 '
-        + (A.source_items || 0) + ' → ' + (A.unique_items || 0) + '（丢弃 '
-        + (A.dropped_items || 0) + '）。去重键 ' + esc(A.dedup_key || '') + '。';
-    au += ok ? ' <b>平台小计与全局合计一致 ✓</b>'
-             : ' <span class="bad">平台小计与合计对不上，请检查</span>';
+    const notes = [];
+    if (!ok) notes.push('<span class="bad">部分统计汇总有偏差，请刷新成绩重试</span>');
     if (cur && Math.abs(+cur.diff || 0) > 0.05)
-      au += '<br>本课 Σ加权 ' + n2(cur.weighted_sum) + ' 与页面总分 ' + n2(cur.total)
-          + ' 差 ' + n2(cur.diff) + ' 分（页面另有计分项）。';
-    if (A.formula_diff_items)
-      au += '<br>有 ' + A.formula_diff_items + ' 项页面加权与 score/100×weight 不同，统计以页面值为准。';
-    $('#gAudit').innerHTML = au;
+      notes.push('加权合计 ' + n2(cur.weighted_sum) + ' 与页面总分 ' + n2(cur.total)
+        + ' 相差 ' + n2(cur.diff) + ' 分（含其他计分项）');
+    $('#gAudit').innerHTML = notes.join('<br>');
   }
 
   /* 404 不是"读取超时"，是看板服务进程还是旧版、压根没有 /grades/* 这两个路由。

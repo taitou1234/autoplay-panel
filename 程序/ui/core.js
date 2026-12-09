@@ -592,7 +592,7 @@ function renderHero(S){
   /* 倍速只在真的在播时才报；报的是实测速度，不是设定值 */
   const note = [];
   if (standby){
-    note.push('单线程模式 · 点击下方平台打开课程页');
+    note.push('选择下方平台开始');
   } else {
     if (restNote) note.push(restNote);
     if (s.alert) note.push('已停手 · 弄好会自动继续');
@@ -643,7 +643,7 @@ function renderHero(S){
   const _rem = d>0 ? (d - t)/Math.max(0.5, _sp) : 0;
   const vtEl = $('#vtime');
   if (!v.exists){
-    vtEl.textContent = standby ? '未打开课程页 · 点击下方「优课」或「学习通」即可开始' : '没有正在播的视频';
+    vtEl.textContent = standby ? '点下方平台打开课程页' : '当前无播放中的视频';
   } else if (d>0){
     vtEl.textContent = (v.ended || t>=d) ? '本节到头了' : ('还剩 ' + fmt(_rem));
     vtEl.title = fmt(t) + ' / ' + fmt(d) + '（按 ' + _sp.toFixed(1) + 'x 实测折算）';
@@ -1859,7 +1859,7 @@ function renderDetail(){
   }
 
   else if (dTab === 'logs'){
-    $('#dLead').textContent = '驱动动作 · 被平台拦的记录也在这里 · 完整长日志点右上角「查看运行日志」';
+    $('#dLead').textContent = '运行记录';
     /* 拦截记录和驱动动作同级同卡片：统一换成时间戳排序，新在上 */
     const evs = (S.s.events||[]).map(e=>{
       const st = S.s.ts ? new Date(S.s.ts*1000) : new Date();
@@ -1898,7 +1898,7 @@ function renderDetail(){
     });
     /* 一条都没有时给个空态，别让用户对着白板猜是坏了还是没开工 */
     if (!evs.length){
-      ul.innerHTML = '<li class="row ghost">还没有动作记录 · 开始刷课后这里会出现每一步动作</li>';
+      ul.innerHTML = '<li class="row ghost">暂无记录</li>';
     }
   }
   /* 统一按“当前真正画出来的那一行”定位：
@@ -2499,13 +2499,12 @@ function buildRiskHtml(r){
   if (total){
     /* 被拦是提醒，不是“成功”，别用绿色对勾 */
     ico = '!'; cls = '';
-    ttl = '一共被拦 ' + total + ' 次 · 只记账，不动你的档';
-    sub = '最近一次被拦 ' + agoWord(r.last) +
-      (r.trend ? (' · ' + r.trend) : (total === 1 ? ' · 只有 1 次，还看不出间隔规律' : ''));
+    ttl = '共被拦 ' + total + ' 次';
+    sub = '最近一次：' + agoWord(r.last) + (r.trend ? (' · ' + r.trend) : '');
   } else {
     ico = '✓'; cls = ' ok';
-    ttl = '还没被拦过，就这么顺畅地刷';
-    sub = '被拦时会自动开始记录，速度节奏永远是你说了算';
+    ttl = '暂无拦截记录';
+    sub = '遇到验证码或平台风控会自动记在这里';
   }
   const chips = [];
   if (total) chips.push('<span class="rs">共拦 ' + total + ' 次</span>');
@@ -2571,25 +2570,25 @@ function fbRenderConf(c){
   }
   if (hint){
     hint.textContent = configured
-      ? ('当前已接入 ' + tLabel + (FB_CONF.from_env ? '（来自环境变量）' : '') + '：' + (FB_CONF.webhook_masked || '') + '。点击「提交反馈」会直接推送。')
-      : '支持飞书群机器人、飞书多维表格 Webhook、企业微信机器人、钉钉机器人或通用 JSON Webhook；未配置时可点下方「一键复制摘要」或「导出诊断包 .txt」。';
+      ? ('已接入 ' + tLabel + '：' + (FB_CONF.webhook_masked || ''))
+      : '未配置时可点击下方复制摘要或导出诊断包。';
   }
   if (st){
     st.textContent = configured
-      ? '已接入反馈直推通道，提交后会连同脱敏摘要（勾选时）直接发给开发者。'
-      : '可直接填写后点「一键复制摘要」或「导出诊断包 .txt」发给开发者，也可以在下方展开填入接收 Webhook。';
+      ? '已配置直推通道，可直接提交反馈。'
+      : '可直接提交，或复制 / 导出脱敏诊断包发给开发者。';
   }
   if (wh && !wh.matches(':focus')){
     wh.value = '';
     wh.placeholder = configured
-      ? ('已配置 ' + (FB_CONF.webhook_masked || '') + '（留空保持不变，填新地址则替换）')
-      : '粘贴 Webhook 地址（如 https://open.feishu.cn/open-apis/bot/v2/hook/...）';
+      ? ('已配置 ' + (FB_CONF.webhook_masked || '') + '（留空保持不变）')
+      : '粘贴 Webhook 地址';
   }
   if (sec && !sec.matches(':focus')){
     sec.value = '';
     sec.placeholder = FB_CONF.has_secret
-      ? '已设置签名密钥（留空保持不变，填新密钥则替换）'
-      : '可选：飞书 / 钉钉机器人签名密钥（未开签名校验请留空）';
+      ? '已设置密钥（留空保持不变）'
+      : '签名密钥（选填）';
   }
   if (wt && FB_CONF.webhook_type) wt.value = FB_CONF.webhook_type;
 }
@@ -2959,7 +2958,8 @@ function _friendlyAssetLabel(name){
 }
 function renderUpdateInfo(d){
   _updLast = d || null;
-  const tag = $('#verTag'), st = $('#updState'), notes = $('#updNotes'),
+  const tag = $('#verTag'), banner = $('#updBanner'), bTxt = $('#updBannerTxt'),
+        st = $('#updState'), notes = $('#updNotes'),
         down = $('#updDown'), pageLink = $('#updPage'),
         repoIn = $('#updRepo'), mirIn = $('#updMirror');
   if (repoIn && d && typeof d.repo === 'string' && !repoIn.matches(':focus')) repoIn.value = d.repo;
@@ -2967,11 +2967,19 @@ function renderUpdateInfo(d){
   if (!d) return;
   if (tag && d.ok && d.has_update){
     tag.classList.add('has-upd');
-    tag.textContent = 'v' + VER + ' · 新版';
-    tag.title = '发现新版本 v' + d.latest + '，点开查看更新日志并下载';
-  } else if (tag && !tag.classList.contains('old')){
-    tag.classList.remove('has-upd');
-    tag.textContent = 'v' + VER;
+    tag.textContent = '新版 v' + d.latest;
+    tag.title = '当前 v' + VER + '，发现新版本 v' + d.latest + '，点击一键升级';
+    if (banner){
+      banner.hidden = false;
+      if (bTxt) bTxt.textContent = '新版本 v' + d.latest;
+    }
+  } else {
+    if (tag && !tag.classList.contains('old')){
+      tag.classList.remove('has-upd');
+      tag.textContent = 'v' + VER;
+      tag.title = '当前版本 v' + VER + '，点击检查更新与公告';
+    }
+    if (banner) banner.hidden = true;
   }
   if (st){
     st.textContent = d.msg || ('当前版本 v' + VER);
@@ -3082,10 +3090,11 @@ function openUpdateDlg(){
 }
 function closeUpdateDlg(){ const dlg = $('#updDlg'); if (dlg) dlg.hidden = true; clearTimeout(_updPollTimer); }
 (function bindUpdateDlg(){
-  const tag = $('#verTag'), x = $('#updX'), scrim = $('#updScrim'),
+  const tag = $('#verTag'), banner = $('#updBanner'), x = $('#updX'), scrim = $('#updScrim'),
         recheck = $('#updRecheck'), save = $('#updSave'),
         applyBtn = $('#updApply'), syncBtn = $('#updSyncShortcuts');
   if (tag) tag.onclick = openUpdateDlg;
+  if (banner) banner.onclick = openUpdateDlg;
   if (x) x.onclick = closeUpdateDlg;
   if (scrim) scrim.onclick = closeUpdateDlg;
   if (recheck) recheck.onclick = async ()=>{
