@@ -15,7 +15,8 @@
   var stat = {click:0, fetch:0, fail:0, slow:0, error:0, warn:0, noresp:0, flip:0};
   var LV = {click:'点击', state:'状态', net:'接口', warn:'可疑', error:'报错', check:'自检'};
   var $id = function(id){ return document.getElementById(id); };
-  var panel = $id('fdbg'), fabBtn = $id('fdbgToggle'), box = $id('fdbgList');
+  var panel = $id('fdbg'), fabWrap = $id('fdbgFab'), fabBtn = $id('fdbgToggle'), box = $id('fdbgList');
+  var showFab = /(?:^|[?&])dbg=1(?:&|$)/.test(location.search);
   var bar = panel.querySelector('.fbar'), dot = $id('fdbgDot');
   var rawFetch = window.fetch.bind(window);
   var rawErr = console.error.bind(console);
@@ -146,9 +147,12 @@
   /* ---------- 面板操作 ---------- */
   function setOpen(v){
     panel.hidden = !v;
-    /* 面板贴底展开时和 fab 占同一块地方，把 fab 收起来，关掉面板再放回 */
-    fabBtn.parentNode.classList.toggle('hide', v);
-    fabBtn.classList.toggle('on', v);
+    /* 仅在 URL 带 ?dbg=1 时才在右下角展示悬浮入口；普通模式下始终隐藏 fab，避免干扰普通用户 */
+    if (fabWrap){
+      fabWrap.hidden = !showFab;
+      fabWrap.classList.toggle('hide', v || !showFab);
+    }
+    if (fabBtn) fabBtn.classList.toggle('on', v);
     if (v){ unread = 0; badge(); render(); }
     else meta();
     set(KEY_OPEN, v ? '1' : '0');
@@ -415,7 +419,8 @@
     records:function(){ return recs.slice(); },
     enable:function(v){ on = v === undefined ? !on : !!v; set(KEY_ON, on ? '1' : '0'); meta(); return on; }
   };
+  if (fabWrap) fabWrap.hidden = !showFab;
   badge(); meta(); statText();
   push('state','日志已启动 · 记录点击 / 状态 / 接口 / 报错，刷新不丢', {max:MAX, ver:ver()});
-  if (/(?:^|[?&])dbg=1(?:&|$)/.test(location.search) || get(KEY_OPEN,'0') === '1') setOpen(true);
+  if (showFab || get(KEY_OPEN,'0') === '1') setOpen(true);
 })();

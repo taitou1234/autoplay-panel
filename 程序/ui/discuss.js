@@ -32,8 +32,12 @@
     if (!dtBox) return;
     dtBox.classList.toggle('folded', !open);
     if (dtToggle){
-      dtToggle.textContent = open ? '收起' : '展开';
       dtToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    if (open){
+      const sb = $id('dsStrategyBody'), st = $id('dsStrategyBtn');
+      if (sb) sb.hidden = true;
+      if (st) st.setAttribute('aria-expanded', 'false');
     }
   };
   if (dtToggle) dtToggle.onclick = ()=> dtSetOpen(dtBox.classList.contains('folded'));
@@ -570,7 +574,25 @@
   };
 
   /* ---------- ② 设置：方式决定主按钮叫什么 ---------- */
+  const stratBtn = $id('dsStrategyBtn'), stratBody = $id('dsStrategyBody'), stratLbl = $id('dsStrategyLbl');
+  if (stratBtn && stratBody){
+    stratBtn.onclick = ()=>{
+      const open = stratBody.hidden;
+      stratBody.hidden = !open;
+      stratBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) dtSetOpen(false);
+    };
+  }
+  const syncStrategyLabel = ()=>{
+    if (!stratLbl) return;
+    const m = modeSel ? modeSel.value : 'cycle';
+    const o = ordSel ? ordSel.value : 'asc';
+    const d = dirSel ? dirSel.value : 'new_first';
+    const isDef = (m === 'cycle' && o === 'asc' && d === 'new_first');
+    stratLbl.textContent = isDef ? '发帖策略（默认）' : '发帖策略（已自定义）';
+  };
   const saveCycleConf = ()=>{
+    syncStrategyLabel();
     if (!ordSel || !dirSel) return;
     fetchT('/discuss/config', {
       method:'POST', headers:{'Content-Type':'application/json'},
@@ -588,6 +610,7 @@
     document.querySelectorAll('.dpCfg-ord,.dpCfg-dir').forEach(n=>{
       n.hidden = (m === 'to_full');
     });
+    syncStrategyLabel();
   };
   if (modeSel) modeSel.onchange = syncMode;
   if (ordSel) ordSel.onchange = saveCycleConf;
@@ -971,6 +994,7 @@
           confLoaded = true;
           if (ordSel && s.conf.cycle_order) ordSel.value = s.conf.cycle_order;
           if (dirSel && s.conf.cycle_direction) dirSel.value = s.conf.cycle_direction;
+          syncStrategyLabel();
         }
       }
       if (s.progress && s.progress.total){

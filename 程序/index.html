@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>挂机台</title>
-<link rel="stylesheet" href="/ui/app.css?v=1.32.1">
-<script>const VER = '1.32.1';</script>
-<script defer src="/ui/debug_overlay.js?v=1.32.1"></script>
-<script defer src="/ui/core.js?v=1.32.1"></script>
-<script defer src="/ui/quiz.js?v=1.32.1"></script>
-<script defer src="/ui/discuss.js?v=1.32.1"></script>
-<script defer src="/ui/grades.js?v=1.32.1"></script>
-<script defer src="/ui/hw.js?v=1.32.1"></script>
-<script defer src="/ui/overview.js?v=1.32.1"></script>
-<script defer src="/ui/boot.js?v=1.32.1"></script>
+<link rel="stylesheet" href="/ui/app.css?v=1.32.2">
+<script>const VER = '1.32.2';</script>
+<script defer src="/ui/debug_overlay.js?v=1.32.2"></script>
+<script defer src="/ui/core.js?v=1.32.2"></script>
+<script defer src="/ui/quiz.js?v=1.32.2"></script>
+<script defer src="/ui/discuss.js?v=1.32.2"></script>
+<script defer src="/ui/grades.js?v=1.32.2"></script>
+<script defer src="/ui/hw.js?v=1.32.2"></script>
+<script defer src="/ui/overview.js?v=1.32.2"></script>
+<script defer src="/ui/boot.js?v=1.32.2"></script>
 </head>
 <body data-boot>
 <div class="app">
@@ -27,7 +27,7 @@
         </span>
         <div class="brand-txt">
           <span class="brand">挂机台</span>
-          <span class="ver" id="verTag" title="点击检查更新与公告">v1.32.1</span>
+          <span class="ver" id="verTag" title="点击检查更新与公告">v1.32.2</span>
         </div>
       </div>
       <div class="nav-hd-acts">
@@ -217,30 +217,47 @@
       </header>
 
       <div class="panelview" id="discussPane" hidden>
-      <div class="focus">
-        <div class="focus-main">
-          <div class="focus-k">还差多少</div>
-          <div class="dpL1 focus-t">
-            <b class="big" id="dsLeft">—</b><span class="u" id="dsLeftUnit">条待发</span>
-            <span class="dpTag" id="dsRoundTag" hidden></span>
+      <div class="focus dp-focus">
+        <div class="dp-hero-top">
+          <div class="focus-main">
+            <div class="focus-k">还差多少</div>
+            <div class="dpL1 focus-t">
+              <b class="big" id="dsLeft">—</b><span class="u" id="dsLeftUnit">条待发</span>
+              <span class="dpTag" id="dsRoundTag" hidden></span>
+            </div>
+            <div class="dpL2" id="dsSub">尚未读取成绩</div>
+            <!-- 进度条必须带标签和数字：以前是一根光秃秃的蓝线，读起来像条分割线 -->
+            <div class="dpProg">
+              <span class="dpProgCap">本轮进度</span>
+              <div class="dpBar"><i id="dsProgFill"></i></div>
+              <b class="dpProgVal" id="dsProgPct">0%</b>
+            </div>
+            <div class="dpNext" id="dsNext" hidden></div>
+            <div class="dpStat" id="dsStat" aria-live="polite"></div>
           </div>
-          <div class="dpL2" id="dsSub">尚未读取成绩</div>
-          <!-- 进度条必须带标签和数字：以前是一根光秃秃的蓝线，读起来像条分割线 -->
-          <div class="dpProg">
-            <span class="dpProgCap">本轮进度</span>
-            <div class="dpBar"><i id="dsProgFill"></i></div>
-            <b class="dpProgVal" id="dsProgPct">0%</b>
+          <div class="focus-acts">
+            <button class="qbtn qbtn-main dpGo" id="dsCycle" type="button">开始自动发表</button>
+            <button class="qbtn qbtn-stop" id="dsStop" type="button" hidden>停止</button>
           </div>
-          <div class="dpNext" id="dsNext" hidden></div>
-          <div class="dpCfg">
-            <!-- 选课入口：只影响「看哪门课」和定向刷新/定向发表的范围，
-                 不改变默认行为（仍是全部课程）。下拉是唯一入口，课程行
-                 点一下也会同步到这里，两个入口指向同一份状态。 -->
+        </div>
+
+        <div class="dpCfg">
+          <!-- 统一底部工具条：课程选择 + 发帖策略 + 指定话题，高度/圆角/边框完全统一 -->
+          <div class="dpCfg-top">
             <label class="dpCfg-course">课程
               <select id="dsCourse" title="只处理某一门课；默认全部课程">
                 <option value="">全部课程</option>
               </select>
             </label>
+            <button class="dpCfg-toggle" id="dsStrategyBtn" type="button" aria-expanded="false" aria-controls="dsStrategyBody">
+              <span id="dsStrategyLbl">发帖策略（默认）</span>
+            </button>
+            <button class="dpCfg-toggle" id="dtToggle" type="button" aria-expanded="false" aria-controls="dtBox">
+              <span>指定话题</span>
+            </button>
+          </div>
+
+          <div class="dpCfg-adv-body" id="dsStrategyBody" hidden>
             <label>方式
               <select id="dsMode">
                 <option value="cycle">按课程进度逐课发</option>
@@ -260,50 +277,42 @@
               </select>
             </label>
           </div>
-          <div class="dpStat" id="dsStat" aria-live="polite"></div>
-        </div>
-        <div class="focus-acts">
-          <button class="qbtn qbtn-main dpGo" id="dsCycle" type="button">开始自动发表</button>
-          <button class="qbtn qbtn-stop" id="dsStop" type="button" hidden>停止</button>
-        </div>
-      </div>
 
-      <!-- 定向精准讨论：默认收起不挡下方两栏，选课或点展开后可抓列表 → 勾选 → 执行 -->
-      <div class="dtbox folded" id="dtBox">
-        <div class="dt-hd">
-          <span class="dt-ico" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
-          </span>
-          <b>指定话题</b>
-          <span id="dtProgress">选定课程后可按话题勾选</span>
-          <span class="r">
-            <label>板块
-              <select id="dtBoard" title="只拉取这一个板块的话题">
-                <option value="com">综合讨论</option>
-                <option value="seminar">随堂讨论</option>
-              </select>
-            </label>
-            <button class="qmini" id="dtPull" type="button">拉取话题</button>
-            <button class="link" id="dtToggle" type="button" aria-expanded="false">展开</button>
-          </span>
-        </div>
-        <div class="dt-body" id="dtBody">
-          <div class="dt-foot">
-            <input id="dtFilter" type="text" placeholder="搜索标题或作者">
-            <button class="link" id="dtClear" type="button">清空勾选</button>
-            <span id="dtCount">已选 0 条</span>
+          <!-- 定向精准讨论：已合并进主卡片底部，默认收起，点上方「指定话题」展开 -->
+          <div class="dtbox folded" id="dtBox">
+            <div class="dt-body" id="dtBody">
+              <div class="dt-subbar">
+                <span class="dt-ico" aria-hidden="true">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
+                </span>
+                <b>按话题勾选发表</b>
+                <span id="dtProgress">选定课程后可按话题勾选</span>
+              </div>
+              <div class="dt-foot dt-bar">
+                <label>板块
+                  <select id="dtBoard" title="只拉取这一个板块的话题">
+                    <option value="com">综合讨论</option>
+                    <option value="seminar">随堂讨论</option>
+                  </select>
+                </label>
+                <button class="qmini" id="dtPull" type="button">拉取话题</button>
+                <input id="dtFilter" type="text" placeholder="搜索标题或作者">
+                <button class="link" id="dtClear" type="button">清空勾选</button>
+                <span id="dtCount">已选 0 条</span>
+              </div>
+              <div class="dt-list" id="dtList">
+                <div class="dbox-hint">先在上方选一门课，再点「拉取话题」</div>
+              </div>
+              <div class="dt-foot">
+                <input id="dtHint" type="text" placeholder="补充要求（可选）">
+                <label title="不勾选则只填入输入框，不自动发表"><input id="dtSubmit" type="checkbox"> 自动发表</label>
+                <label><input id="dtIgnore" type="checkbox"> 含已回帖</label>
+                <button class="qbtn" id="dtRun" type="button">定向执行（已选 0 条）</button>
+                <button class="qbtn qbtn-stop" id="dtStop" type="button" hidden>停止</button>
+              </div>
+              <div class="dt-msg" id="dtMsg" aria-live="polite"></div>
+            </div>
           </div>
-          <div class="dt-list" id="dtList">
-            <div class="dbox-hint">先在上方选一门课，再点「拉取话题」</div>
-          </div>
-          <div class="dt-foot">
-            <input id="dtHint" type="text" placeholder="补充要求（可选）">
-            <label title="不勾选则只填入输入框，不自动发表"><input id="dtSubmit" type="checkbox"> 自动发表</label>
-            <label><input id="dtIgnore" type="checkbox"> 含已回帖</label>
-            <button class="qbtn" id="dtRun" type="button">定向执行（已选 0 条）</button>
-            <button class="qbtn qbtn-stop" id="dtStop" type="button" hidden>停止</button>
-          </div>
-          <div class="dt-msg" id="dtMsg" aria-live="polite"></div>
         </div>
       </div>
 
@@ -315,22 +324,28 @@
           <div class="col-body dbox" id="dsGradeBox">
             <div class="dbox-hint">点「重读成绩」加载各课讨论进度</div>
           </div>
-          <div class="cur">
-            <div class="cur-hd"><b>当前页面单题</b><span class="r qhist" id="dsHist"></span></div>
-            <div class="qrow qrow-wrap cur-acts">
-              <button class="qbtn cur-primary" id="dsRun" type="button">答这一题</button>
-              <button class="qmini" id="dsAuto" type="button">发表：关</button>
-              <button class="qmini" id="dsForce" type="button" title="跳过查重再答一次">重答</button>
-              <details class="cur-more">
-                <summary>调试</summary>
-                <div class="cur-more-body">
-                  <button class="qmini cur-adv" id="dsDry" type="button" title="仅测试通道连通性，不发帖">只试通道</button>
-                  <button class="qmini cur-adv" id="dsDump" type="button" title="排查页面元素识别问题">页面结构</button>
-                </div>
-              </details>
+          <details class="cur cur-fold" id="dsCurFold">
+            <summary class="cur-hd">
+              <b>单题手动处理</b>
+              <span class="cur-tip">仅处理当前打开的这一题</span>
+              <span class="r qhist" id="dsHist"></span>
+            </summary>
+            <div class="cur-body">
+              <div class="qrow qrow-wrap cur-acts">
+                <button class="qbtn cur-primary" id="dsRun" type="button">答这一题</button>
+                <button class="qmini" id="dsAuto" type="button">发表：关</button>
+                <button class="qmini" id="dsForce" type="button" title="跳过查重再答一次">重答</button>
+                <details class="cur-more">
+                  <summary>调试</summary>
+                  <div class="cur-more-body">
+                    <button class="qmini cur-adv" id="dsDry" type="button" title="仅测试通道连通性，不发帖">只试通道</button>
+                    <button class="qmini cur-adv" id="dsDump" type="button" title="排查页面元素识别问题">页面结构</button>
+                  </div>
+                </details>
+              </div>
+              <pre class="qpreview" id="dsPreview" hidden></pre>
             </div>
-            <pre class="qpreview" id="dsPreview" hidden></pre>
-          </div>
+          </details>
         </div>
         <div class="col col-discuss-right">
           <div class="col-hd"><b id="dsRunHd">最近发了什么</b>
@@ -802,38 +817,43 @@
       <pre class="qpreview fb-prev" id="fbPreview" hidden></pre>
     </div>
 
-    <div class="nitem fb-card">
-      <div class="ntop fb-top">
-        <b>Webhook 推送</b>
-        <span class="ntag" id="fbHookBadge">未配置</span>
-        <button class="link" id="fbCfgToggle" type="button" style="margin-left:auto">配置</button>
-      </div>
-      <p class="nhint" id="fbHookHint" style="margin:0">未配置时可点击下方复制摘要或导出诊断包。</p>
-      <div class="fb-cfg" id="fbCfgBox" hidden>
-        <div class="fb-cfg-row">
-          <input class="nin" id="fbWebhook" type="text" placeholder="粘贴 Webhook 地址" autocomplete="off" spellcheck="false">
-          <select class="nin fb-sel" id="fbWebhookType" title="通道格式">
-            <option value="auto">自动识别</option>
-            <option value="feishu">飞书机器人</option>
-            <option value="feishu_bitable">飞书多维表格</option>
-            <option value="wecom">企业微信机器人</option>
-            <option value="dingtalk">钉钉机器人</option>
-            <option value="generic">通用 JSON</option>
-          </select>
-        </div>
-        <div class="fb-cfg-row">
-          <input class="nin" id="fbSecret" type="password" placeholder="签名密钥（选填）" autocomplete="off" spellcheck="false">
-          <button class="btn-ghost" id="fbSaveCfg" type="button" style="flex:none">保存</button>
-        </div>
-      </div>
-    </div>
-
     <div class="nfoot fb-foot">
       <span class="nstat" id="fbStat"></span>
       <button class="btn-ghost" id="fbCopy" type="button">复制摘要</button>
       <button class="btn-ghost" id="fbExport" type="button">导出诊断包</button>
       <button class="cta" id="fbSend" type="button">提交反馈</button>
     </div>
+
+    <details class="adv-fold fb-adv" id="fbAdv">
+      <summary>高级：自定义推送通道</summary>
+      <div class="adv-fold-body">
+        <div class="nitem fb-card">
+          <div class="ntop fb-top">
+            <b>Webhook 推送</b>
+            <span class="ntag" id="fbHookBadge">未配置</span>
+            <button class="link" id="fbCfgToggle" type="button" style="margin-left:auto">配置</button>
+          </div>
+          <p class="nhint" id="fbHookHint" style="margin:0">未配置时可点击上方复制摘要或导出诊断包。</p>
+          <div class="fb-cfg" id="fbCfgBox" hidden>
+            <div class="fb-cfg-row">
+              <input class="nin" id="fbWebhook" type="text" placeholder="粘贴 Webhook 地址" autocomplete="off" spellcheck="false">
+              <select class="nin fb-sel" id="fbWebhookType" title="通道格式">
+                <option value="auto">自动识别</option>
+                <option value="feishu">飞书机器人</option>
+                <option value="feishu_bitable">飞书多维表格</option>
+                <option value="wecom">企业微信机器人</option>
+                <option value="dingtalk">钉钉机器人</option>
+                <option value="generic">通用 JSON</option>
+              </select>
+            </div>
+            <div class="fb-cfg-row">
+              <input class="nin" id="fbSecret" type="password" placeholder="签名密钥（选填）" autocomplete="off" spellcheck="false">
+              <button class="btn-ghost" id="fbSaveCfg" type="button" style="flex:none">保存</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </details>
   </div>
 </div>
 
@@ -853,20 +873,27 @@
       <span class="upd-prog-txt" id="updProgressText"></span>
     </div>
     <pre class="qpreview" id="updNotes" hidden></pre>
-    <div style="display:flex;flex-direction:column;gap:7px;padding-top:4px;border-top:1px solid var(--line)">
-      <span class="sm dim2">更新源</span>
-      <input class="nin" id="updRepo" placeholder="GitHub 仓库（默认 taitou1234/autoplay-panel）" autocomplete="off" spellcheck="false">
-      <input class="nin" id="updMirror" placeholder="加速镜像前缀（选填，留空直连）" autocomplete="off" spellcheck="false">
-    </div>
-    <div class="dlg-foot" style="flex-wrap:wrap">
+    <div class="dlg-foot upd-foot">
       <button class="btn-ghost" id="updShowNotes" type="button">本版更新公告</button>
-      <button class="btn-ghost" id="updSyncShortcuts" type="button" title="扫描桌面与开始菜单，把指向旧版启动器/关闭器的快捷方式刷新到当前版本">同步快捷方式</button>
-      <button class="btn-ghost" id="updSave" type="button">保存更新源</button>
       <button class="btn-ghost" id="updRecheck" type="button">重新检查</button>
-      <a class="btn-ghost" id="updPage" href="#" target="_blank" rel="noopener" hidden style="display:inline-flex;align-items:center;text-decoration:none">打开发布页</a>
-      <a class="btn-ghost" id="updDown" href="#" target="_blank" rel="noopener" hidden style="display:inline-flex;align-items:center;text-decoration:none">手动下载</a>
       <button class="btn-main" id="updApply" type="button" hidden>一键原地更新</button>
     </div>
+    <details class="adv-fold upd-adv" id="updAdv">
+      <summary>高级选项</summary>
+      <div class="adv-fold-body">
+        <div class="upd-src-box">
+          <span class="sm dim2">更新源</span>
+          <input class="nin" id="updRepo" placeholder="GitHub 仓库（默认 taitou1234/autoplay-panel）" autocomplete="off" spellcheck="false">
+          <input class="nin" id="updMirror" placeholder="加速镜像前缀（选填，留空直连）" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="upd-adv-acts">
+          <button class="btn-ghost" id="updSave" type="button">保存更新源</button>
+          <button class="btn-ghost" id="updSyncShortcuts" type="button" title="扫描桌面与开始菜单，把指向旧版启动器/关闭器的快捷方式刷新到当前版本">同步快捷方式</button>
+          <a class="btn-ghost upd-link" id="updPage" href="#" target="_blank" rel="noopener" hidden>打开发布页</a>
+          <a class="btn-ghost upd-link" id="updDown" href="#" target="_blank" rel="noopener" hidden>手动下载</a>
+        </div>
+      </div>
+    </details>
   </div>
 </div>
 
@@ -931,8 +958,8 @@
 
 <div id="toast"></div>
 
-<!-- ---------- 前端运行日志：测试用浮层 ---------- -->
-<div id="fdbgFab">
+<!-- ---------- 前端运行日志：测试用浮层（默认隐藏悬浮标，仅 ?dbg=1 露出；普通用户从「日志 → 前端日志」或 Ctrl/⌘+Shift+L 呼出） ---------- -->
+<div id="fdbgFab" hidden>
   <button type="button" id="fdbgToggle" title="Ctrl/⌘ + Shift + L">前端日志 <span class="fdot" id="fdbgDot">0</span></button>
 </div>
 <section id="fdbg" hidden aria-label="前端运行日志">

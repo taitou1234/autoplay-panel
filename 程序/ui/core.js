@@ -2571,7 +2571,7 @@ function fbRenderConf(c){
   if (hint){
     hint.textContent = configured
       ? ('已接入 ' + tLabel + '：' + (FB_CONF.webhook_masked || ''))
-      : '未配置时可点击下方复制摘要或导出诊断包。';
+      : '未配置时可点击上方复制摘要或导出诊断包。';
   }
   if (st){
     st.textContent = configured
@@ -2813,11 +2813,9 @@ if ($('#fbSend')) $('#fbSend').onclick = async ()=>{
     } else if (r && r.no_webhook){
       const copied = r.fallback_text ? (await fbCopyText(r.fallback_text)) : false;
       if (st) st.textContent = copied
-        ? '尚未配置直推 Webhook，已自动把脱敏反馈复制到剪贴板，直接发微信给开发者即可（或展开上方配置 Webhook）'
-        : (r.msg || '尚未配置直推 Webhook，请点左侧复制或导出诊断包');
-      toast(copied ? '未配 Webhook，已自动复制脱敏反馈到剪贴板' : '未配 Webhook，请复制或导出诊断包');
-      const box = $('#fbCfgBox');
-      if (box && box.hidden){ box.hidden = false; if ($('#fbCfgToggle')) $('#fbCfgToggle').textContent = '收起配置'; }
+        ? '尚未配置直推通道，已自动把脱敏反馈复制到剪贴板，直接发给开发者即可（如需直推可展开下方高级配置）'
+        : (r.msg || '尚未配置直推通道，请点复制摘要或导出诊断包');
+      toast(copied ? '未配推送通道，已自动复制脱敏反馈到剪贴板' : '未配推送通道，请复制或导出诊断包');
     } else {
       if (st) st.textContent = (r && r.msg) || '提交失败，可点左侧复制或导出诊断包';
       toast((r && r.msg) || '提交失败');
@@ -3009,6 +3007,7 @@ function renderUpdateInfo(d){
     }
   }
   const applyBtn = $('#updApply');
+  const adv = $('#updAdv');
   if (applyBtn){
     const low = String(d.asset_name || d.download_url || '').split('?')[0].toLowerCase();
     const canPkg = !!(d.has_update && d.download_url && (low.endsWith('.zip') || low.endsWith('.dmg')));
@@ -3019,12 +3018,14 @@ function renderUpdateInfo(d){
       applyBtn.disabled = !canInplace || _updInFlight;
       applyBtn.title = canInplace ? '' : ((_updStatus && _updStatus.mode_reason) || '当前在 Git 源码开发目录中，请用 git pull 或手动下载');
     }
+    /* 发现新版但无法一键原地更新时，自动展开高级选项露出「手动下载 / 打开发布页」兜底 */
+    if (adv && d.has_update && (!canPkg || !canInplace)) adv.open = true;
   }
 }
 let _updPollTimer = 0;
 function renderUpgradeProgress(st){
   const wrap = $('#updProgressWrap'), bar = $('#updProgressBar'), txt = $('#updProgressText'),
-        applyBtn = $('#updApply');
+        applyBtn = $('#updApply'), adv = $('#updAdv');
   if (!wrap || !st) return;
   _updStatus = st;
   const active = st.phase && st.phase !== 'idle';
@@ -3042,6 +3043,10 @@ function renderUpgradeProgress(st){
       applyBtn.textContent = '开发目录不支持原地覆盖';
       applyBtn.title = st.mode_reason || '当前在 Git 源码开发目录中，请用 git pull 或手动下载';
     }
+  }
+  /* 自动升级失败或当前环境不支持原地覆盖且有新版时，自动展开高级选项露出手动下载兜底 */
+  if (adv && (st.phase === 'error' || (_updLast && _updLast.has_update && st.can_inplace === false))){
+    adv.open = true;
   }
 }
 async function pollUpgradeStatus(){
@@ -3082,6 +3087,7 @@ async function checkOnlineUpdate(force){
 }
 function openUpdateDlg(){
   const dlg = $('#updDlg'); if (!dlg) return;
+  const adv = $('#updAdv'); if (adv) adv.open = false;
   dlg.hidden = false;
   if (_updLast) renderUpdateInfo(_updLast);
   else { const st = $('#updState'); if (st) st.textContent = '正在检查…'; }
