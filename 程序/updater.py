@@ -414,7 +414,11 @@ def check_update(force=False, timeout=8, fetcher=None):
             out["cached"] = True
             return out
 
-    url = manifest_url or ("https://api.github.com/repos/%s/releases/latest" % repo)
+    # 不直接用 releases/latest：GitHub 的 "latest" 是按**发布时间**排序，不是按版本号。
+    # 两个 tag 推得太近时（2026-12-11 现场：v1.33.0 的 Release 比 v1.33.1 晚 4 分钟建出来），
+    # latest 会返回更低的版本，云更新就永远提示旧版、看不到更高的 tag。
+    # 改成拉列表，自己按版本号取最大。
+    url = manifest_url or ("https://api.github.com/repos/%s/releases?per_page=10" % repo)
     fn = fetcher or _http_get_json
     try:
         try:
@@ -428,6 +432,11 @@ def check_update(force=False, timeout=8, fetcher=None):
                     raise api_err
             else:
                 raise
+        if isinstance(d, list):
+            # 列表接口：跳过草稿/预发布，按版本号取最大（不看发布时间）
+            cands = [x for x in d
+                     if isinstance(x, dict) and not x.get("draft") and not x.get("prerelease")]
+            d = max(cands, key=lambda x: parse_ver(x.get("tag_name") or "")) if cands else {}
         latest = str(d.get("tag_name") or d.get("version") or "").strip()
         if not latest:
             base.update(ok=False, msg="更新源返回数据里没有版本号")
