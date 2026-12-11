@@ -24,6 +24,10 @@ class Adapter:
     doc_step_sec = 12            # 文档/PPT 每次推进间隔秒数（学习通默认 12 秒，雨课堂 PPT 可设为 3 秒）
     # 同一页挂多个媒体任务点时，是否由 driver 逐个按住/放开（学习通需要，优课不需要）
     MULTI_MEDIA_HOLD = False
+    # 平台以文档/PPT 为主（页面没有 <video> 是常态）。driver 的「长时间无视频」兜底
+    # 对这类平台只会误报失败、整页重载甚至自动暂停（2026-12-11 雨课堂现场），
+    # 设成 True 后那段兜底改成「安静地找下一份课件」。
+    doc_first = False
 
 
     # --- 页面 JS（子类必须实现）------------------------------------------
@@ -42,6 +46,10 @@ class Adapter:
     CLICK_VIDEO_JS = "null"
     CLICK_FIRST_SECTION_JS = "null"
     SCROLL_PDF_JS = "1"          # 阅读任务滚到底的脚本（子类实现）
+    # 页面里有没有「课程目录/任务列表」：driver 用它区分「真课程页」和「门户/登录页」。
+    # 以前 driver 里写死学习通选择器，雨课堂目录页会被误判成「页面上没有课程目录」
+    # 然后原地等人工（2026-12-11 修）。
+    CATALOG_JS = ("document.querySelectorAll('.posCatalog_select, .chapter_item, .timeline h3').length")
     PROMPT_JS = "null"
     RESUME_JS = "null"
     SPEED_JS = "null"

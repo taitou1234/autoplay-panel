@@ -1564,9 +1564,20 @@ def _click_coord(cdp, coord):
             % (x, y, iw, ih, "，改用页内直点 " + sel if sel else ""))
         if sel:
             try:
+                # 雨课堂目录条目点外层容器不跳转（列表行只是布局，真正带跳转的是
+                # 标题/链接/内容块）。这里按「最像入口的」顺序逐个派发完整事件序列，
+                # 比只点根节点可靠（2026-12-11 实测 .activity__wrap.click() 无效）。
                 r = cdp.call("Runtime.evaluate", {"expression":
-                    "(function(){var e=document.querySelector(%s);if(!e)return 'no';"
-                    "var t=e.querySelector('.posCatalog_name')||e;t.click();return 'ok'})()"
+                    "(function(){var root=document.querySelector(%s);if(!root)return 'no';"
+                    "var c=[root.querySelector('.posCatalog_name'),root.querySelector('a[href]'),"
+                    "root.querySelector('.content-box'),root.querySelector('.title'),"
+                    "root.querySelector('.thumbImg-container'),root];"
+                    "for(var i=0;i<c.length;i++){var e=c[i];if(!e)continue;"
+                    "try{var r=e.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;"
+                    "e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,view:window}));"
+                    "e.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,view:window}));"
+                    "e.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));"
+                    "return 'ok';}catch(x){}}return 'no';})()"
                     % json.dumps(sel), "returnByValue": True})
                 if (r or {}).get("result", {}).get("value") == "ok":
                     return True
@@ -3157,7 +3168,9 @@ def _run_driver_loop(target, panel_guard):
                                 emit("同一节翻不动，重新加载页面")
                                 _LOOP["reading_since"] = None
                                 _LOOP["reading_name"] = None
-                                _LOOP["_spin_name"] = ""
+                                # 注意：这里不能再清 _spin_name。以前清了，下一轮名字对不上
+                                # 就走 else 把 _spin_reloads 重置回 0，日志永远是 (1/3)，
+                                # 无限重载 25 分钟也升不到「叫人」（2026-12-11 现场）。
                                 try:
                                     cdp.call("Page.reload", {"ignoreCache": True}, timeout=15)
                                     _reset_inject_state()
@@ -3202,6 +3215,35 @@ def _run_driver_loop(target, panel_guard):
                         fv = (fr or {}).get("result", {}).get("value")
                         if fv:
                             _fvs = str(fv)[:50]
+                            if _fvs == "ppt:no-thumbs":
+                                # 这个课件根本没有可点的缩略图（随堂测验转的课件、纯图文、
+                                # 或者页面结构变了）。以前会每 3 秒空按一次方向键，挂满 12 分钟
+                                # 才超时跳过（2026-12-11 现场 261 次）。现在连续两次就换下一份。
+                                if _LOOP.get("_no_thumbs_name") != _name_now:
+                                    _LOOP["_no_thumbs_name"] = _name_now
+                                    _LOOP["_no_thumbs_n"] = 0
+                                _LOOP["_no_thumbs_n"] = _LOOP.get("_no_thumbs_n", 0) + 1
+                                if _LOOP["_no_thumbs_n"] >= 2:
+                                    log("[PPT] 课件没有可点缩略图,跳过:", _name_now)
+                                    emit("跳过无缩略图课件:" + (_name_now or "雨课堂"))
+                                    _mark_section_skipped(_name_now, "课件无可点缩略图(多半是随堂测验/图文),已跳过")
+                                    _LOOP["reading_since"] = None
+                                    _LOOP["reading_name"] = None
+                                    _LOOP["ppt"] = {"active": False}
+                                    _LOOP["_no_thumbs_n"] = 0
+                                    try:
+                                        r = cdp.call("Runtime.evaluate",
+                                                     {"expression": _next_expr(), "returnByValue": True})
+                                        coord = r and r.get("result", {}).get("value")
+                                        if coord and coord.get("x"):
+                                            _click_coord(cdp, coord)
+                                            _mark_advance()
+                                    except Exception:
+                                        pass
+                                    time.sleep(3)
+                                    continue
+                                time.sleep(2)
+                                continue
                             if _fvs.startswith("ppt:"):
                                 log("[PPT] 推进:", _fvs)
                                 emit("刷 PPT 进度: " + _fvs)
@@ -3356,6 +3398,31 @@ def _run_driver_loop(target, panel_guard):
                         _resync_contexts(cdp, contexts)
                         log("[自愈] 页面上有视频帧但认不出视频，已重放页面上下文(原 %d 个)" % _n_old)
                         time.sleep(0.5)
+                # —— 文档优先平台的「无视频」兜底（2026-12-11）——
+                # 雨课堂这类以 PPT/图文为主的平台，页面没有 <video> 是常态。
+                # 老逻辑会把它当异常：40 秒后标「长时间无视频/页面加载失败」，
+                # 3 分钟再整页重载，最后自动暂停（今日误报 33 次、误暂停 4 次）。
+                # 这里改成：安静地找下一份可刷课件，找不到就等，不报错不暂停。
+                if getattr(ADP, "doc_first", False):
+                    _LOOP["no_video_since"] = 0
+                    _LOOP["dead_end"] = 0
+                    _LOOP.pop("_novid_since", None)
+                    _adv = False
+                    try:
+                        _r = cdp.call("Runtime.evaluate", {"expression": _next_expr(),
+                                                           "returnByValue": True})
+                        _c = _r and _r.get("result", {}).get("value")
+                        if _c and _c.get("x"):
+                            _click_coord(cdp, _c)
+                            _mark_advance()
+                            _adv = True
+                            log("[PPT] 当前页没有可刷内容,进入下一份课件:", (_c.get("info") or "")[:40])
+                    except Exception:
+                        pass
+                    if not _adv:
+                        emit("等页面上出现可刷课件")
+                    time.sleep(6)
+                    continue
                 if not _LOOP.get("no_video_since"):
                     _LOOP["no_video_since"] = time.time()
                 elif time.time() - _LOOP["no_video_since"] > 40:
@@ -3442,9 +3509,11 @@ def _run_driver_loop(target, panel_guard):
                             # 可刷任务」并自动暂停（2026-10-25 踩过：明明还有 338 个任务点没做，
                             # 面板却说刷完了）。这种时候要的是「等你打开课程」，不是「宣布完工」。
                             try:
-                                _nt = cdp.call("Runtime.evaluate", {"expression":
-                                    "document.querySelectorAll('.posCatalog_select, .chapter_item, .timeline h3').length",
-                                    "returnByValue": True})
+                                _cat_js = (getattr(ADP, "CATALOG_JS", "")
+                                           or "document.querySelectorAll('.posCatalog_select, "
+                                              ".chapter_item, .timeline h3').length")
+                                _nt = cdp.call("Runtime.evaluate", {"expression": _cat_js,
+                                                                    "returnByValue": True})
                                 _cat_n = int((_nt or {}).get("result", {}).get("value") or 0)
                             except Exception:
                                 _cat_n = 0

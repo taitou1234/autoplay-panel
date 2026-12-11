@@ -72,8 +72,15 @@ STATUS_JS = (
 SCROLL_PDF_JS = r"""(function(){
   try {
     var hrefNow = location.href || '';
+    // 状态容错：兜底分支可能只建了 __YKT_PPT_STATE 却没建跳过表，之后主分支因为
+    // url 相同不再初始化，__YKT_SKIP_PAGES[idx] 直接抛 TypeError → 整个脚本永远返回
+    // ppt:err，课件再也不会推进（2026-12-11 现场：199 页只剩 1 页却卡死 20 分钟）。
+    if (!window.__YKT_SKIP_PAGES || typeof window.__YKT_SKIP_PAGES !== 'object') {
+      window.__YKT_SKIP_PAGES = {};
+    }
     function getPptTitle() {
-      var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title', 'h1', 'h2'];
+      var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title',
+                  '.content-box .title', '.studentCard .title', 'h1', 'h2'];
       for (var i = 0; i < sels.length; i++) {
         var el = document.querySelector(sels[i]);
         var t = el ? (el.textContent || '').trim().replace(/\s+/g, ' ') : '';
@@ -81,12 +88,18 @@ SCROLL_PDF_JS = r"""(function(){
       }
       var m = ((document.body && document.body.innerText) || '').match(/返回\s+([^\n]+?)\s+发布时间/);
       if (m && m[1]) return m[1].trim().slice(0, 36);
-      return (document.title || '雨课堂课件').slice(0, 36);
+      // document.title 在雨课堂永远是「雨课堂」，拿它当节名会让阅读计时、跳过记录
+      // 全糊在同一条上（2026-12-11 现场 99 次）。退到 URL 里的课件号，至少能区分。
+      var wm = hrefNow.match(/\/studentCards\/\d+\/(\d+)/);
+      return (wm ? ('雨课堂课件-' + wm[1]) : '雨课堂课件').slice(0, 36);
     }
 
     var slides = [].slice.call(document.querySelectorAll('.pptThumbsSwiper .swiper-slide'));
     if (slides.length > 0) {
-      if (!window.__YKT_PPT_STATE || window.__YKT_PPT_STATE.url !== hrefNow) {
+      // total 为 0 的 state 是兜底分支留下的毒化状态（页面当时还没渲染出缩略图），
+      // 缩略图已经回来就必须重建，否则 cur/unread 会一直按 0 算。
+      if (!window.__YKT_PPT_STATE || window.__YKT_PPT_STATE.url !== hrefNow
+          || !(window.__YKT_PPT_STATE.total > 0)) {
         window.__YKT_PPT_STATE = { cur: 1, total: slides.length, unread: slides.length, done: false, title: getPptTitle(), url: hrefNow };
         window.__YKT_SKIP_PAGES = {};
       }
@@ -149,13 +162,19 @@ SCROLL_PDF_JS = r"""(function(){
     if (!window.__YKT_PPT_STATE || window.__YKT_PPT_STATE.url !== hrefNow) {
       window.__YKT_PPT_STATE = { cur: 0, total: items.length, unread: items.length, done: false, title: getPptTitle(), url: hrefNow };
       window.__YKT_PPT_IDX = 0;
+      if (!window.__YKT_SKIP_PAGES || typeof window.__YKT_SKIP_PAGES !== 'object') {
+        window.__YKT_SKIP_PAGES = {};
+      }
     }
     if (items.length === 0) {
-      try {
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', keyCode: 40, bubbles: true }));
-      } catch (e) {}
-      return 'ppt:key-next';
+      // 没有缩略图也没有备用条目：给两轮容错（懒加载/切页抖动），
+      // 第三次直接明说 no-thumbs 交给驱动跳过。以前这里每 3 秒空按一次方向键，
+      // 一挂就是 12 分钟（2026-12-11 现场累计 261 次）。
+      window.__YKT_NO_THUMB_N = (window.__YKT_NO_THUMB_N || 0) + 1;
+      if (window.__YKT_NO_THUMB_N < 3) return 'ppt:wait';
+      return 'ppt:no-thumbs';
     }
+    window.__YKT_NO_THUMB_N = 0;
     var idx = typeof window.__YKT_PPT_IDX === 'number' ? window.__YKT_PPT_IDX : 0;
     if (idx < items.length) {
       var el = items[idx];
@@ -184,7 +203,8 @@ PROGRESS_JS = r"""(function(){
     var pct = total > 0 ? Math.round((doneCnt / total) * 100) : 0;
     var curSec = st.title || '';
     if (!curSec) {
-      var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title', 'h1', 'h2'];
+      var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title',
+                  '.content-box .title', '.studentCard .title', 'h1', 'h2'];
       for (var i = 0; i < sels.length; i++) {
         var el = document.querySelector(sels[i]);
         var t = el ? (el.textContent || '').trim().replace(/\s+/g, ' ') : '';
@@ -196,8 +216,8 @@ PROGRESS_JS = r"""(function(){
       }
     }
     if (!curSec) {
-      var um = u.match(/studentcards\/\d+\/\d+\/(\d+)/);
-      curSec = um ? ('雨课堂课件-' + um[1]) : (document.title || '雨课堂课件').slice(0, 26);
+      var um = u.match(/studentcards\/\d+\/(\d+)/);
+      curSec = um ? ('雨课堂课件-' + um[1]) : '雨课堂课件';
     }
     return JSON.stringify({
       chapters_total: 1,
@@ -228,7 +248,8 @@ MEMORY_JS = r"""(function(){
     var done = Boolean(st.done) || (slides.length > 0 && unread === 0) || doneByText;
     var cur = st.title || '';
     if (!cur) {
-      var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title', 'h1', 'h2'];
+      var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title',
+                  '.content-box .title', '.studentCard .title', 'h1', 'h2'];
       for (var i = 0; i < sels.length; i++) {
         var el = document.querySelector(sels[i]);
         var t = el ? (el.textContent || '').trim().replace(/\s+/g, ' ') : '';
@@ -240,8 +261,8 @@ MEMORY_JS = r"""(function(){
       }
     }
     if (!cur) {
-      var um = u.match(/studentcards\/\d+\/\d+\/(\d+)/);
-      cur = um ? ('雨课堂课件-' + um[1]) : (document.title || '雨课堂课件').slice(0, 26);
+      var um = u.match(/studentcards\/\d+\/(\d+)/);
+      cur = um ? ('雨课堂课件-' + um[1]) : '雨课堂课件';
     }
     var secs = cur ? [{ n: cur, done: done }] : [];
     return JSON.stringify({ current: cur, current_done: done, sections: secs, ts: Date.now() });
@@ -279,7 +300,8 @@ NEXT_JS = r"""(function(){
     function getCurTitle() {
       var st = window.__YKT_PPT_STATE || {};
       if (st.title && st.title !== '雨课堂') return st.title;
-      var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title', 'h1', 'h2'];
+      var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title',
+                  '.content-box .title', '.studentCard .title', 'h1', 'h2'];
       for (var i = 0; i < sels.length; i++) {
         var el = document.querySelector(sels[i]);
         var t = el ? (el.textContent || '').trim().replace(/\s+/g, ' ') : '';
@@ -305,7 +327,18 @@ NEXT_JS = r"""(function(){
     // 2) 如果当前在单 PPT 课件播放页（studentCards/.../ppt），页面本身没有下一章目录：
     //    记下当前已刷完课件名后，点「返回」或跳回课程目录页 studentLog/{classroom_id}
     var cardM = href.match(/\/v2\/web\/studentCards\/(\d+)/i);
-    if (cardM || document.querySelector('.pptThumbsSwiper')) {
+    var isPptPlay = !!document.querySelector('.pptThumbsSwiper');
+    // 已经在「课件卡片页」（PPT 播放页的上一层，/studentCards/{cid}/{cwid} 没有 /ppt）：
+    // 这里的「返回」只会回到卡片页自己，点多少次都在原地打转（2026-12-11 现场）。
+    // 直接去课程目录，目录页才能挑下一个没刷完的课件。
+    if (cardM && !isPptPlay) {
+      markDone(getCurTitle());
+      var cidM = href.match(/[?&]cid=(\d+)/i);
+      location.href = location.origin + '/v2/web/studentLog/' + cardM[1]
+                    + (cidM ? ('?cid=' + cidM[1]) : '');
+      return null;
+    }
+    if (cardM || isPptPlay) {
       markDone(getCurTitle());
       var backCands = [].slice.call(document.querySelectorAll('a,button,span,div,[class*="back"],[class*="return"]'));
       for (var bi = 0; bi < backCands.length; bi++) {
@@ -339,15 +372,37 @@ NEXT_JS = r"""(function(){
       var itTxt = (it.innerText || '').trim().replace(/\s+/g, ' ');
       if (!itTxt || itTxt.length > 260) continue;
       if (/去作答|未提交|已提交|已截止|交卷|在线考试|随堂测验|问卷/.test(itTxt)) continue;
-      var pm = itTxt.match(/学习进度[：:]\s*(\d+)\s*\/\s*(\d+)/) || itTxt.match(/(\d+)\s*\/\s*(\d+)\s*页/);
+      var pm = itTxt.match(/学习进度[：:]\s*(\d+)\s*\/\s*(\d+)/)
+            || itTxt.match(/(\d+)\s*\/\s*(\d+)\s*页/)
+            // 雨课堂目录条目是「标题 1/10 学习进度」：数字在标签前面、中间夹换行
+            // （2026-12-11 实测 DOM），只认「学习进度：x/y」会整页匹配不到。
+            || itTxt.match(/(\d+)\s*\/\s*(\d+)[\s\S]{0,12}学习进度/);
       if (!pm) continue;
       var dCnt = parseInt(pm[1], 10), tCnt = parseInt(pm[2], 10);
       if (!(tCnt > 0 && dCnt < tCnt)) continue;
       if (isSkipped(itTxt)) continue;
       try { it.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) {}
+      // scrollIntoView 对雨课堂的虚拟/长列表未必生效（父容器 overflow 特殊），
+      // 再手动滚一次可滚祖先，别把 1932px 这种视口外坐标交给鼠标事件
+      // （2026-12-11 现场：「目标在视口外(818,1932 / 1504x791)」点了 4 次没挪窝）。
+      try {
+        var sp = it.parentElement;
+        while (sp && sp !== document.body) {
+          var cs = getComputedStyle(sp);
+          if (sp.scrollHeight > sp.clientHeight + 40 && /auto|scroll|overlay/.test(cs.overflowY)) {
+            sp.scrollTop = Math.max(0, it.offsetTop - sp.clientHeight / 2);
+            break;
+          }
+          sp = sp.parentElement;
+        }
+      } catch (e) {}
+      var oldMark = document.querySelectorAll('[data-ap-next]');
+      for (var oi = 0; oi < oldMark.length; oi++) oldMark[oi].removeAttribute('data-ap-next');
+      it.setAttribute('data-ap-next', '1');
       var ir = it.getBoundingClientRect();
       if (ir.width > 0 && ir.height > 0) {
-        return { x: ir.left + ir.width / 2, y: ir.top + ir.height / 2, info: itTxt.slice(0, 36) };
+        return { x: ir.left + ir.width / 2, y: ir.top + ir.height / 2, info: itTxt.slice(0, 36),
+                 sel: '[data-ap-next="1"]' };
       }
     }
     return null;
@@ -375,6 +430,11 @@ SPEED_JS = "null"
 QUIZ_JS = "null"
 ALERT_JS = "null"
 
+# 课程目录/任务列表的判据：目录页是 .studentCard/.activity__wrap（实测 140 条），
+# PPT 播放页是 .pptThumbsSwiper。driver 靠它区分「真课程页」和「门户/登录页」。
+CATALOG_JS = ("document.querySelectorAll('.activity__wrap,.studentCard,"
+              "[class*=\"activity-item\"],.pptThumbsSwiper').length")
+
 
 class YuketangAdapter(Adapter):
     name = NAME
@@ -386,6 +446,7 @@ class YuketangAdapter(Adapter):
     rate = RATE
     needs_iframe = NEEDS_IFRAME
     inject_file = INJECT_FILE
+    doc_first = True
     doc_step_sec = DOC_STEP_SEC
     quiz_re = QUIZ_RE_PATTERN
     reading_re = READING_RE_PATTERN
@@ -400,6 +461,7 @@ class YuketangAdapter(Adapter):
     CLICK_VIDEO_JS = CLICK_VIDEO_JS
     CLICK_FIRST_SECTION_JS = CLICK_FIRST_SECTION_JS
     SCROLL_PDF_JS = SCROLL_PDF_JS
+    CATALOG_JS = CATALOG_JS
     PROMPT_JS = PROMPT_JS
     RESUME_JS = RESUME_JS
     SPEED_JS = SPEED_JS
