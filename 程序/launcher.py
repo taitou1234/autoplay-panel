@@ -126,8 +126,10 @@ def _restart_self(reason, args):
     os.environ[RESTART_FLAG] = "1"
     if os.name == "nt":
         import subprocess
+        # 热重载时也别弹黑框：DETACHED_PROCESS 会让 Windows 给 python.exe 新开一个
+        # 可见 cmd 窗口（2026-12-11 用户反馈“弹一堆命令提示符”）。用 CREATE_NO_WINDOW。
         subprocess.Popen([sys.executable, path] + args, cwd=PROG_DIR,
-                         creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+                         creationflags=0x08000000)  # CREATE_NO_WINDOW
         os._exit(0)
     os.execv(sys.executable, [sys.executable, path] + args)
 

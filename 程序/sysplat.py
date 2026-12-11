@@ -1426,7 +1426,12 @@ def popen_detached(args, cwd=None, log_path=None, env_extra=None):
     kw = {"cwd": cwd, "stdout": logf, "stderr": logf,
           "stdin": subprocess.DEVNULL, "env": env}
     if IS_WIN:
-        kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+        # 必须用 CREATE_NO_WINDOW（0x08000000），不能用 DETACHED_PROCESS。
+        # DETACHED 会让子进程“没有控制台”，而 python.exe 是控制台程序，Windows
+        # 会为它**新分配一个可见 cmd 窗口** —— 用户看到的就是“一启动弹一堆黑框”
+        # （每起一次 driver / serve / 热重载都弹一个）。CREATE_NO_WINDOW 是
+        # 无窗口运行，进程照样脱离父进程存活。
+        kw["creationflags"] = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
     else:
         kw["start_new_session"] = True
     try:

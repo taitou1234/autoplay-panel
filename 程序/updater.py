@@ -1521,7 +1521,9 @@ def generate_upgrade_script(stage_root, install_root, current_pid, current_versi
 def _spawn_detached(cmd):
     kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if sysplat.IS_WIN:
-        flags = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        # 升级后重启同样不许弹黑框：DETACHED_PROCESS 会让 Windows 给控制台程序
+        # 新分配可见窗口，用 CREATE_NO_WINDOW（2026-12-11 修）。
+        flags = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
         kw["creationflags"] = flags
     else:
         kw["start_new_session"] = True

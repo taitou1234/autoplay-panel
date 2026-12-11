@@ -32,17 +32,24 @@ def to_trash(p):
     print("  旧目录已改名留档:", bak)
 
 
-if os.path.isdir(DEST):
-    to_trash(DEST)
-os.makedirs(DEST)
-
 TARGET = "win"
 if "--mac" in sys.argv or "--platform=mac" in sys.argv:
-    TARGET = "mac"
+    # 2026-12-11 用户定：微信分发包**只出 Windows 版**。
+    # macOS 走根目录 build_mac.command 出 .app/.dmg，不要再打微信包。
+    raise SystemExit("微信分发包只出 Windows 版（2026-12-11 定）。\n"
+                     "macOS 请用根目录的 build_mac.command 出 .app / .dmg。")
 elif "--platform" in sys.argv:
     _i = sys.argv.index("--platform")
     if _i + 1 < len(sys.argv) and sys.argv[_i + 1].lower() in ("win", "mac"):
         TARGET = sys.argv[_i + 1].lower()
+    if TARGET == "mac":
+        raise SystemExit("微信分发包只出 Windows 版（2026-12-11 定）。\n"
+                         "macOS 请用根目录的 build_mac.command 出 .app / .dmg。")
+
+# 参数校验通过后再动 dist 目录：先删后校验的话，一次误传 --mac 就会把现成目录挪走。
+if os.path.isdir(DEST):
+    to_trash(DEST)
+os.makedirs(DEST)
 
 # ---------- 1. 复制白名单文件 ----------
 # 这份清单必须和 程序/ 里真实用到的模块对齐：driver.py 顶层 import netnotify，

@@ -137,7 +137,7 @@ python3 scripts/release.py --clean   # dist 里非当前版本的产物移进废
 | 2 | `python3 scripts/run_release_tests.py` | **全绿才许往下走** |
 | 3 | `python3 bump.py patch/minor "说明"` | 版本号三处 + CHANGELOG + tag 同步 |
 | 4 | `python3 scripts/release.py --win` | 产物名含当前版本，zip 完整性 OK |
-| 5 | 在 Windows 上解压双击一次 | 能起看板、能看到当前版本号 |
+| 5 | 把微信 zip 解压到**一台 Windows** 上双击 | 不弹黑框、能起看板、版本号是当前版 |
 | 6 | `python3 scripts/release.py --mac`（可选，见 6.4） | dmg 名含当前版本 |
 | 7 | `git push origin main && git push origin vX.Y.Z` | **推送前必须问用户**（红线 6） |
 | 8 | `python3 scripts/check_sync.py` | 本地/云端 tag 一致 |
@@ -153,17 +153,19 @@ python3 scripts/release.py --clean   # dist 里非当前版本的产物移进废
    - 打包白名单漏文件 → `build_pack.py` 末尾有齐全性自检，但它只查“文件在不在”，不查“import 能不能跑”；
    - 缺免安装 Python → 包内必须有 `程序/python/python.exe`（35 个文件）。
 3. **Win 包没过冒烟，不许发 Release**。宁可只推代码不发版，也不要发一个双击没反应的包。
+4. **本机（Mac）不装、不跑 Windows 版**。验 Win 只能：发给一台 Windows 电脑双击，或下载 GitHub Actions 的 `autoplay-win-x64` artifact 在 Windows 上验。**不要**拿 Mac 本地复制的目录当 Win 包验收。
 
-若本机没有 Windows 可测：以 GitHub Actions 的 `build-windows`（windows-latest）产出为准，下载它的 artifact 在 Windows 上验，**不要**拿 Mac 本地复制的目录当 Win 包验收。
+### 6.4 两个渠道、只有一种微信包
 
-### 6.4 两个渠道、两个文件名（版本号必须同源）
+**微信包里只有 Windows 版**（2026-12-11 定）。Mac 本机不装 Windows 版，也不用 Windows 包自测；Win 只存在于 `dist/` 的微信包里，给同学用的。
 
 | 渠道 | 产物 | 谁生成 |
 | --- | --- | --- |
-| 微信直发（免安装） | `dist/挂机助手-vX.Y.Z-微信版.zip` | 本地 `release.py --win` |
+| 微信直发（**仅 Windows**） | `dist/挂机助手-vX.Y.Z-微信版.zip` | 本地 `release.py --win` |
 | GitHub Release | `AutoPlay-vX.Y.Z-win-x64.zip` / `AutoPlay-vX.Y.Z-mac-arm64.dmg` | tag 触发 `.github/workflows/release.yml` |
 
-两个名字不同是历史原因（微信里中文名更直观，Release 里英文名更稳），但**版本号都必须来自根目录 `VERSION`**。手工改名不算发版。
+- `build_pack.py` 现在**拒绝** `--mac`：微信包不出 Mac 版，Mac 走 `build_mac.command` 出 `.app/.dmg`（本机自用 / Release 用）。
+- 两个名字不同是历史原因（微信里中文名直观，Release 里英文名稳），但**版本号都来自根目录 `VERSION`**。手工改名不算发版。
 
 ### 6.5 dist 只留当前版本
 
