@@ -174,13 +174,31 @@ SCROLL_PDF_JS = r"""(function(){
 
 PROGRESS_JS = r"""(function(){
   try {
+    var u = (location.href || '').toLowerCase();
+    if (/studentlog|studycontent/.test(u) && !document.querySelector('.pptThumbsSwiper')) return null;
     var st = window.__YKT_PPT_STATE || {};
     var slides = document.querySelectorAll('.pptThumbsSwiper .swiper-slide');
     var total = slides.length || st.total || 0;
     var unread = slides.length ? document.querySelectorAll('.pptThumbsSwiper .swiper-slide .flag.noRead').length : (st.unread || 0);
     var doneCnt = total > 0 ? Math.max(0, total - unread) : 0;
     var pct = total > 0 ? Math.round((doneCnt / total) * 100) : 0;
-    var curSec = st.title || (document.title || '').slice(0, 26);
+    var curSec = st.title || '';
+    if (!curSec) {
+      var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title', 'h1', 'h2'];
+      for (var i = 0; i < sels.length; i++) {
+        var el = document.querySelector(sels[i]);
+        var t = el ? (el.textContent || '').trim().replace(/\s+/g, ' ') : '';
+        if (t && t.length >= 2 && t !== '雨课堂') { curSec = t.slice(0, 36); break; }
+      }
+      if (!curSec) {
+        var bm = ((document.body && document.body.innerText) || '').match(/返回\s+([^\n]+?)\s+发布时间/);
+        if (bm && bm[1]) curSec = bm[1].trim().slice(0, 36);
+      }
+    }
+    if (!curSec) {
+      var um = u.match(/studentcards\/\d+\/\d+\/(\d+)/);
+      curSec = um ? ('雨课堂课件-' + um[1]) : (document.title || '雨课堂课件').slice(0, 26);
+    }
     return JSON.stringify({
       chapters_total: 1,
       current_chapter: 1,
@@ -198,6 +216,9 @@ PROGRESS_JS = r"""(function(){
 
 MEMORY_JS = r"""(function(){
   try {
+    var u = (location.href || '').toLowerCase();
+    // 课程目录页（studentLog）不做单节完成判定，交给 CLICK_FIRST_SECTION_JS 自动点进下一章
+    if (/studentlog|studycontent/.test(u) && !document.querySelector('.pptThumbsSwiper')) return null;
     var st = window.__YKT_PPT_STATE || {};
     var slides = document.querySelectorAll('.pptThumbsSwiper .swiper-slide');
     var unread = slides.length ? document.querySelectorAll('.pptThumbsSwiper .swiper-slide .flag.noRead').length : null;
@@ -205,7 +226,23 @@ MEMORY_JS = r"""(function(){
     var m = txt.match(/学习进度：\s*(\d+)\s*\/\s*(\d+)/);
     var doneByText = !!(m && parseInt(m[1], 10) >= parseInt(m[2], 10) && parseInt(m[2], 10) > 0);
     var done = Boolean(st.done) || (slides.length > 0 && unread === 0) || doneByText;
-    var cur = st.title || (document.title || '').slice(0, 26);
+    var cur = st.title || '';
+    if (!cur) {
+      var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title', 'h1', 'h2'];
+      for (var i = 0; i < sels.length; i++) {
+        var el = document.querySelector(sels[i]);
+        var t = el ? (el.textContent || '').trim().replace(/\s+/g, ' ') : '';
+        if (t && t.length >= 2 && t !== '雨课堂') { cur = t.slice(0, 36); break; }
+      }
+      if (!cur) {
+        var bm = txt.match(/返回\s+([^\n]+?)\s+发布时间/);
+        if (bm && bm[1]) cur = bm[1].trim().slice(0, 36);
+      }
+    }
+    if (!cur) {
+      var um = u.match(/studentcards\/\d+\/\d+\/(\d+)/);
+      cur = um ? ('雨课堂课件-' + um[1]) : (document.title || '雨课堂课件').slice(0, 26);
+    }
     var secs = cur ? [{ n: cur, done: done }] : [];
     return JSON.stringify({ current: cur, current_done: done, sections: secs, ts: Date.now() });
   } catch (e) {
@@ -215,32 +252,109 @@ MEMORY_JS = r"""(function(){
 
 _QUIZ_WORDS_JS = json.dumps(QUIZ_RE_PATTERN, ensure_ascii=False)
 
-NEXT_JS = (
-    "(function(){"
-    "var skipRe=new RegExp(" + _QUIZ_WORDS_JS + ");"
-    "var btns=[].slice.call(document.querySelectorAll('a,button,[role=\"button\"],[class*=\"next\"]'));"
-    "for(var i=0;i<btns.length;i++){"
-    "  var b=btns[i];"
-    "  var t=(b.innerText||b.getAttribute('title')||'').trim();"
-    "  if(!t||t.length>24) continue;"
-    "  if(/下一节|下一个|下一章|下一讲|next/i.test(t)&&!/下一页/.test(t)){"
-    "    var r=b.getBoundingClientRect();"
-    "    if(r.width>0&&r.height>0) return {x:r.left+r.width/2,y:r.top+r.height/2,info:t};"
-    "  }"
-    "}"
-    "var items=[].slice.call(document.querySelectorAll('.activity__wrap,[class*=\"leaf\"],[class*=\"lesson\"],[class*=\"section\"]'));"
-    "for(var j=0;j<items.length;j++){"
-    "  var it=items[j];"
-    "  var itTxt=(it.innerText||'').trim().replace(/\\s+/g,' ');"
-    "  if(!itTxt||itTxt.length>80||skipRe.test(itTxt)) continue;"
-    "  if(/学习进度/.test(itTxt)&&!/(\\d+)\\/\\1/.test(itTxt)){"
-    "    var ir=it.getBoundingClientRect();"
-    "    if(ir.width>0&&ir.height>0) return {x:ir.left+ir.width/2,y:ir.top+ir.height/2,info:itTxt.slice(0,30)};"
-    "  }"
-    "}"
-    "return null;"
-    "})()"
-)
+NEXT_JS = r"""(function(){
+  try {
+    var href = location.href || '';
+    var low = href.toLowerCase();
+    var skipNames = Array.isArray(window.__cxSkipNames) ? window.__cxSkipNames : [];
+    var doneKey = '__ykt_done_titles_v1';
+    function getDoneSet() {
+      try {
+        var arr = JSON.parse(sessionStorage.getItem(doneKey) || '[]');
+        return Array.isArray(arr) ? arr : [];
+      } catch (e) { return []; }
+    }
+    function markDone(val) {
+      var s = String(val || '').trim();
+      if (!s || s === '雨课堂') return;
+      try {
+        var arr = getDoneSet();
+        if (arr.indexOf(s) < 0) {
+          arr.push(s);
+          if (arr.length > 80) arr = arr.slice(-80);
+          sessionStorage.setItem(doneKey, JSON.stringify(arr));
+        }
+      } catch (e) {}
+    }
+    function getCurTitle() {
+      var st = window.__YKT_PPT_STATE || {};
+      if (st.title && st.title !== '雨课堂') return st.title;
+      var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title', 'h1', 'h2'];
+      for (var i = 0; i < sels.length; i++) {
+        var el = document.querySelector(sels[i]);
+        var t = el ? (el.textContent || '').trim().replace(/\s+/g, ' ') : '';
+        if (t && t.length >= 2 && t !== '雨课堂') return t.slice(0, 36);
+      }
+      var bm = ((document.body && document.body.innerText) || '').match(/返回\s+([^\n]+?)\s+发布时间/);
+      if (bm && bm[1]) return bm[1].trim().slice(0, 36);
+      return '';
+    }
+
+    // 1) 先找显式的「下一节/下一章/下一讲」按钮（兼容视频课件或 LMS 视图）
+    var btns = [].slice.call(document.querySelectorAll('a,button,[role="button"],[class*="next"]'));
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      var t = (b.innerText || b.getAttribute('title') || '').trim();
+      if (!t || t.length > 24) continue;
+      if (/下一节|下一个|下一章|下一讲|next/i.test(t) && !/下一页/.test(t)) {
+        var r = b.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) return { x: r.left + r.width / 2, y: r.top + r.height / 2, info: t };
+      }
+    }
+
+    // 2) 如果当前在单 PPT 课件播放页（studentCards/.../ppt），页面本身没有下一章目录：
+    //    记下当前已刷完课件名后，点「返回」或跳回课程目录页 studentLog/{classroom_id}
+    var cardM = href.match(/\/v2\/web\/studentCards\/(\d+)/i);
+    if (cardM || document.querySelector('.pptThumbsSwiper')) {
+      markDone(getCurTitle());
+      var backCands = [].slice.call(document.querySelectorAll('a,button,span,div,[class*="back"],[class*="return"]'));
+      for (var bi = 0; bi < backCands.length; bi++) {
+        var bk = backCands[bi];
+        var bt = (bk.innerText || bk.getAttribute('title') || '').trim();
+        if (bt === '返回' || bt === '< 返回' || bt === '返回课程' || bt === '返回列表') {
+          var br = bk.getBoundingClientRect();
+          if (br.width > 0 && br.height > 0 && br.top < 160 && br.left < 320) {
+            return { x: br.left + br.width / 2, y: br.top + br.height / 2, info: '返回课程目录' };
+          }
+        }
+      }
+      if (cardM && cardM[1]) {
+        location.href = location.origin + '/v2/web/studentLog/' + cardM[1];
+        return null;
+      }
+    }
+
+    // 3) 在课程目录页（studentLog / lms）里挑选下一个未完成的课件条目
+    var doneSet = getDoneSet().concat(skipNames);
+    function isSkipped(txt) {
+      for (var si = 0; si < doneSet.length; si++) {
+        var k = String(doneSet[si] || '').trim();
+        if (k && k.length >= 2 && k !== '雨课堂' && txt.indexOf(k) >= 0) return true;
+      }
+      return false;
+    }
+    var items = [].slice.call(document.querySelectorAll('.activity__wrap,[class*="activity-item"],[class*="leaf"],[class*="lesson"],[class*="section"]'));
+    for (var j = 0; j < items.length; j++) {
+      var it = items[j];
+      var itTxt = (it.innerText || '').trim().replace(/\s+/g, ' ');
+      if (!itTxt || itTxt.length > 260) continue;
+      if (/去作答|未提交|已提交|已截止|交卷|在线考试|随堂测验|问卷/.test(itTxt)) continue;
+      var pm = itTxt.match(/学习进度[：:]\s*(\d+)\s*\/\s*(\d+)/) || itTxt.match(/(\d+)\s*\/\s*(\d+)\s*页/);
+      if (!pm) continue;
+      var dCnt = parseInt(pm[1], 10), tCnt = parseInt(pm[2], 10);
+      if (!(tCnt > 0 && dCnt < tCnt)) continue;
+      if (isSkipped(itTxt)) continue;
+      try { it.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) {}
+      var ir = it.getBoundingClientRect();
+      if (ir.width > 0 && ir.height > 0) {
+        return { x: ir.left + ir.width / 2, y: ir.top + ir.height / 2, info: itTxt.slice(0, 36) };
+      }
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+})()"""
 
 CLICK_FIRST_SECTION_JS = NEXT_JS
 

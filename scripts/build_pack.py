@@ -73,7 +73,7 @@ PROG_FILES = [
     "exit.py", "netnotify.py", "version.py", "cleanup.py", "browser_lease.py", "updater.py",
     "feedback.py", "tray.py",
     # 注入脚本与前端（样式和业务脚本拆在 程序/ui/，需一并打包）
-    "inject.js", "inject_chx.js", "index.html",
+    "inject.js", "inject_chx.js", "inject_ykt.js", "index.html",
     # 答题助手（serve.py 里 _quiz_js() 读它）+ 讨论自动回复（discuss.py 读两份）
     "quiz_core.js", "discuss.py", "discuss_core.js", "discuss_ds.js",
     # 成绩解析 / 按课算差额（serve 的 /discuss/grades 和 discuss.py 的
@@ -81,7 +81,7 @@ PROG_FILES = [
     "grades.py", "grades_stat.py",
     # 作业板块：serve 的 /hw/list、/hw/refresh、/hw/deadlines 全部 `import hw`。
     # 漏了不会启动崩（延迟导入），但点开「作业」板块直接 500，最难发现的那种坏包
-    "hw.py",
+    "hw.py", "yuketang_sync.py",
     # 课程总览（2026-11-15）：serve 的 /academic/* 三个模块全是延迟导入。
     # 漏了启动不报错，一点「课程总览」/「导入邮件」就 500 —— 和 hw.py 同一种坏法
     "academic.py", "mailparse.py", "platform_info.py",
@@ -99,7 +99,7 @@ PROG_DIRS = ["platforms", "fonts", "ui", "assets"]
 # 打包后必须存在的文件，少一个就中止
 REQUIRED = PROG_FILES + [
     "platforms/__init__.py", "platforms/base.py",
-    "platforms/uooc.py", "platforms/chaoxing.py",
+    "platforms/uooc.py", "platforms/chaoxing.py", "platforms/yuketang.py",
     "ui/app.css", "ui/debug_overlay.js", "ui/core.js",
     "ui/quiz.js", "ui/discuss.js", "ui/grades.js",
     "ui/hw.js", "ui/overview.js", "ui/boot.js",
