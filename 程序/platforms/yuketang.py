@@ -98,10 +98,22 @@ SCROLL_PDF_JS = r"""(function(){
     if (slides.length > 0) {
       // total 为 0 的 state 是兜底分支留下的毒化状态（页面当时还没渲染出缩略图），
       // 缩略图已经回来就必须重建，否则 cur/unread 会一直按 0 算。
-      if (!window.__YKT_PPT_STATE || window.__YKT_PPT_STATE.url !== hrefNow
-          || !(window.__YKT_PPT_STATE.total > 0)) {
+      var _prev = window.__YKT_PPT_STATE;
+      var _urlChanged = !_prev || _prev.url !== hrefNow;
+      if (_urlChanged || !(_prev.total > 0)) {
         window.__YKT_PPT_STATE = { cur: 1, total: slides.length, unread: slides.length, done: false, title: getPptTitle(), url: hrefNow };
         window.__YKT_SKIP_PAGES = {};
+        // 换课件必须把「上一份课件的点击记忆」全部清掉：雨课堂是 SPA，点目录切课件
+        // 不重建页面，这些变量会跨课件残留。残留后新课件同序号的那一页会被
+        // __YKT_LAST_PICK 直接判成「点过没消」丢进跳过表，一轮都没点就标完成
+        // （2026-12-11 夹具 S2 复现：课件 B 的第 4 页从未点击，直接 done-with-quiz）。
+        // 只在 url 真的变了才清：同一份课件内因 total 毒化重建时若也清，
+        // 「点过仍不消」的判定会被重置，同一页会被无限重点。
+        if (_urlChanged) {
+          window.__YKT_LAST_PICK = -1;
+          window.__YKT_LAST_TRY = 0;
+          window.__YKT_NO_THUMB_N = 0;
+        }
       }
       var total = slides.length;
       var unreadList = [];
@@ -145,7 +157,14 @@ SCROLL_PDF_JS = r"""(function(){
         cur: pick + 1,
         total: total,
         unread: unreadAfter,
-        done: unreadAfter === 0,
+        // 不能凭「刚点过一页」就把 done 置真。点击会被遮挡/懒加载吞掉，未读角标
+        // 根本没消，但这里乐观减 1 后 done 直接为 true，而 MEMORY_JS 又让
+        // Boolean(st.done) 一票通过 → 平台仍显示 X/Y，驱动却认定这一节刷完了
+        // （2026-12-11 夹具 S1：单页课件点击是空操作，仍返回 done=true）。
+        // 完成只认 MEMORY_JS 里的真实 DOM（slides.length>0 && unread===0）或页面
+        // 自己写的「学习进度：X/Y」；点击无效那种确实点不掉的，由下面跳过表 +
+        // done-with-quiz 分支收口。
+        done: false,
         title: getPptTitle(),
         url: hrefNow
       };
@@ -159,9 +178,21 @@ SCROLL_PDF_JS = r"""(function(){
       var list = [].slice.call(document.querySelectorAll(sels[s]));
       if (list.length > 0) { items = list; break; }
     }
-    if (!window.__YKT_PPT_STATE || window.__YKT_PPT_STATE.url !== hrefNow) {
+    // 兜底分支也要处理「主分支留下的 total>0 毒化态」：若上一轮主分支建过
+    // total>0，这一轮缩略图消失（切了课件/页面重渲染），只判 url 相同就不重建，
+    // __YKT_PPT_IDX 会接着旧值跑，表现成「从头再点一遍」。条件与主分支对齐。
+    // 注意：items 为空时 state.total 必然是 0，下一轮还会走进来重建 —— 这条路径
+    // 上绝不能清 __YKT_NO_THUMB_N，否则「连续 3 次才判 no-thumbs」永远数不到 3。
+    var _prev2 = window.__YKT_PPT_STATE;
+    var _urlChanged2 = !_prev2 || _prev2.url !== hrefNow;
+    if (_urlChanged2 || !(_prev2.total > 0)) {
       window.__YKT_PPT_STATE = { cur: 0, total: items.length, unread: items.length, done: false, title: getPptTitle(), url: hrefNow };
       window.__YKT_PPT_IDX = 0;
+      if (_urlChanged2) {
+        window.__YKT_LAST_PICK = -1;
+        window.__YKT_LAST_TRY = 0;
+        window.__YKT_NO_THUMB_N = 0;
+      }
       if (!window.__YKT_SKIP_PAGES || typeof window.__YKT_SKIP_PAGES !== 'object') {
         window.__YKT_SKIP_PAGES = {};
       }
@@ -314,13 +345,22 @@ NEXT_JS = r"""(function(){
 
     // 1) 先找显式的「下一节/下一章/下一讲」按钮（兼容视频课件或 LMS 视图）
     var btns = [].slice.call(document.querySelectorAll('a,button,[role="button"],[class*="next"]'));
+    var oldNextMarks = document.querySelectorAll('[data-ap-next]');
+    for (var nm = 0; nm < oldNextMarks.length; nm++) oldNextMarks[nm].removeAttribute('data-ap-next');
     for (var i = 0; i < btns.length; i++) {
       var b = btns[i];
       var t = (b.innerText || b.getAttribute('title') || '').trim();
       if (!t || t.length > 24) continue;
-      if (/下一节|下一个|下一章|下一讲|next/i.test(t) && !/下一页/.test(t)) {
-        var r = b.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) return { x: r.left + r.width / 2, y: r.top + r.height / 2, info: t };
+      // 只认明确的中文「下一节/下一讲/下一章/下一个」。原来把英文 next 也算进正则，
+      // 目录/列表页底部的分页按钮（文本就是 "Next"）会被当成下一节返回坐标，
+      // 驱动照着点下去就翻到列表第 2 页（2026-12-11 夹具 S4 复现）。
+      if (!/下一节|下一讲|下一章|下一个/.test(t) || /下一页/.test(t)) continue;
+      var r = b.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        // 视口外坐标交给驱动的真实鼠标事件会打空，必须带 sel 让它改走页内派发
+        b.setAttribute('data-ap-next', '1');
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, info: t,
+                 sel: '[data-ap-next="1"]' };
       }
     }
 
@@ -362,7 +402,16 @@ NEXT_JS = r"""(function(){
     function isSkipped(txt) {
       for (var si = 0; si < doneSet.length; si++) {
         var k = String(doneSet[si] || '').trim();
-        if (k && k.length >= 2 && k !== '雨课堂' && txt.indexOf(k) >= 0) return true;
+        if (!k || k.length < 2 || k === '雨课堂') continue;
+        // 必须从条目开头精确匹配。以前是 indexOf(k) >= 0 的纯子串匹配，
+        // 「第十三章 生物膜法」会把同课程的「第十三章 生物膜法（2）」一起跳掉，
+        // 一个被记成失败的课件会连累同名的那份永久不刷（2026-12-11 夹具 S3；
+        // 这门课本就有这两份同名课件）。
+        if (txt.indexOf(k) !== 0) continue;
+        // 后缀是空格/数字（条目格式「标题 1/10 学习进度」）= 同一份课件；
+        // 后缀是「（2）」这类括号 = 另一个课件，不能跳。
+        var rest = txt.slice(k.length);
+        if (!rest || /^[\s\u3000]/.test(rest) || /^\d/.test(rest)) return true;
       }
       return false;
     }

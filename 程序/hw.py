@@ -298,6 +298,13 @@ def sync(port=None, ids=None):
     if ykt_res.get("ok"):
         st["courses_all"] += int(ykt_res.get("courses_all") or 0)
         st["courses_ok"] += int(ykt_res.get("courses_ok") or 0)
+        # 先把「这次确实读到学习日志的课」全部登记进来，再往里塞具体待办。
+        # 只按「有 todo 的行」登记的话，某门课全交完、这次 0 条待办时，
+        # 它的 cids 不在集合里，下面 gone 的判定就会跳掉它，旧待办永久残留。
+        for _c in ykt_res.get("course_ids") or []:
+            _c = str(_c or "").strip()
+            if _c:
+                ykt_done.add(_c)
         for r in ykt_res.get("items") or []:
             cid = str(r.get("course_id") or "").strip()
             name = (r.get("name") or "").strip()

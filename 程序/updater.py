@@ -1317,6 +1317,13 @@ def generate_upgrade_script(stage_root, install_root, current_pid, current_versi
         ps_code = "\n".join([
             "$ErrorActionPreference = 'Stop'",
             "Add-Type -AssemblyName Microsoft.VisualBasic",
+            # 关键：先把工作目录挪走。launcher/serve 的 CWD 就是安装目录下的 程序\，
+            # 本脚本由它拉起、继承同一个 CWD，而第 3 步要 DeleteDirectory(程序\)
+            # —— Windows 不允许删除或移动任何进程的当前目录，必然失败；配合
+            # $ErrorActionPreference='Stop' 直接中止脚本，重启块永远跑不到，
+            # 用户看到的就是「点了更新、面板消失、没有再起来、版本还是旧的」。
+            "$safeCwd = if ($env:TEMP) { $env:TEMP } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { 'C:\\' }",
+            "Set-Location -Path $safeCwd",
             "$oldPid = %d" % int(current_pid or 0),
             "$stageRoot = %s" % _ps_q(os.path.abspath(stage_root)),
             "$installRoot = %s" % _ps_q(os.path.abspath(install_root)),
@@ -1386,6 +1393,9 @@ def generate_upgrade_script(stage_root, install_root, current_pid, current_versi
         bat_code = (
             "@echo off\r\n"
             "chcp 65001 >nul\r\n"
+            # cmd 同样继承父进程的 CWD（= 程序\），先在批处理层就切走，
+            # 给下面那个 powershell 留一道双保险（ps1 里也 Set-Location 了）。
+            "if defined TEMP cd /d \"%%TEMP%%\"\r\n"
             "powershell -NoProfile -ExecutionPolicy Bypass -File \"%s\"\r\n" % ps_path
         )
         with open(bat_path, "w", encoding="utf-8", newline="\r\n") as fh:

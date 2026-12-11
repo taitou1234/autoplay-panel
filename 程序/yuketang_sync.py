@@ -141,7 +141,13 @@ def classify_activity(act, now_ts=None):
     due_sec = _to_epoch_sec(due_raw)
     expired = bool(due_sec and due_sec < now_sec)
 
-    if score != "" or "已批改" in raw_st or "已评分" in raw_st:
+    # 「有 score 字段」不等于「已批改」：雨课堂对没交的作业也常常返回 score=0，
+    # 以前 score != "" 就判已批改，待办列表会把没交的作业显示成"已完成"。
+    # 现在只有非零分数（或页面明说已批改）才算评过；0 分且没有提交标记 →
+    # 按未提交处理（宁可多提醒一次，也不能让人以为交了）。
+    score_txt = str(score or "").strip()
+    score_has_value = score_txt not in ("", "0", "0.0", "0.00", "0.000")
+    if "已批改" in raw_st or "已评分" in raw_st or score_has_value:
         status = "已批改"
     elif done_flag or "已提交" in raw_st or "已完成" in raw_st or st_code in (2, 3, "done", "submitted"):
         status = "已提交"
@@ -160,11 +166,35 @@ def classify_activity(act, now_ts=None):
     }
 
 
+def _safe_int(v, default=0):
+    """接口字段可能是数字、"12"、"12.0"、null 或奇葩字符串，转不动就回默认值。
+
+    以前直接用 int(act.get("count") or 0)：某门课返回 count="6页" 时整个
+    build_progress_items 抛 ValueError，一条脏数据把所有课程的进度面板一起打空。
+    """
+    if v is None or v == "" or v is False:
+        return default
+    try:
+        return int(float(str(v).strip()))
+    except (TypeError, ValueError):
+        return default
+
+
 def _course_id_name(c):
     if not isinstance(c, dict):
         return "", ""
     cid = str(c.get("classroom_id") or c.get("course_id") or c.get("id") or "").strip()
-    name = str((c.get("course") or {}).get("name") or c.get("course_name") or c.get("name") or "").strip()
+    # course 多数时候是 {"name": ...}，但个别学校返回的是字符串或 null；
+    # 直接 (c.get("course") or {}).get("name") 在字符串上会 AttributeError，
+    # 同样会一条脏数据打空整个课程列表。
+    cobj = c.get("course")
+    name = ""
+    if isinstance(cobj, dict):
+        name = str(cobj.get("name") or "").strip()
+    elif isinstance(cobj, str):
+        name = cobj.strip()
+    if not name:
+        name = str(c.get("course_name") or c.get("name") or "").strip()
     return cid, name or ("雨课堂课程 %s" % cid if cid else "")
 
 
@@ -239,7 +269,7 @@ def build_grade_rows(courses, grade_payloads=None, activities_by_cid=None):
                     "weight_v": weight,
                     "score": "%.2f" % score,
                     "score_v": round(score, 2),
-                    "done": int(it.get("done") or 0),
+                    "done": _safe_int(it.get("done"), 0),
                     "weighted": "%.2f" % weighted,
                     "weighted_v": round(weighted, 2),
                 })
@@ -471,7 +501,13 @@ def _collect_from_browser(port=9222, with_grades=False):
 
 
 def sync_todos(port=9222):
-    """抓取雨课堂所有课程的作业/考试待办与截止时间。"""
+    """抓取雨课堂所有课程的作业/考试待办与截止时间。
+
+    course_ids = 这次**成功读到学习日志**的课程号。调用方（hw.sync）必须用它
+    判断「这门的待办是被抓过了」—— 以前只按有 todo 的行来判断，于是某门课
+    所有作业都交完、这次一条待办都没返回时，cids 不在白名单里，上一次自动抓
+    进来的旧待办就永远留着了（显示"还没交"，点进去发现早交了）。
+    """
     raw = _collect_from_browser(port=port, with_grades=False)
     items = extract_todos(raw["courses"], raw["activities"])
     return {
@@ -479,6 +515,7 @@ def sync_todos(port=9222):
         "courses_ok": raw["courses_ok"],
         "courses_all": raw["courses_all"],
         "items": items,
+        "course_ids": [str(k) for k in (raw.get("activities") or {}).keys()],
         "errors": raw["errors"],
     }
 
@@ -523,8 +560,8 @@ def build_progress_items(courses, activities_by_cid):
             if atype == 2:
                 ppt_total += 1
                 view = act.get("view") if isinstance(act.get("view"), dict) else {}
-                cnt = int(act.get("count") or 0)
-                depth = int(view.get("depth") or 0)
+                cnt = _safe_int(act.get("count"), 0)
+                depth = _safe_int(view.get("depth"), 0)
                 done = bool(view.get("done") or act.get("is_finished") or (cnt > 0 and depth >= cnt))
                 if done:
                     ppt_done += 1

@@ -1886,13 +1886,9 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{animation
   .focus,.focus.hero{padding:14px 16px;margin:10px 0 10px}
 }
 
-@media (max-width:1020px){
-  .main{padding:0 15px 14px}
-  .ndlg.as-page{padding:12px 14px}
-}
-@media (max-width:760px){
-  .ndlg.as-page{padding:10px 12px}
-}
+/* 这里原来有两条按屏宽分叉的媒体查询，只缩内边距。项目是纯电脑端骨架
+   （.app 有 min-width，窗口更窄就横向滚动），按屏宽分叉早已禁用；那两条在窄窗口
+   触发时反而会把已经横向滚动的布局再收一次边距。自适应一律走下面的 @container。 */
 
 @container main (max-width:960px){
   .focus.hero.has-help{grid-template-columns:minmax(0,1fr) auto}
