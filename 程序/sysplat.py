@@ -796,8 +796,12 @@ _SEED_SKIP_FILES = {
 }
 
 _SEED_MARK = ".seeded-from-user"
-# 同步日常浏览器登录态时只增量同步这几个刷课相关域名，绝不碰其他站点
-_SYNC_COOKIE_DOMAINS = ("uooc.net.cn", "chaoxing.com", "xuexitong.com", "edu.cn")
+# 同步日常浏览器登录态时只增量同步这几个刷课相关域名，绝不碰其他站点。
+# 雨课堂（2026-12-11 补）：用户在日常 Edge 里登录了雨课堂，但刷课用的是另一个
+# 独立 profile，不带上它的 Cookie 就永远是未登录页 —— 表现成「我都登录了，
+# 看板却说没登录」。
+_SYNC_COOKIE_DOMAINS = ("uooc.net.cn", "chaoxing.com", "xuexitong.com", "edu.cn",
+                        "yuketang.cn", "yuketang.com")
 
 
 def _profile_in_use(profile):
@@ -935,7 +939,7 @@ def _host_matches_platform(host_key):
 
 
 def sync_platform_cookies_from_user(profile=None, exe=None, src_profile=None):
-    """把日常浏览器里较新的优课/学习通 Cookie 增量同步到刷课专用目录。
+    """把日常浏览器里较新的优课/学习通/雨课堂 Cookie 增量同步到刷课专用目录。
 
     解决痛点：seed_profile_from_user 只在首次建目录时拷过一次，之后用户在日常
     浏览器新登录的账号永远不会同步过来。
