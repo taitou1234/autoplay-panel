@@ -313,6 +313,23 @@ def _humanize_net_err(err):
     return s[:120]
 
 
+_TAG_HREF_RE = re.compile(r"/releases/tag/([^\"'?#\s<>]+)")
+
+
+def _highest_release_tag(html):
+    """从 releases 列表页 HTML 里挑出版本号最高的 tag（不看发布时间）。
+
+    GitHub 的 /releases/latest 是按**发布时间**跳转的，不是按版本号：两个 tag
+    推得近时会指到更低的版本（2026-12-11 现场，v1.33.0 的 Release 比 v1.33.1
+    晚建了 4 分钟）。API 通道已经改成拉列表取最大，网页兜底通道必须一致，
+    否则一旦 API 限流（60 次/小时）就会退回旧 bug，永远提示旧版。
+    """
+    import urllib.parse
+    tags = {urllib.parse.unquote(t) for t in _TAG_HREF_RE.findall(html or "")}
+    tags = {t for t in tags if re.search(r"\d+\.\d+", t)}
+    return max(tags, key=parse_ver) if tags else ""
+
+
 def _fetch_github_release_web(repo, timeout=10):
     """不走 api.github.com 的公开网页兜底：通过 releases/latest 跳转与 expanded_assets 获取最新版本（不受 60次/小时 限流）。"""
     import urllib.parse
@@ -345,6 +362,21 @@ def _fetch_github_release_web(repo, timeout=10):
                 page_url = loc if loc.startswith("http") else ("https://github.com" + loc)
         else:
             raise
+    # latest 跳转只给「发布时间最近」的那个 tag，可能比实际最高版本低。
+    # 再抓一次 releases 列表页，HTML 里就有全部 tag 链接，按版本号取最大覆盖它。
+    # 抓不到/解析失败一律静默沿用 latest 的结果，不会比改动前更差。
+    try:
+        list_url = "https://github.com/%s/releases" % repo
+        req3 = urllib.request.Request(
+            list_url, headers={"User-Agent": "Mozilla/5.0 autoplay-panel/%s" % CURRENT_VERSION})
+        with urllib.request.urlopen(req3, timeout=timeout, context=_ssl_context()) as resp3:
+            lhtml = resp3.read().decode("utf-8", "replace")
+        best = _highest_release_tag(lhtml)
+        if best and (not tag or parse_ver(best) > parse_ver(tag)):
+            tag = best
+            page_url = "https://github.com/%s/releases/tag/%s" % (repo, urllib.parse.quote(best))
+    except Exception:
+        pass
     if not tag:
         raise ValueError("未能从发布页解析到最新版本号")
 
