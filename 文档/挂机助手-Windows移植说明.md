@@ -1,7 +1,7 @@
 # 挂机助手 · Windows 移植与打包说明
 
 生成时间：2026-11-16 19:40
-打包源：`~/挂机助手`（git 仓库，唯一真相源）
+打包源：`/Users/mac/Projects/挂机助手`（git 仓库，唯一真相源）
 打包产物：`out/挂机助手-微信版/`（26 MB，71 个文件）+ `out/挂机助手-微信版.zip`（11 MB）
 打包命令：`cd out && python3 build_pack.py && python3 make_zip.py`
 
