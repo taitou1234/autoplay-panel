@@ -113,3 +113,68 @@ python3 scripts/check_sync.py
 ```
 
 > 仅保存代码到云端、**暂不发版出包**时：只做普通 `git commit` + `git push origin main`，**不要**运行 `bump.py` 或推送 `v*` 标签。
+
+---
+
+## 6. 发版顺序与双端优先级（Windows 优先）
+
+### 6.1 一条命令管住打包
+
+```bash
+python3 scripts/release.py --check   # 体检：版本一致性 + dist 产物是否当前版本 + 发版门禁
+python3 scripts/release.py --win     # 打 Windows 免安装微信包（优先）
+python3 scripts/release.py --mac     # 打 macOS .app + .dmg（需要 PyInstaller）
+python3 scripts/release.py --clean   # dist 里非当前版本的产物移进废纸篓
+```
+
+`release.py` 只做打包编排，**不碰 git**。升版本仍走 `bump.py`，推送仍要人工确认。
+
+### 6.2 固定顺序（不许跳步）
+
+| 步 | 做什么 | 门槛 |
+| --- | --- | --- |
+| 1 | 改代码，跑对应 `程序/tests/test_*.py` | 对应用例全绿 |
+| 2 | `python3 scripts/run_release_tests.py` | **全绿才许往下走** |
+| 3 | `python3 bump.py patch/minor "说明"` | 版本号三处 + CHANGELOG + tag 同步 |
+| 4 | `python3 scripts/release.py --win` | 产物名含当前版本，zip 完整性 OK |
+| 5 | 在 Windows 上解压双击一次 | 能起看板、能看到当前版本号 |
+| 6 | `python3 scripts/release.py --mac`（可选，见 6.4） | dmg 名含当前版本 |
+| 7 | `git push origin main && git push origin vX.Y.Z` | **推送前必须问用户**（红线 6） |
+| 8 | `python3 scripts/check_sync.py` | 本地/云端 tag 一致 |
+
+第 3 步到第 7 步之间不要插别的改动——版本号一变，产物就过期。
+
+### 6.3 “Windows 优先”是什么意思
+
+本项目主要分发对象是 Windows 用户（微信发 zip、对方解压双击），所以：
+
+1. **先打 Win 包、先验 Win 包**。Mac 包是开发机自用，晚一步不影响别人。
+2. **Win 包的坏法只有两种**，发之前必须排除：
+   - 打包白名单漏文件 → `build_pack.py` 末尾有齐全性自检，但它只查“文件在不在”，不查“import 能不能跑”；
+   - 缺免安装 Python → 包内必须有 `程序/python/python.exe`（35 个文件）。
+3. **Win 包没过冒烟，不许发 Release**。宁可只推代码不发版，也不要发一个双击没反应的包。
+
+若本机没有 Windows 可测：以 GitHub Actions 的 `build-windows`（windows-latest）产出为准，下载它的 artifact 在 Windows 上验，**不要**拿 Mac 本地复制的目录当 Win 包验收。
+
+### 6.4 两个渠道、两个文件名（版本号必须同源）
+
+| 渠道 | 产物 | 谁生成 |
+| --- | --- | --- |
+| 微信直发（免安装） | `dist/挂机助手-vX.Y.Z-微信版.zip` | 本地 `release.py --win` |
+| GitHub Release | `AutoPlay-vX.Y.Z-win-x64.zip` / `AutoPlay-vX.Y.Z-mac-arm64.dmg` | tag 触发 `.github/workflows/release.yml` |
+
+两个名字不同是历史原因（微信里中文名更直观，Release 里英文名更稳），但**版本号都必须来自根目录 `VERSION`**。手工改名不算发版。
+
+### 6.5 dist 只留当前版本
+
+`dist/` 里只允许出现当前 `VERSION` 的产物。旧的 zip/dmg/app 一律 `release.py --clean` 移进废纸篓。
+
+2026-12-11 踩过：源码已 1.33.2，`dist/` 里躺着 12-09 打的 1.31.3 app，双击它看到的是旧界面 + 云更新提示 1.33.1，三个版本号同屏，人直接懵。
+
+### 6.6 禁止
+
+- ❌ 手改 `VERSION` / `version.py` / `index.html` 里的版本号（一律 `bump.py`）。
+- ❌ 门禁没全绿就打包或 push tag。
+- ❌ 拿 `dist/` 里的旧包发人。
+- ❌ 未确认就 `git push`（红线 6）。
+- ❌ 用 `rm` 删旧产物（移废纸篓）。
