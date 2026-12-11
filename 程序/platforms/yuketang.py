@@ -30,9 +30,19 @@ LOGIN_JS = (
     "(function(){"
     "var u=(location.href||'').toLowerCase();"
     "if(u.indexOf('/login')>=0||u.indexOf('passport')>=0) return true;"
+    # 已经是我们的课页/首页时一律判为已登录。雨课堂从旧版 /web?next=... 跳新版时，
+    # 中间会有一瞬间 body 还没渲染、title 还是旧值；旧逻辑「title 含『登录』或
+    # 全页文案正则」正好在这瞬间命中，把登录好的状态判成失效并自动暂停
+    # （2026-12-11 现场 23:37:05：用户明明已登录，看板显示「登录已失效」）。
+    "if(/(?:v2\\/web\\/(?:index|studentlog|studentcards|video-student)|\\/lms\\/)/.test(u)) return false;"
+    "if(document.querySelector('input[type=password],.login-qrcode,#qrcode,[class*=login-form],[class*=LoginForm]')) return true;"
+    "var t=(document.title||'').trim();"
+    "if(/^(?:登录|用户登录|登录页)(?:\\s*[-|]\\s*雨课堂)?$/.test(t)) return true;"
+    # 文案判据只认「短页面 + 登录关键词」：首页/课页文案很长，角落里也可能有
+    # 「手机号登录」这种入口文字，按全页正则匹配会稳定误报。
     "var b=(document.body&&document.body.innerText)||'';"
-    "return /微信扫码登录|请使用微信扫一扫|手机号登录|验证码登录/.test(b)"
-    " || (document.title||'').indexOf('登录')>=0;"
+    "if(b.length>0 && b.length<300 && /微信扫码登录|请使用微信扫一扫|手机号登录|验证码登录/.test(b)) return true;"
+    "return false;"
     "})()"
 )
 
@@ -460,6 +470,51 @@ NEXT_JS = r"""(function(){
   }
 })()"""
 
+# 目录里挑不到下一份时，直接问接口要。雨课堂的「学习日志」页（studentLog）里
+# 每条只是「标题 缺勤/已签到」的考勤流水，根本没有「x/y 页」这种进度文本，
+# NEXT_JS 第 3 步（要求学习进度数字）在这页永远匹配不到 → 刷完一份就原地等。
+# 这里改成调 /v2/api/web/logs/learn/{cid}：同源、带登录 Cookie，返回体里
+# 每份课件都有 courseware_id + id + view.depth/count，直接拼播放页地址。
+NEXT_DOC_JS = r"""(async function(){
+  try {
+    // 课程号在两种页面上都有：课件播放页 /studentCards/{cid}/...，课程日志页
+    // /studentLog/{cid}。只在 studentCards 上取的话，刷完回到日志页就永远返回 null
+    // （2026-12-11 现场：新驱动停在 studentLog，接口分支一次都没触发）。
+    var m = (location.pathname || '').match(/\/(?:studentCards|studentLog)\/(\d+)/i);
+    if (!m) return null;
+    var cid = m[1];
+    var cur = ((location.pathname || '').match(/\/studentCards\/\d+\/\d+\/(\d+)\//i) || [])[1] || '';
+    var r = await fetch('/v2/api/web/logs/learn/' + cid + '?actype=-1&page=0&offset=200&sort=-1',
+                        { credentials: 'include', headers: { 'xtbz': 'ykt' } });
+    if (!r.ok) return null;
+    var j = await r.json();
+    var d = j.data || {};
+    var acts = d.activities || d.list || [];
+    // 「第十三章测试题(2)」这类整份都是题目的课件，翻页刷它没有意义，用户也明确
+    // 说过那是作业不是课件。挑下一份时直接跳过，留给人工。
+    var QUIZ_TITLE = /测试题|测验|习题|作业|考试|试卷|小测/;
+    var pending = 0;
+    for (var i = 0; i < acts.length; i++) {
+      var a = acts[i];
+      if (Number(a.type) !== 2) continue;
+      var v = a.view || {};
+      var cnt = Number(a.count || 0), dep = Number(v.depth || 0);
+      if (v.done || (cnt > 0 && dep >= cnt)) continue;
+      if (QUIZ_TITLE.test(a.title || '')) continue;
+      pending++;
+      if (!a.courseware_id || !a.id) continue;
+      // 跳过自己：当前这份如果是因为随堂题点不动而卡住，跳自己会变成死循环
+      if (String(a.id) === String(cur)) continue;
+      return location.origin + '/v2/web/studentCards/' + cid + '/' + a.courseware_id + '/' + a.id
+             + '/ppt?cid=' + cid;
+    }
+    // 一份未完成的都没有 = 这门课刷完了；只剩自己 = 自己卡住了，交给上层处理
+    return pending === 0 ? '__ALL_DONE__' : null;
+  } catch (e) {
+    return null;
+  }
+})()"""
+
 CLICK_FIRST_SECTION_JS = NEXT_JS
 
 CLICK_VIDEO_JS = (
@@ -496,6 +551,7 @@ class YuketangAdapter(Adapter):
     needs_iframe = NEEDS_IFRAME
     inject_file = INJECT_FILE
     doc_first = True
+    doc_next_js = NEXT_DOC_JS
     doc_step_sec = DOC_STEP_SEC
     quiz_re = QUIZ_RE_PATTERN
     reading_re = READING_RE_PATTERN

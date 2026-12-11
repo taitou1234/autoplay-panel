@@ -3340,21 +3340,27 @@ def _run_driver_loop(target, panel_guard):
                             write_status()
                             time.sleep(3)
                             continue
-                try:
-                    vr = cdp.call("Runtime.evaluate", {"expression": CLICK_VIDEO_JS, "returnByValue": True})
-                    vc = vr and vr.get("result", {}).get("value")
-                    if vc and vc.get("x"):
-                        log("section page -> click 视频 resource")
-                        click(cdp, vc["x"], vc["y"]); emit("加载视频资源"); last_video_click_ts = time.time()
-                    else:
-                        sr = cdp.call("Runtime.evaluate", {"expression": _cfs_expr(), "returnByValue": True})
-                        sc = sr and sr.get("result", {}).get("value")
-                        if sc and sc.get("x"):
-                            log("chapter expanded -> click first section:", sc.get("info"))
-                            click(cdp, sc["x"], sc["y"]); emit("进入下一章首节"); last_video_click_ts = time.time()
-                            _mark_advance()
-                except Exception:
-                    pass
+                # 文档优先平台（雨课堂）不在这里点目录条目：实测「学习日志」页每条只是
+                # 「标题 缺勤/已签到」的流水，合成点击后 URL 根本不跳，驱动每 6 秒重复点
+                # 同一条，还会挑到「第十三章测试题(2)」这种整份是题目的课件
+                # （2026-12-11 现场 23:45:51 起连续两轮点同一条不动）。
+                # 这类平台交给下面的 doc_first 分支用接口直接拿课件地址。
+                if not getattr(ADP, "doc_first", False):
+                    try:
+                        vr = cdp.call("Runtime.evaluate", {"expression": CLICK_VIDEO_JS, "returnByValue": True})
+                        vc = vr and vr.get("result", {}).get("value")
+                        if vc and vc.get("x"):
+                            log("section page -> click 视频 resource")
+                            click(cdp, vc["x"], vc["y"]); emit("加载视频资源"); last_video_click_ts = time.time()
+                        else:
+                            sr = cdp.call("Runtime.evaluate", {"expression": _cfs_expr(), "returnByValue": True})
+                            sc = sr and sr.get("result", {}).get("value")
+                            if sc and sc.get("x"):
+                                log("chapter expanded -> click first section:", sc.get("info"))
+                                click(cdp, sc["x"], sc["y"]); emit("进入下一章首节"); last_video_click_ts = time.time()
+                                _mark_advance()
+                    except Exception:
+                        pass
             if (not st) and (not _LOOP.get("needs_login")) and (not _CTL["paused"]):
                 # —— 标签页跑偏自检（2026-10-27）——
                 # 驱动抱着一个 target 就不再核对了：用户在浏览器里点回目录、或平台把学习页
@@ -3407,20 +3413,65 @@ def _run_driver_loop(target, panel_guard):
                     _LOOP["no_video_since"] = 0
                     _LOOP["dead_end"] = 0
                     _LOOP.pop("_novid_since", None)
+                    # 刚用接口导航到新课件时给页面加载时间。雨课堂一份 200+ 页的 PPT
+                    # 要好几秒才渲染出缩略图；以前导航后 3 秒就开始判定，页面还空着，
+                    # NEXT_JS 只找到「返回」按钮，驱动把它点掉 → 回目录 → 接口再开 →
+                    # 来回跳（2026-12-11 现场 23:49:08 打开、23:49:17 就点返回）。
+                    _nav_since = _LOOP.get("_doc_nav_since", 0)
+                    if _nav_since and time.time() - _nav_since < 15:
+                        time.sleep(2)
+                        continue
                     _adv = False
-                    try:
-                        _r = cdp.call("Runtime.evaluate", {"expression": _next_expr(),
-                                                           "returnByValue": True})
-                        _c = _r and _r.get("result", {}).get("value")
-                        if _c and _c.get("x"):
-                            _click_coord(cdp, _c)
-                            _mark_advance()
-                            _adv = True
-                            log("[PPT] 当前页没有可刷内容,进入下一份课件:", (_c.get("info") or "")[:40])
-                    except Exception:
-                        pass
+                    _dn_js = getattr(ADP, "doc_next_js", "") or ""
+                    # 接口优先：雨课堂的目录页（学习日志）条目点了不跳转，靠点击只是
+                    # 原地打转；接口能直接给出「下一份未完成课件」的播放页地址。
+                    # 每 60 秒最多问一次，避免 6 秒一请求被平台当异常流量。
+                    if _dn_js and time.time() - _LOOP.get("_dn_ts", 0) > 60:
+                        _LOOP["_dn_ts"] = time.time()
+                        try:
+                            _nr = cdp.call("Runtime.evaluate",
+                                           {"expression": _dn_js, "returnByValue": True,
+                                            "awaitPromise": True}, timeout=25)
+                            _nu = (_nr or {}).get("result", {}).get("value")
+                        except Exception as _e:
+                            _nu = None
+                            log("[PPT] 接口挑课件失败:", _e)
+                        if isinstance(_nu, str) and _nu.startswith("http"):
+                            log("[PPT] 接口挑到下一份课件:", _nu[-46:])
+                            emit("打开下一份课件")
+                            try:
+                                cdp.call("Page.navigate", {"url": _nu}, timeout=15)
+                                _mark_advance()
+                                _reset_catalog_scan()
+                                _LOOP.pop("_wait_doc_log_ts", None)
+                                _LOOP["_doc_nav_since"] = time.time()
+                                time.sleep(2)
+                                continue
+                            except Exception as _e:
+                                log("[PPT] 打开下一份课件失败:", _e)
+                        elif _nu == "__ALL_DONE__":
+                            emit("这门课的课件都刷完了")
+                            log("[PPT] 这门课的课件都刷完了")
                     if not _adv:
-                        emit("等页面上出现可刷课件")
+                        # 接口没给（限频期内 / 平台没这个能力）时，退回点目录条目兜底。
+                        # doc_next_js 为空串 = 老平台，行为与改动前一模一样。
+                        try:
+                            _r = cdp.call("Runtime.evaluate", {"expression": _next_expr(),
+                                                               "returnByValue": True})
+                            _c = _r and _r.get("result", {}).get("value")
+                            if _c and _c.get("x"):
+                                _click_coord(cdp, _c)
+                                _mark_advance()
+                                _adv = True
+                                log("[PPT] 当前页没有可刷内容,进入下一份课件:", (_c.get("info") or "")[:40])
+                        except Exception:
+                            pass
+                    if not _adv:
+                        # 限频：原来每 6 秒刷一条，EVENTS 只有 12 条，几轮就把
+                        # 「跳过无缩略图课件」这类有效信息挤出去了。
+                        if time.time() - _LOOP.get("_wait_doc_log_ts", 0) > 60:
+                            _LOOP["_wait_doc_log_ts"] = time.time()
+                            emit("等页面上出现可刷课件")
                     time.sleep(6)
                     continue
                 if not _LOOP.get("no_video_since"):

@@ -601,7 +601,13 @@ def build_progress_items(courses, activities_by_cid):
 
 
 def fetch_progress(port=9222):
-    """抓取雨课堂所有课程的 PPT 课件与作业任务树进度。"""
+    """抓取雨课堂所有课程的 PPT 课件与作业任务树进度。
+
+    ok_ids = 这次真正读到学习日志的课程号。调用方必须拿它做合并：换页/导航那
+    一瞬间单门课的日志请求很容易失败，build_progress_items 仍会给它产出一条
+    total=0 的空记录，直接覆盖缓存的话看板上那门课会瞬间变成「0 未刷」
+    （用户看到的就是「驱动换页时进度显示未刷」）。
+    """
     raw = _collect_from_browser(port=port, with_grades=False)
     items = build_progress_items(raw["courses"], raw["activities"])
     return {
@@ -609,6 +615,7 @@ def fetch_progress(port=9222):
         "courses_ok": raw["courses_ok"],
         "courses_all": raw["courses_all"],
         "items": items,
+        "ok_ids": [str(k) for k in (raw.get("activities") or {}).keys()],
         "errors": raw["errors"],
     }
 

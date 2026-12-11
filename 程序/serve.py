@@ -859,8 +859,28 @@ def _ykt_progress_worker():
             with _YKT_LOCK:
                 _YKT_STATE["err"] = str(err)[:160]
             return
+        new_items = res.get("items") or []
+        ok_ids = set(str(x) for x in (res.get("ok_ids") or []))
+        old_items = read_ykt_progress().get("items") or []
+        old_map = {str(x.get("id")): x for x in old_items if isinstance(x, dict)}
+        if not ok_ids and old_items:
+            # 这一轮一门课都没读到（多半是正在换页/导航），保留上次的整份数据，
+            # 别把看板清成「全部 0 未刷」。
+            with _YKT_LOCK:
+                _YKT_STATE["err"] = "本次没读到课程（页面正在切换），保留上次进度"
+            return
+        merged = []
+        for it in new_items:
+            cid = str((it or {}).get("id") or "")
+            if cid in ok_ids:
+                merged.append(it)
+            elif cid in old_map:
+                # 这门这次没抓成功：沿用上次的记录，而不是把它显示成 0
+                merged.append(old_map[cid])
+            else:
+                merged.append(it)
         data = {
-            "items": res.get("items") or [],
+            "items": merged,
             "updated": time.time(),
             "updated_str": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
