@@ -43,6 +43,7 @@ caffeinate.log
 程序/grades_snapshot.json
 程序/grades_platforms.json
 程序/uooc_progress.json
+程序/ykt_progress.json
 
 # ---- 双实例（multi.py）的分身数据，全是本机运行状态 ----
 程序/multi.json

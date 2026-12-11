@@ -308,7 +308,18 @@
     }
 
     const bd = $('#bNHw');
-    if (bd){ bd.textContent = soon || ''; bd.hidden = !soon; }
+    if (bd){
+      const soonItems = live.filter(x=>x.due - now <= SOON);
+      bd.textContent = soonItems.length || '';
+      bd.hidden = !soonItems.length;
+      if (soonItems.length){
+        const byPlat = {};
+        soonItems.forEach(x=>{ const p = x.platform || '其他'; byPlat[p] = (byPlat[p] || 0) + 1; });
+        bd.title = '24 小时内即将截止：' + Object.keys(byPlat).map(p=>p + ' ' + byPlat[p] + ' 项').join('、');
+      } else {
+        bd.title = '';
+      }
+    }
   }
 
   /* ---- 渲染：右列设置 ---- */

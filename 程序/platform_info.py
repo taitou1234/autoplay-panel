@@ -32,16 +32,16 @@ CAPS = {
     "zhihuishu": {"name": "智慧树", "grade_page": False, "hw_page": False,
                   "course_list": False, "verified": False,
                   "note": "只登记，未接入"},
-    "yuketang": {"name": "雨课堂", "grade_page": False, "hw_page": False,
-                 "course_list": False, "verified": False,
-                 "note": "只登记，未接入"},
+    "yuketang": {"name": "雨课堂", "grade_page": True, "hw_page": True,
+                 "course_list": True, "verified": False,
+                 "note": "支持 PPT 课件刷课，并从已登录雨课堂页面读取作业/考试待办与成绩"},
 }
 
 HOST_PAT = [
     (re.compile(r"chaoxing\.com|edu\.cn/star3", re.I), "chaoxing"),
     (re.compile(r"uooc\.net\.cn|uooc\.unipus", re.I), "uooc"),
     (re.compile(r"zhihuishu\.com", re.I), "zhihuishu"),
-    (re.compile(r"yuketang\.com", re.I), "yuketang"),
+    (re.compile(r"yuketang\.(?:cn|com)", re.I), "yuketang"),
 ]
 CID_RE = re.compile(r"(?:courseId|courseid|course_id|clazzid|classId|course/)[=/]?(\d{4,14})", re.I)
 TITLE_CLEAN = re.compile(r"\s*[-_|]\s*(学习通|超星|优课|智慧树|雨课堂|课程中心|个人中心).*$")
@@ -157,7 +157,7 @@ def from_browser(port=9222, limit=12, timeout=12.0):
     out["ok"] = True
     if not out["courses"]:
         out["errors"].append({
-            "msg": "浏览器开着，但没找到优课 / 学习通的课程页",
+            "msg": "浏览器开着，但没找到优课 / 学习通 / 雨课堂的课程页",
             "action": "在浏览器里打开一门课，再回来点刷新"})
     return out
 

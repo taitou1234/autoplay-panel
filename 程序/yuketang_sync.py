@@ -1,0 +1,577 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""雨课堂作业/考试待办与成绩抓取模块。
+
+数据来源：复用浏览器里已登录的雨课堂标签页（pro/changjiang/www.yuketang.cn 等），
+通过同源 fetch 调用雨课堂 Web API：
+  - 课程列表：/v2/api/web/courses/list?identity=2
+  - 学习日志：/v2/api/web/logs/learn/{classroom_id}?actype=-1&page=0&offset=200&sort=-1
+  - 成绩接口（如有开放）：/v2/api/web/grades/student/{classroom_id}
+
+纯函数层（norm_ts / classify_activity / extract_todos / build_grade_rows）可完全离线单测。
+"""
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+
+_SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
+HOST_RE = re.compile(r"yuketang\.(?:cn|com)", re.I)
+LOGIN_RE = re.compile(r"/login|passport", re.I)
+TODO_TITLE_RE = re.compile(r"作业|考试|测验|测试|试卷|习题|实验|报告|大作业|小测|quiz|exam|homework", re.I)
+EXAM_RE = re.compile(r"考试|期中|期末|试卷|exam", re.I)
+QUIZ_RE = re.compile(r"测验|测试|小测|quiz", re.I)
+
+# 雨课堂常见活动类型：4/5=试卷/作业，17/19=线上作业/练习（type=2 为 PPT 课件，type=14 为课堂考勤）
+TODO_TYPES = {4, 5, 17, 19}
+
+
+def norm_ts(val):
+    """将毫秒/秒时间戳或日期字符串统一转为 YYYY-MM-DDTHH:MM（本地时间）。"""
+    if val is None or val == "" or val is False:
+        return ""
+    if isinstance(val, (int, float)):
+        ts = float(val)
+        if ts <= 0:
+            return ""
+        if ts > 1e12:
+            ts /= 1000.0
+        try:
+            return time.strftime("%Y-%m-%dT%H:%M", time.localtime(ts))
+        except Exception:
+            return ""
+    s = str(val).strip()
+    if not s:
+        return ""
+    if s.isdigit():
+        return norm_ts(int(s))
+    m = re.match(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](\d{1,2}):(\d{1,2}))?", s)
+    if not m:
+        return ""
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    hh = int(m.group(4) or 23)
+    mm = int(m.group(5) or 59)
+    return "%04d-%02d-%02dT%02d:%02d" % (y, mo, d, hh, mm)
+
+
+def _to_epoch_sec(val):
+    if val is None or val == "" or val is False:
+        return 0.0
+    if isinstance(val, (int, float)):
+        ts = float(val)
+        return ts / 1000.0 if ts > 1e12 else ts
+    s = str(val).strip()
+    if s.isdigit():
+        ts = float(s)
+        return ts / 1000.0 if ts > 1e12 else ts
+    norm = norm_ts(s)
+    if not norm:
+        return 0.0
+    try:
+        return time.mktime(time.strptime(norm, "%Y-%m-%dT%H:%M"))
+    except Exception:
+        return 0.0
+
+
+def _act_score(act):
+    for k in ("score", "student_score", "user_score", "final_score", "get_score"):
+        v = act.get(k)
+        if v is not None and v != "":
+            return str(v).strip()
+    view = act.get("view")
+    if isinstance(view, dict):
+        v = view.get("score")
+        if v is not None and v != "":
+            return str(v).strip()
+    return ""
+
+
+def classify_activity(act, now_ts=None):
+    """判定雨课堂活动是否为作业/考试待办，并归一状态与分类。
+
+    返回 None 表示普通课件/视频等非作业项；否则返回：
+    {is_todo: True, kind: "作业"|"考试"|"测验", status: "未提交"|"已提交"|"已批改"|"已截止",
+     score: str, due: str, start: str}
+    """
+    if not isinstance(act, dict):
+        return None
+    title = str(act.get("title") or act.get("name") or "").strip()
+    if not title:
+        return None
+    try:
+        atype = int(act.get("type")) if act.get("type") is not None else -1
+    except (TypeError, ValueError):
+        atype = -1
+
+    if atype in (2, 14):
+        return None
+    if atype not in TODO_TYPES and not TODO_TITLE_RE.search(title):
+        return None
+
+    if EXAM_RE.search(title) or atype in (4, 5):
+        kind = "考试"
+    elif QUIZ_RE.search(title):
+        kind = "测验"
+    else:
+        kind = "作业"
+
+    due_raw = act.get("deadline") or act.get("end_time") or act.get("end") or act.get("due")
+    start_raw = act.get("start_time") or act.get("start") or act.get("create_time")
+    due = norm_ts(due_raw)
+    start = norm_ts(start_raw)
+    score = _act_score(act)
+
+    view = act.get("view") if isinstance(act.get("view"), dict) else {}
+    done_flag = bool(
+        act.get("is_submit")
+        or act.get("submitted")
+        or act.get("is_finished")
+        or view.get("done")
+        or view.get("submitted")
+    )
+    raw_st = str(act.get("status_text") or act.get("status_str") or "").strip()
+    st_code = act.get("status")
+
+    now_sec = float(now_ts) if now_ts is not None else time.time()
+    due_sec = _to_epoch_sec(due_raw)
+    expired = bool(due_sec and due_sec < now_sec)
+
+    if score != "" or "已批改" in raw_st or "已评分" in raw_st:
+        status = "已批改"
+    elif done_flag or "已提交" in raw_st or "已完成" in raw_st or st_code in (2, 3, "done", "submitted"):
+        status = "已提交"
+    elif expired or "已截止" in raw_st or "已过期" in raw_st:
+        status = "已截止"
+    else:
+        status = "未提交"
+
+    return {
+        "is_todo": True,
+        "kind": kind,
+        "status": status,
+        "score": score,
+        "due": due,
+        "start": start,
+    }
+
+
+def _course_id_name(c):
+    if not isinstance(c, dict):
+        return "", ""
+    cid = str(c.get("classroom_id") or c.get("course_id") or c.get("id") or "").strip()
+    name = str((c.get("course") or {}).get("name") or c.get("course_name") or c.get("name") or "").strip()
+    return cid, name or ("雨课堂课程 %s" % cid if cid else "")
+
+
+def extract_todos(courses, activities_by_cid, now_ts=None):
+    """把雨课堂课程与活动列表转为标准作业待办清单。"""
+    out = []
+    seen = set()
+    for c in courses or []:
+        cid, cname = _course_id_name(c)
+        if not cid:
+            continue
+        acts = (activities_by_cid or {}).get(cid) or []
+        for act in acts:
+            info = classify_activity(act, now_ts=now_ts)
+            if not info:
+                continue
+            title = str(act.get("title") or act.get("name") or "").strip()
+            k = (cid, title)
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append({
+                "course_id": cid,
+                "course": cname,
+                "platform": "雨课堂",
+                "name": title,
+                "kind": info["kind"],
+                "start": info["start"],
+                "due": info["due"],
+                "status": info["status"],
+                "score": info["score"],
+            })
+    return out
+
+
+def _f(v, default=0.0):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def build_grade_rows(courses, grade_payloads=None, activities_by_cid=None):
+    """把雨课堂成绩接口与学习日志得分汇总为兼容 grades_stat.build() 的课程列表。"""
+    rows = []
+    grade_payloads = grade_payloads or {}
+    activities_by_cid = activities_by_cid or {}
+
+    for c in courses or []:
+        cid, cname = _course_id_name(c)
+        if not cid:
+            continue
+        gdata = grade_payloads.get(cid)
+        items = []
+        total = None
+
+        if isinstance(gdata, dict):
+            raw_items = gdata.get("items") or gdata.get("score_items") or gdata.get("list") or []
+            for it in raw_items:
+                if not isinstance(it, dict):
+                    continue
+                iname = str(it.get("name") or it.get("title") or "").strip()
+                if not iname:
+                    continue
+                weight = _f(it.get("weight") or it.get("proportion"), 0.0)
+                score = _f(it.get("score") if it.get("score") is not None else it.get("value"), 0.0)
+                weighted = _f(it.get("weighted") if it.get("weighted") is not None else it.get("weighted_score"),
+                              round(score / 100.0 * weight, 2) if weight else 0.0)
+                items.append({
+                    "name": iname,
+                    "weight": "%g%%" % weight if weight else "—",
+                    "weight_v": weight,
+                    "score": "%.2f" % score,
+                    "score_v": round(score, 2),
+                    "done": int(it.get("done") or 0),
+                    "weighted": "%.2f" % weighted,
+                    "weighted_v": round(weighted, 2),
+                })
+            if gdata.get("total") is not None:
+                total = round(_f(gdata.get("total")), 2)
+
+        # 若官方总评接口未返回明细，则从学习日志的已批改/已完成项做透明汇总（不虚构 0 分）
+        if not items:
+            acts = activities_by_cid.get(cid) or []
+            graded_scores = []
+            hw_done = 0
+            hw_total = 0
+            cw_done = 0
+            cw_total = 0
+            att_done = 0
+            att_total = 0
+            for act in acts:
+                try:
+                    atype = int(act.get("type")) if act.get("type") is not None else -1
+                except (TypeError, ValueError):
+                    atype = -1
+                info = classify_activity(act)
+                if info:
+                    hw_total += 1
+                    if info["status"] in ("已提交", "已批改"):
+                        hw_done += 1
+                    if info["score"] != "":
+                        try:
+                            graded_scores.append(float(info["score"]))
+                        except ValueError:
+                            pass
+                elif atype == 2:
+                    cw_total += 1
+                    view = act.get("view") if isinstance(act.get("view"), dict) else {}
+                    if view.get("done") or act.get("is_finished"):
+                        cw_done += 1
+                elif atype == 14:
+                    att_total += 1
+                    if act.get("attend_status") or act.get("is_finished"):
+                        att_done += 1
+
+            if graded_scores:
+                avg_s = round(sum(graded_scores) / len(graded_scores), 2)
+                items.append({
+                    "name": "作业/测验均分",
+                    "weight": "—",
+                    "weight_v": 0.0,
+                    "score": "%.2f" % avg_s,
+                    "score_v": avg_s,
+                    "done": len(graded_scores),
+                    "weighted": "%.2f" % avg_s,
+                    "weighted_v": avg_s,
+                })
+                total = avg_s
+            if cw_total > 0:
+                cw_pct = round(cw_done * 100.0 / cw_total, 2)
+                items.append({
+                    "name": "PPT 课件完成率",
+                    "weight": "—",
+                    "weight_v": 0.0,
+                    "score": "%.2f" % cw_pct,
+                    "score_v": cw_pct,
+                    "done": cw_done,
+                    "weighted": "0.00",
+                    "weighted_v": 0.0,
+                })
+            if hw_total > 0 and not graded_scores:
+                hw_pct = round(hw_done * 100.0 / hw_total, 2)
+                items.append({
+                    "name": "作业/考试完成率",
+                    "weight": "—",
+                    "weight_v": 0.0,
+                    "score": "%.2f" % hw_pct,
+                    "score_v": hw_pct,
+                    "done": hw_done,
+                    "weighted": "0.00",
+                    "weighted_v": 0.0,
+                })
+            if att_total > 0:
+                att_pct = round(att_done * 100.0 / att_total, 2)
+                items.append({
+                    "name": "课堂出勤率",
+                    "weight": "—",
+                    "weight_v": 0.0,
+                    "score": "%.2f" % att_pct,
+                    "score_v": att_pct,
+                    "done": att_done,
+                    "weighted": "0.00",
+                    "weighted_v": 0.0,
+                })
+
+        if total is None:
+            total = round(sum(x["weighted_v"] for x in items), 2) if items else 0.0
+
+        rows.append({
+            "course_id": cid,
+            "course": cname,
+            "platform": "yuketang",
+            "platform_src": "雨课堂接口",
+            "total": total,
+            "items": items,
+        })
+    return rows
+
+
+# ---------------------------------------------------------------- CDP 抓取层
+def find_yuketang_tab(port=9222):
+    """寻找一个已打开的非登录态雨课堂标签页，返回 (target_dict, origin)。"""
+    import cdp
+    targets = cdp.list_targets(port) or []
+    cands = []
+    for t in targets:
+        if (t.get("type") or "").lower() != "page":
+            continue
+        url = str(t.get("url") or "")
+        if not HOST_RE.search(url):
+            continue
+        if not t.get("webSocketDebuggerUrl"):
+            continue
+        cands.append(t)
+    if not cands:
+        return None, ""
+    non_login = [t for t in cands if not LOGIN_RE.search(str(t.get("url") or ""))]
+    pick = non_login[0] if non_login else cands[0]
+    p = urllib.parse.urlparse(str(pick.get("url") or ""))
+    origin = "%s://%s" % (p.scheme or "https", p.netloc) if p.netloc else "https://www.yuketang.cn"
+    return pick, origin
+
+
+def _fetch_json(c, url):
+    expr = (
+        "(async function(){"
+        "try{"
+        "var r=await fetch(%s,{credentials:'include',headers:{'xtbz':'ykt'}});"
+        "if(!r.ok) return JSON.stringify({__err:'HTTP '+r.status});"
+        "var j=await r.json();"
+        "return JSON.stringify(j);"
+        "}catch(e){return JSON.stringify({__err:String(e)});}"
+        "})()"
+    ) % json.dumps(url)
+    res = c.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True})
+    val = ((res or {}).get("result") or {}).get("value")
+    if not isinstance(val, str) or not val:
+        return None, "接口无响应"
+    try:
+        data = json.loads(val)
+    except Exception:
+        return None, "返回不是有效 JSON"
+    if isinstance(data, dict) and data.get("__err"):
+        return None, str(data.get("__err"))
+    return data, ""
+
+
+def _parse_courses_resp(data):
+    if not isinstance(data, dict):
+        return []
+    inner = data.get("data")
+    if isinstance(inner, dict):
+        return inner.get("list") or inner.get("courses") or []
+    if isinstance(inner, list):
+        return inner
+    return data.get("list") or []
+
+
+def _parse_acts_resp(data):
+    if not isinstance(data, dict):
+        return []
+    inner = data.get("data")
+    if isinstance(inner, dict):
+        return inner.get("activities") or inner.get("list") or []
+    if isinstance(inner, list):
+        return inner
+    return []
+
+
+def _collect_from_browser(port=9222, with_grades=False):
+    import cdp
+    out = {
+        "ok": False, "courses_ok": 0, "courses_all": 0,
+        "courses": [], "activities": {}, "grade_payloads": {}, "errors": [],
+    }
+    try:
+        v = cdp.version_info(port)
+        if not v or not v.get("webSocketDebuggerUrl"):
+            out["errors"].append({"course": "雨课堂", "msg": "调试浏览器未开启，请先双击「一键刷课」"})
+            return out
+    except Exception:
+        out["errors"].append({"course": "雨课堂", "msg": "连不上调试浏览器"})
+        return out
+
+    tab, origin = find_yuketang_tab(port)
+    if not tab:
+        out["errors"].append({"course": "雨课堂", "msg": "浏览器里还没打开雨课堂标签页，请先打开并登录雨课堂"})
+        return out
+
+    c = cdp.connect(tab["webSocketDebuggerUrl"])
+    try:
+        cdata, err = _fetch_json(c, "%s/v2/api/web/courses/list?identity=2" % origin)
+        if err or not cdata:
+            out["errors"].append({"course": "雨课堂", "msg": "读取雨课堂课程列表失败（%s）" % (err or "未登录")})
+            return out
+        courses = _parse_courses_resp(cdata)
+        out["courses"] = courses
+        out["courses_all"] = len(courses)
+        for cs in courses:
+            cid, cname = _course_id_name(cs)
+            if not cid:
+                continue
+            adata, aerr = _fetch_json(
+                c,
+                "%s/v2/api/web/logs/learn/%s?actype=-1&page=0&offset=200&sort=-1" % (origin, cid),
+            )
+            if aerr or not adata:
+                out["errors"].append({"course": cname, "msg": aerr or "学习日志读取失败"})
+                continue
+            out["courses_ok"] += 1
+            out["activities"][cid] = _parse_acts_resp(adata)
+            if with_grades:
+                gdata, _ = _fetch_json(c, "%s/v2/api/web/grades/student/%s" % (origin, cid))
+                if isinstance(gdata, dict) and isinstance(gdata.get("data"), dict):
+                    out["grade_payloads"][cid] = gdata.get("data")
+        out["ok"] = True
+        return out
+    finally:
+        try:
+            c.ws.close()
+        except Exception:
+            pass
+
+
+def sync_todos(port=9222):
+    """抓取雨课堂所有课程的作业/考试待办与截止时间。"""
+    raw = _collect_from_browser(port=port, with_grades=False)
+    items = extract_todos(raw["courses"], raw["activities"])
+    return {
+        "ok": raw["ok"],
+        "courses_ok": raw["courses_ok"],
+        "courses_all": raw["courses_all"],
+        "items": items,
+        "errors": raw["errors"],
+    }
+
+
+def fetch_grades(port=9222):
+    """抓取雨课堂所有课程的成绩与考核项明细。"""
+    raw = _collect_from_browser(port=port, with_grades=True)
+    rows = build_grade_rows(raw["courses"], raw["grade_payloads"], raw["activities"])
+    return {
+        "ok": raw["ok"],
+        "courses_ok": raw["courses_ok"],
+        "courses_all": raw["courses_all"],
+        "courses": rows,
+        "errors": raw["errors"],
+    }
+
+
+def build_progress_items(courses, activities_by_cid):
+    """把雨课堂课程与活动列表转为看板课程板块与任务树结构。"""
+    items = []
+    for c in courses or []:
+        cid, cname = _course_id_name(c)
+        if not cid:
+            continue
+        t_obj = c.get("teacher") if isinstance(c.get("teacher"), dict) else {}
+        teacher = str(t_obj.get("name") or "").strip() or "—"
+        acts = (activities_by_cid or {}).get(cid) or []
+        tasks = []
+        ppt_done = 0
+        ppt_total = 0
+        manual_cnt = 0
+        for act in acts:
+            if not isinstance(act, dict):
+                continue
+            title = str(act.get("title") or act.get("name") or "").strip()
+            if not title:
+                continue
+            try:
+                atype = int(act.get("type")) if act.get("type") is not None else -1
+            except (TypeError, ValueError):
+                atype = -1
+            if atype == 2:
+                ppt_total += 1
+                view = act.get("view") if isinstance(act.get("view"), dict) else {}
+                cnt = int(act.get("count") or 0)
+                depth = int(view.get("depth") or 0)
+                done = bool(view.get("done") or act.get("is_finished") or (cnt > 0 and depth >= cnt))
+                if done:
+                    ppt_done += 1
+                state = "done" if done else ("in_progress" if depth > 0 else "pending")
+                label = "%s（%d/%d页）" % (title, depth, cnt) if cnt > 0 else title
+                tasks.append({
+                    "name": label,
+                    "state": state,
+                    "kind": "ppt",
+                    "done": done,
+                })
+                continue
+            info = classify_activity(act)
+            if info:
+                done_hw = info["status"] in ("已提交", "已批改")
+                if not done_hw:
+                    manual_cnt += 1
+                tasks.append({
+                    "name": "[%s] %s" % (info["kind"], title),
+                    "state": "done" if done_hw else "manual",
+                    "reason": "雨课堂%s，需人工完成" % info["kind"],
+                    "kind": info["kind"],
+                    "done": done_hw,
+                })
+        pct = round(ppt_done * 100 / ppt_total) if ppt_total > 0 else 0
+        items.append({
+            "id": cid,
+            "name": cname,
+            "teacher": teacher,
+            "done": ppt_done,
+            "total": ppt_total,
+            "pct": pct,
+            "manual": manual_cnt,
+            "tasks": tasks,
+        })
+    return items
+
+
+def fetch_progress(port=9222):
+    """抓取雨课堂所有课程的 PPT 课件与作业任务树进度。"""
+    raw = _collect_from_browser(port=port, with_grades=False)
+    items = build_progress_items(raw["courses"], raw["activities"])
+    return {
+        "ok": raw["ok"],
+        "courses_ok": raw["courses_ok"],
+        "courses_all": raw["courses_all"],
+        "items": items,
+        "errors": raw["errors"],
+    }
+

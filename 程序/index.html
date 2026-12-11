@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>挂机台</title>
-<link rel="stylesheet" href="/ui/app.css?v=1.32.2">
-<script>const VER = '1.32.2';</script>
-<script defer src="/ui/debug_overlay.js?v=1.32.2"></script>
-<script defer src="/ui/core.js?v=1.32.2"></script>
-<script defer src="/ui/quiz.js?v=1.32.2"></script>
-<script defer src="/ui/discuss.js?v=1.32.2"></script>
-<script defer src="/ui/grades.js?v=1.32.2"></script>
-<script defer src="/ui/hw.js?v=1.32.2"></script>
-<script defer src="/ui/overview.js?v=1.32.2"></script>
-<script defer src="/ui/boot.js?v=1.32.2"></script>
+<link rel="stylesheet" href="/ui/app.css?v=1.33.0">
+<script>const VER = '1.33.0';</script>
+<script defer src="/ui/debug_overlay.js?v=1.33.0"></script>
+<script defer src="/ui/core.js?v=1.33.0"></script>
+<script defer src="/ui/quiz.js?v=1.33.0"></script>
+<script defer src="/ui/discuss.js?v=1.33.0"></script>
+<script defer src="/ui/grades.js?v=1.33.0"></script>
+<script defer src="/ui/hw.js?v=1.33.0"></script>
+<script defer src="/ui/overview.js?v=1.33.0"></script>
+<script defer src="/ui/boot.js?v=1.33.0"></script>
 </head>
 <body data-boot>
 <div class="app">
@@ -27,7 +27,7 @@
         </span>
         <div class="brand-txt">
           <span class="brand">挂机台</span>
-          <span class="ver" id="verTag" title="点击检查更新与公告">v1.32.2</span>
+          <span class="ver" id="verTag" title="点击检查更新与公告">v1.33.0</span>
         </div>
       </div>
       <div class="nav-hd-acts">
@@ -141,7 +141,7 @@
             <span id="hNote">—</span>
           </div>
           <div class="hero-row" style="display:flex;align-items:center;gap:9px;font-size:12px;color:var(--fg3)">
-            <span style="flex:none">本节进度</span>
+            <span style="flex:none" id="vprogLbl">本节进度</span>
             <div class="bigtrack" id="bar"><i id="barFill"></i></div>
             <b id="vpct" style="font-weight:500;color:var(--fg2);font-variant-numeric:tabular-nums">—</b>
             <span class="dim2 sm num" id="vtime">—</span>
@@ -156,7 +156,7 @@
               <span class="sg-num">1</span>
               <div class="sg-body">
                 <b>打开平台</b>
-                <span>点下方「优课」或「学习通」</span>
+                <span>点下方「优课」「学习通」或「雨课堂」</span>
               </div>
             </div>
             <div class="sg-card">
@@ -536,33 +536,33 @@
         </div>
       </header>
       <div class="focus gfocus">
-        <div class="focus-main">
-          <div class="focus-k">已抓成绩 · <span id="gMeta">还没读成绩</span></div>
-          <!-- 只留课程数量：平均分口径不一、及格线也因人而异，硬定一个 ≥60 反而添乱 -->
-          <div class="gsum">
-            <div class="cell"><span class="k">有成绩课程</span><span class="v num" id="gCourses">—</span><span class="u">门</span></div>
-          </div>
+        <div class="gbar-left">
+          <span class="gbar-item">有成绩 <b class="num" id="gCourses">—</b> 门</span>
+          <span class="gbar-sep"></span>
+          <span class="gbar-item">已刷完 <b class="num ok" id="gBrushDone">—</b><span class="gbar-sub" id="gBrushTotal"></span></span>
+          <span class="gbar-sep"></span>
+          <span class="gbar-item" id="gBrushLeftWrap">刷课中 <b class="num" id="gBrushLeft">—</b> 门</span>
         </div>
-        <!-- 说明放右栏：卡片本来就宽，一句话右对齐把这片空白用掉，比在左边留一大块空好看 -->
-        <div class="dpStat" id="gStat"></div>
+        <div class="gbar-right">
+          <span class="gbar-meta" id="gMeta">还没读成绩</span>
+          <span class="dpStat" id="gStat"></span>
+        </div>
       </div>
       <div class="content content-grades">
-        <!-- 课程完成度从「刷课」搬过来：它本来就是成绩视角（刷到哪了 / 还差多少） -->
-        <div class="col col-grades-nav">
-          <div class="col-hd"><b>刷课完成度</b><span class="r">全部已刷课程</span></div>
-          <ul class="col-body cnav" id="courseNav" tabindex="0" role="list"
-              aria-label="课程列表（↑↓ 滚动，PgUp/PgDn 翻页，Home/End 到两端）"></ul>
-          <button class="quiet-toggle" id="quietToggle" type="button" aria-expanded="false" hidden>
-            <span>已跳过</span><b id="quietCount">0</b>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-          </button>
-        </div>
-        <div class="col col-grades-plat">
-          <div class="col-hd"><b>已抓成绩</b><span class="r num" id="gPlatMeta"></span></div>
+        <!-- 合并原「刷课完成度」与「已抓成绩」为单一课程清单，彻底消除两份列表重复且不联动的问题 -->
+        <div class="col col-grades-list">
+          <div class="col-hd">
+            <b>课程列表</b>
+            <div class="gfilt" id="gFilt" role="tablist" aria-label="课程筛选">
+              <button class="gfilt-b on" type="button" data-f="all">全部</button>
+              <button class="gfilt-b" type="button" data-f="graded">有成绩</button>
+              <button class="gfilt-b" type="button" data-f="brushing">刷课中</button>
+            </div>
+          </div>
           <div class="col-body dbox" id="gCourseBox"></div>
         </div>
         <div class="col col-grades-detail">
-          <div class="col-hd"><b>考核项明细</b><span class="r num" id="gDetailMeta"></span></div>
+          <div class="col-hd"><b>课程详情</b><span class="r num" id="gDetailMeta"></span></div>
           <div class="col-body dbox" id="gDetailBox"></div>
           <div class="gaudit" id="gAudit"></div>
         </div>

@@ -68,6 +68,32 @@ def main():
               vr["ok"] and vr["version"] == "1.31.0" and os.path.isfile(os.path.join(vr["payload_root"], "程序", "serve.py")),
               vr)
 
+        # PyInstaller 打包版 zip（无 .py 文件，版本号从 _internal/CHANGELOG.md 兜底读取）
+        frozen_zip = os.path.join(tmp, "frozen.zip")
+        with zipfile.ZipFile(frozen_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("挂机助手/开始刷课.bat", b"@echo off\r\n")
+            zf.writestr("挂机助手/结束刷课.bat", b"@echo off\r\n")
+            zf.writestr("挂机助手/程序/挂机助手.exe", b"MZ-FAKE-EXE")
+            zf.writestr("挂机助手/程序/_internal/index.html", b"<html></html>")
+            zf.writestr("挂机助手/程序/_internal/CHANGELOG.md",
+                        "# 更新记录\n\n<!-- versions -->\n\n## v1.32.2 · 2026-12-09\n- 测试\n".encode("utf-8"))
+        vr_frozen = updater.verify_zip_package(frozen_zip, os.path.join(tmp, "ext_frozen"))
+        check("PyInstaller 打包版 zip 通过校验并从 CHANGELOG 兜底读出版本号",
+              vr_frozen["ok"] and vr_frozen["version"] == "1.32.2"
+              and os.path.isfile(os.path.join(vr_frozen["payload_root"], "程序", "挂机助手.exe")),
+              vr_frozen)
+
+        # 残缺 PyInstaller 打包版 zip（缺 _internal/index.html）应被拒绝
+        frozen_bad = os.path.join(tmp, "frozen_bad.zip")
+        with zipfile.ZipFile(frozen_bad, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("挂机助手/程序/挂机助手.exe", b"MZ-FAKE-EXE")
+        frozen_err = ""
+        try:
+            updater.verify_zip_package(frozen_bad, os.path.join(tmp, "ext_frozen_bad"))
+        except ValueError as e:
+            frozen_err = str(e)
+        check("缺 _internal/index.html 的残缺打包版 zip 被拒绝", "缺少关键文件" in frozen_err, frozen_err)
+
         # 残缺 zip 拒绝
         inc_zip = os.path.join(tmp, "incomplete.zip")
         _make_release_zip(inc_zip, ver="1.31.0", missing_file="程序/serve.py")

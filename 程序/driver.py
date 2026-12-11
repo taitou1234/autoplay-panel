@@ -635,6 +635,7 @@ def write_status(extra=None, force=False):
         "x_speed": round(_LOOP.get("x_speed", 0.0), 2),
         "os": ("windows" if sysplat.IS_WIN else ("macos" if sysplat.IS_MAC else "linux")),
         "video": _LOOP.get("video", {"exists": False}),
+        "ppt": _LOOP.get("ppt") or {"active": False},
         "quiz": _LOOP.get("quiz", {"active": False, "kind": None}),
         "needs_login": _LOOP.get("needs_login", False),
         "alert": _LOOP.get("alert"),
@@ -3045,6 +3046,7 @@ def _run_driver_loop(target, panel_guard):
                     if _media_left and time.time() - (_LOOP.get("reading_since") or 0) > 10:
                         _LOOP["reading_since"] = None
                         _LOOP["reading_name"] = None
+                        _LOOP["ppt"] = {"active": False}
                         _LOOP["kind"] = "video"
                         _LOOP.pop("_reading_task_scan_ts", None)
                         log("[阅读] 本节还有未完成的视频任务点,退出阅读去刷视频:", _name_now)
@@ -3113,6 +3115,7 @@ def _run_driver_loop(target, panel_guard):
                         _mark_section_skipped(_name_now, "阅读挂时超限未确认,已跳过")
                         _LOOP["reading_since"] = None
                         _LOOP["reading_name"] = None
+                        _LOOP["ppt"] = {"active": False}
                         _moved = False
                         try:
                             r = cdp.call("Runtime.evaluate", {"expression": _next_expr(), "returnByValue": True})
@@ -3173,6 +3176,7 @@ def _run_driver_loop(target, panel_guard):
                                 emit("⚠️ 翻页卡死，需要人工:" + _name_now)
                         _LOOP["reading_since"] = None
                         _LOOP["reading_name"] = None
+                        _LOOP["ppt"] = {"active": False}
                         emit("阅读任务完成确认,进入下一节")
                         log("[阅读] 平台确认阅读完成:", _name_now)
                         try:
@@ -3185,14 +3189,39 @@ def _run_driver_loop(target, panel_guard):
                             pass
                         last_video_click_ts = time.time()
                         continue
-                    # 等待完成：把阅读容器直接滚到底（学习通以“读过底部”+阅读时长授予任务点）。
-                    # 参考 uxuescript 的 handlePDF：重复 scrollTo，正常网速下无翻页一说。
-                    if time.time() - last_flip_ts > 12:
+                    # 等待完成：把阅读容器直接滚到底或逐页推进 PPT（学习通以“读过底部”+阅读时长授予任务点，雨课堂逐页点击）。
+                    _doc_gap = float(getattr(ADP, "doc_step_sec", 12) or 12)
+                    if time.time() - last_flip_ts > _doc_gap:
                         last_flip_ts = time.time()
-                        fr = _eval_pdf_module(cdp, SCROLL_PDF_JS)
+                        fr = _eval_pdf_module(cdp, SCROLL_PDF_JS) if getattr(ADP, "needs_iframe", False) else None
+                        if fr is None:
+                            try:
+                                fr = cdp.call("Runtime.evaluate", {"expression": SCROLL_PDF_JS, "returnByValue": True})
+                            except Exception:
+                                fr = None
                         fv = (fr or {}).get("result", {}).get("value")
                         if fv:
-                            log("[阅读] 滚到底:", str(fv)[:50])
+                            _fvs = str(fv)[:50]
+                            if _fvs.startswith("ppt:"):
+                                log("[PPT] 推进:", _fvs)
+                                emit("刷 PPT 进度: " + _fvs)
+                                try:
+                                    _ps = cdp.call("Runtime.evaluate", {"expression": "window.__YKT_PPT_STATE||null", "returnByValue": True})
+                                    _pv = (_ps or {}).get("result", {}).get("value")
+                                    if isinstance(_pv, dict) and int(_pv.get("total") or 0) > 0:
+                                        _LOOP["ppt"] = {
+                                            "active": True,
+                                            "cur": int(_pv.get("cur") or 0),
+                                            "total": int(_pv.get("total") or 0),
+                                            "unread": int(_pv.get("unread") or 0),
+                                            "done": bool(_pv.get("done")),
+                                            "title": str(_pv.get("title") or _name_now or "")[:40],
+                                        }
+                                        write_status()
+                                except Exception:
+                                    pass
+                            else:
+                                log("[阅读] 滚到底:", _fvs)
                     # 阅读期间也要刷新状态文件，防止看门狗把正常挂时长的驱动当卡死重启
                     if time.time() - _LOOP.get("_last_dw_ts", 0) > 8:
                         _LOOP["_last_dw_ts"] = time.time()

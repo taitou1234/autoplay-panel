@@ -24,8 +24,7 @@ import time
 
 SNAPSHOT = "grades_snapshot.json"
 
-PLANNED = [{"key": "zhihuishu", "name": "智慧树"},
-           {"key": "yuketang", "name": "雨课堂"}]
+PLANNED = [{"key": "zhihuishu", "name": "智慧树"}]
 
 ALIAS = {
     "uooc": "uooc", "优课": "uooc", "uooc.net.cn": "uooc",
@@ -72,10 +71,11 @@ def known_platforms():
         import platforms
         for d in platforms.describe():
             out.append({"key": d["key"], "name": d["name"],
-                        "has_source": d["key"] == "uooc", "planned": False})
+                        "has_source": d["key"] in ("uooc", "yuketang"), "planned": False})
     except Exception:
         out = [{"key": "uooc", "name": "优课", "has_source": True, "planned": False},
-               {"key": "chaoxing", "name": "学习通", "has_source": False, "planned": False}]
+               {"key": "chaoxing", "name": "学习通", "has_source": False, "planned": False},
+               {"key": "yuketang", "name": "雨课堂", "has_source": True, "planned": False}]
     for p in PLANNED:
         out.append({"key": p["key"], "name": p["name"],
                     "has_source": False, "planned": True})
@@ -134,7 +134,14 @@ def build(courses, tasks=None, overrides=None, generated_at=None,
         if row.get("read_empty"):
             read_empty_courses += 1
             continue
-        plat, psrc = platform_of(cid, gmap, ov)
+        explicit_plat = normalize_platform(row.get("platform"))
+        if normalize_platform(ov.get(cid)):
+            plat, psrc = platform_of(cid, gmap, ov)
+        elif explicit_plat:
+            plat = explicit_plat
+            psrc = str(row.get("platform_src") or "平台成绩接口")
+        else:
+            plat, psrc = platform_of(cid, gmap, ov)
         ckey = (plat, cid)
         if ckey in seen_course:
             dropped_courses += 1

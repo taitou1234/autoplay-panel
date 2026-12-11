@@ -23,7 +23,10 @@ function liveDead(){ return MODE === 'live' && LIVE_STALE; }
 function liveStopped(){ return liveDead() && (!LIVE_LAST || !LIVE_LAST.running); }
 const ADAPTER = {             // 真实 adapter 字段 → 平台卡键名
   'chaoxing.com': 'chaoxing',
-  'uooc.net.cn': 'uooc'
+  'uooc.net.cn': 'uooc',
+  'yuketang': 'yuketang',
+  'yuketang.cn': 'yuketang',
+  'yuketang.com': 'yuketang'
 };
 const liveData = {            // 实盘补充数据（课程名册 + 记忆进度 + 手工登记的课名）
   courses: null, coursesAt: 0,
@@ -41,7 +44,7 @@ const PLATS = {
   uooc:      {name:'优课',   color:'#2f81f7', rate:2.0, icon:'video'},
   chaoxing:  {name:'学习通', color:'#39c5cf', rate:1.5, icon:'star'},
   zhihuishu: {name:'智慧树', color:'#d29922', rate:1.0, icon:'tree',  planned:true},
-  yuketang:  {name:'雨课堂', color:'#db61a2', rate:1.0, icon:'drop',  planned:true}
+  yuketang:  {name:'雨课堂', color:'#db61a2', rate:1.5, icon:'drop'}
 };
 /* 图标：官方 lucide（github.com/lucide-icons/lucide，ISC 许可）的 24×24 线描，
    只抄 path、外壳仍走我们的 svgOf（1.7 描边）。此前为手描近似版，逐个换成官方版本；
@@ -486,7 +489,7 @@ function markTask(who, what, detail){
 function clearTask(){ window.TASK_EXTRA = null; }
 function currentTask(S){
   const s = (S && S.s) || {}, v = s.video || {}, c = s.course || {}, se = s.session || {};
-  const pn = ({chaoxing:'学习通', uooc:'优课', zhihuishu:'智慧树'})[S && S.plat] || (S && S.plat) || '挂机台';
+  const pn = ({chaoxing:'学习通', uooc:'优课', yuketang:'雨课堂', zhihuishu:'智慧树'})[S && S.plat] || (S && S.plat) || '挂机台';
   const rest = s.rest_until ? Math.max(0, s.rest_until - Date.now()/1000) : 0;
   const disc = window.DISC_STATE || {};
   const ex = window.TASK_EXTRA;
@@ -542,9 +545,19 @@ function currentTask(S){
     detail = '节间歇一口气 · 还剩 ' + (rest >= 60
       ? Math.ceil(rest/60) + ' 分' : Math.round(rest) + ' 秒');
   } else {
-    what = playWord(S); tone = (s.play_state === 'playing') ? 'ok' : 'off';
-    if (v.exists && v.d > 0) pct = Math.min(100, Math.round(v.t / v.d * 100));
-    detail = '本次 ' + fmt(se.elapsed_sec || 0);
+    const ppt = (!v.exists && s.ppt && s.ppt.active && s.ppt.total > 0) ? s.ppt : null;
+    if (ppt){
+      const pptDoneCnt = Math.max(0, ppt.total - (ppt.unread || 0));
+      what = ppt.done ? 'PPT 已读完' : '刷 PPT 中';
+      tone = 'ok';
+      pct = Math.min(100, Math.round((pptDoneCnt / ppt.total) * 100));
+      countText = ppt.cur + '/' + ppt.total + ' 页';
+      detail = (ppt.title ? ppt.title + ' · ' : '') + '第 ' + ppt.cur + '/' + ppt.total + ' 页';
+    } else {
+      what = playWord(S); tone = (s.play_state === 'playing') ? 'ok' : 'off';
+      if (v.exists && v.d > 0) pct = Math.min(100, Math.round(v.t / v.d * 100));
+      detail = '本次 ' + fmt(se.elapsed_sec || 0);
+    }
   }
   return {who: who, what: what, tone: tone, detail: detail, pct: pct, countText: countText,
           plat: pn, section: useful(c.current_section) || '', extra: exOk ? ex : null};
@@ -562,6 +575,7 @@ function renderHero(S){
   const xs = +s.x_speed || 0;
   const st = $('#hState');
   let word='已停止', cls='off', restNote='';
+  const ppt = (!v.exists && s.ppt && s.ppt.active && s.ppt.total > 0) ? s.ppt : null;
   if (standby){ word='待机中'; cls='off'; }
   else if (s.alert){ word='被平台拦住了'; cls='warn'; }
   else if (liveStopped()){ word='已停止'; cls='off'; }
@@ -578,6 +592,7 @@ function renderHero(S){
     word='休息中'; cls='off';
   }
   else if (s.paused){ word='已暂停'; cls='paused'; }
+  else if (ppt){ word = ppt.done ? 'PPT 已读完' : '刷 PPT 中'; cls = ppt.done ? 'done' : 'live'; }
   else if (PS === 'playing'){ word='播放中'; cls='live'; }
   else if (PS === 'stalled'){ word='画面卡住'; cls='paused'; }
   else if (PS === 'loading'){ word='视频加载中'; cls='paused'; }
@@ -620,29 +635,42 @@ function renderHero(S){
     : s.alert
     ? ((s.alert.code ? s.alert.code + ' ' : '') + '去刷课浏览器里输验证码')
     : s.needs_login ? '等你登录'
-    : (useful(c.current_section) || '暂无正在播放的小节');
+    : (useful(c.current_section) || (ppt && ppt.title) || '暂无正在播放的小节');
 
   /* 大进度条 + 数字 */
-  /* 大进度条 + 数字（没有视频时给个明白的空态） */
+  /* 大进度条 + 数字（没有视频且没有 PPT 时给个明白的空态） */
   const bar = $('#bar');
+  const hasProg = !!(v.exists || ppt);
   /* 空态换一套排版：隐藏 28px 的「—」和空轨道（见 CSS .hero.novideo），
      由 renderHero 每次刷新同步，避免停在空态后又切回有视频时样式不还原。 */
-  $('#pane-hero').classList.toggle('novideo', !v.exists);
+  $('#pane-hero').classList.toggle('novideo', !hasProg);
   $('#pane-hero').classList.toggle('standby', !!standby);
   $('#pane-hero').classList.toggle('blocked', !!(s.alert || s.needs_login));
+  const lblEl = $('#vprogLbl');
+  if (lblEl) lblEl.textContent = ppt ? 'PPT 进度' : '本节进度';
   /* 底色只认"真的在跑"：停了/断连时留一条绿进度，读起来像还在刷 */
   let bcls='bigtrack';
   if (v.exists && s.running){ bcls += (v.ended ? ' done' : ' live'); }
+  else if (ppt && s.running){ bcls += (ppt.done ? ' done' : ' live'); }
   bar.className = bcls;
   const d = v.d||0, t = v.t||0;
-  $('#barFill').style.width = (d>0 ? Math.min(100, t/d*100) : 0)+'%';
+  const pptDoneCnt = ppt ? Math.max(0, ppt.total - (ppt.unread || 0)) : 0;
+  const pptPct = ppt ? Math.min(100, Math.round((pptDoneCnt / ppt.total) * 100)) : 0;
+  $('#barFill').style.width = ppt ? (pptPct + '%') : ((d>0 ? Math.min(100, t/d*100) : 0)+'%');
   /* 本节大数字只说一遍"本节"；右侧给"还剩"，完整时间挪进悬停提示。
      剩余时间按实测速度折算（实测没读到时用目标倍速兜底），2x 下 10 分钟的视频就报 5 分钟 */
   const _sp = (PS === 'playing' && xs > 0.3) ? xs : (s.rate_target || P.rate || 1);
-  $('#vpct').textContent = (v.exists && d>0) ? ('本节 ' + Math.round(t/d*100) + '%') : '—';
+  $('#vpct').textContent = ppt
+    ? ('PPT ' + pptPct + '%')
+    : ((v.exists && d>0) ? ('本节 ' + Math.round(t/d*100) + '%') : '—');
   const _rem = d>0 ? (d - t)/Math.max(0.5, _sp) : 0;
   const vtEl = $('#vtime');
-  if (!v.exists){
+  if (ppt){
+    vtEl.textContent = ppt.done
+      ? ('PPT 已全部读完（' + ppt.total + ' / ' + ppt.total + ' 页）')
+      : ('第 ' + ppt.cur + ' / ' + ppt.total + ' 页 · 剩 ' + ppt.unread + ' 页未读');
+    vtEl.title = '当前课件总计 ' + ppt.total + ' 页';
+  } else if (!v.exists){
     vtEl.textContent = standby ? '点下方平台打开课程页' : '当前无播放中的视频';
   } else if (d>0){
     vtEl.textContent = (v.ended || t>=d) ? '本节到头了' : ('还剩 ' + fmt(_rem));
@@ -694,9 +722,18 @@ function renderHero(S){
     }
     const _bq = $('#bNQuiz');
     if (_bq){
-      const _n = (s.tasks||[]).filter(t=>t.state==='manual').length;
+      const _curPlat = S && S.plat;
+      const _platCourses = _curPlat ? COURSES.filter(x => x && x.plat === _curPlat) : [];
+      const _n = _platCourses.length
+        ? _platCourses.reduce((acc, x) => acc + (Number(x.manual) || 0), 0)
+        : (s.tasks || []).filter(t => t && t.state === 'manual').length;
       _bq.hidden = !_n;
-      if (_n) _bq.textContent = String(_n);
+      if (_n){
+        _bq.textContent = String(_n);
+        _bq.title = P.name + '有 ' + _n + ' 项测验/作业需人工处理';
+      } else {
+        _bq.title = '';
+      }
     }
   }catch(_){}
 
@@ -869,7 +906,7 @@ function renderHero(S){
    数据源两份：COURSES 提供课程名与已刷节数，liveData.progress 提供学习通官方的
    「任务点进度」（页面上没有这条线的课 = 没有任务点，标「不计进度」）。 */
 function navGroups(){
-  const order = ['chaoxing', 'uooc', 'zhihuishu', 'yuketang'];
+  const order = ['chaoxing', 'uooc', 'yuketang', 'zhihuishu'];
   const buckets = {};
   COURSES.forEach(x=>{
     const k = x.plat || 'chaoxing';
@@ -887,7 +924,7 @@ function navGroups(){
   return out;
 }
 async function refreshCourseProgress(){
-  const btn = document.querySelector('#courseNav .gref');
+  const btn = document.querySelector('#gCourseBox .gref, #courseNav .gref');
   if (btn) btn.classList.add('loading');
   try{
     const r = await (await fetch('/course_progress?force=1&t=' + Date.now(), {cache:'no-store'})).json();
@@ -1097,19 +1134,20 @@ function navRowEl(x){
 let navDoneOpen = null;    // 已刷完的课
 let navNoNeedOpen = null;  // 不计进度的课
 let navUnknownOpen = null;
+let _lastCourseSig = '';
 function renderCourseNav(){
-  /* 左侧列表标准：默认只显示“现在要处理的”——当前课 + 已扫描有进度的课；
-     未扫描 / 不用刷的课折叠。完整章节和小节详情放右侧，不把左侧撑满。 */
-  const ul = $('#courseNav');
-  if (!ul) return;
+  /* 同步通知成绩板块：COURSES 或扫描状态变化时刷新合并后的课程进度视图 */
   const scanning = !!(liveData.progress && liveData.progress.scanning);
-  /* sig 里不放 focusCid：点选一门课只是换个高亮，原来把它算进签名会让整张表
-     innerHTML='' 重建 14 张卡（每张卡都带进度条 + 统计格），点一下就是一次全量重排 ——
-     用户感知就是「点开很卡」。选中态改用 isSel 单独算，重建时也不会丢。 */
   const sig = 'nav5|' + (scanning ? '1' : '0') + '|' + dTab + '|' +
     COURSES.map(x => [String(x.id||''), x.done||0, x.total||0, x.ptDone, x.ptTotal,
       x.ptPct, x.ptCounted, x.plat, x.failed||0, x.manual||0, x.fresh||'',
       x.current||'', (x.plat === cur && x.name === RUNNING_COURSE[cur] ? 'r' : '')].join(':')).join('.');
+  if (sig !== _lastCourseSig){
+    _lastCourseSig = sig;
+    document.dispatchEvent(new CustomEvent('courses:updated'));
+  }
+  const ul = $('#courseNav');
+  if (!ul) return;
   if (ul.dataset.sig === sig) return;
   const keepY = ul.scrollTop;
   ul.dataset.sig = sig;
@@ -3510,6 +3548,9 @@ function liveCourses(st){
   const uoocItems = (liveData.progress && liveData.progress.uooc) || [];
   const uoocUpd = (liveData.progress && liveData.progress.uooc_updated_str) || '';
   const uoocIds = new Set(uoocItems.map(x => String(x.id || '')).filter(Boolean));
+  const yktItems = (liveData.progress && liveData.progress.yuketang) || [];
+  const yktUpd = (liveData.progress && liveData.progress.yuketang_updated_str) || '';
+  const yktIds = new Set(yktItems.map(x => String(x.id || '')).filter(Boolean));
   /* 当前这门课的“节数”一律用逐节完成标记（和主卡的小节口径同源）；
      sections_total 其实是任务点数，拿它当节数是把单位搞混，废弃 */
   const curMem = st.memory && st.memory.sections ? st.memory.sections : null;
@@ -3518,7 +3559,7 @@ function liveCourses(st){
      结果「计算机网络 / 环境化学」被算成学习通，还拿优课的任务当节数，
      显示 75% / 88%（真实是 64/64、40/40 已刷满）。按 id 命中优课列表的直接跳过，
      交给下面 uoocItems 那一段用优课的真实进度生成（2026-11-14） */
-  const rows = sc.filter(x => !uoocIds.has(String(x.courseid)))
+  const rows = sc.filter(x => !uoocIds.has(String(x.courseid)) && !yktIds.has(String(x.courseid)))
     .map(x=>{
     seen.add(String(x.courseid));
     const m = memAll[x.courseid] || {};
@@ -3561,7 +3602,7 @@ function liveCourses(st){
     if (!k || k === 'default' || seen.has(k)) return;
     /* 优课的课也会留一份 task_group（key 就是优课课程 id）。这里补进来会用
        「优课任务当节数」算出 75% / 88%，把真实的 64/64 盖掉。交给下面 uoocItems */
-    if (uoocIds.has(k)) return;
+    if (uoocIds.has(k) || yktIds.has(k)) return;
     seen.add(k);
     const m = memAll[k] || {};
     const tks = taskGroupsOf({task_groups: [g]})[0] || g;
@@ -3617,6 +3658,35 @@ function liveCourses(st){
       st: total && done >= total ? 'done' : 'pending',
       upd: uoocUpd ? uoocUpd.slice(5, 16) : '',
       fresh: uoocUpd ? uoocUpd.slice(5, 16) : '已同步'
+    });
+  });
+  /* 雨课堂课程：含具体每份 PPT 课件（带页码进度）与作业/考试节点 */
+  yktItems.forEach(x=>{
+    const id = String(x.id || '');
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const done = Number(x.done) || 0;
+    const total = Number(x.total) || 0;
+    const tasks = Array.isArray(x.tasks) ? x.tasks : [];
+    const manual = Number(x.manual) || tasks.filter(t => t && t.state === 'manual').length;
+    const isCur = (st.tab_url || '').indexOf('/' + id) >= 0 || (st.tab_url || '').indexOf('classroom_id=' + id) >= 0;
+    if (isCur && x.name) RUNNING_COURSE.yuketang = x.name;
+    rows.push({
+      plat: 'yuketang',
+      id,
+      clazzid: '',
+      name: x.name || ('课程 ' + id),
+      teacher: x.teacher || '—',
+      done,
+      total: total || null,
+      tasks,
+      current: (st.ppt && st.ppt.active && isCur && st.ppt.title) ? st.ppt.title : '',
+      failed: 0,
+      manual,
+      ...ptFields(null),
+      st: total && done >= total ? 'done' : (manual ? 'manual' : 'pending'),
+      upd: yktUpd ? yktUpd.slice(5, 16) : '',
+      fresh: isCur ? '实时' : (yktUpd ? yktUpd.slice(5, 16) : '已同步')
     });
   });
   /* 记忆里有、课程表里没有的老记录：优课那几门没有课程名册，只能按 id 列出来。

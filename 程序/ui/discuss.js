@@ -248,13 +248,21 @@
         roundTag.hidden = true;
       }
     }
-    /* 侧栏「讨论」行角标：跟这块大数字同源，切走也看得见还差多少 */
+    /* 侧栏「讨论」行角标：仅在优课在线或正在跑讨论时展示，避免离线残留数字误导 */
     const _bdg = document.getElementById('bNDiscuss');
     if (_bdg){
       const _blank = leftEl.parentNode.classList.contains('blank');
       const _v = _blank ? '' : String(leftEl.textContent || '');
-      if (/^\d+$/.test(_v) && Number(_v) > 0){ _bdg.hidden = false; _bdg.textContent = _v; }
-      else _bdg.hidden = true;
+      const _last = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) ? LIVE_LAST : null;
+      const _uoocOnline = !!(st.busy || (_last && ((_last.tabs && _last.tabs.uooc) || _last.platform_key === 'uooc')));
+      if (_uoocOnline && /^\d+$/.test(_v) && Number(_v) > 0){
+        _bdg.hidden = false;
+        _bdg.textContent = _v;
+        _bdg.title = '优课讨论还差 ' + _v + ' 条';
+      } else {
+        _bdg.hidden = true;
+        _bdg.title = '';
+      }
     }
   };
 

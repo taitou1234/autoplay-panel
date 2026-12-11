@@ -27,6 +27,8 @@ CORE_TESTS = [
     "程序/tests/test_cleanup.py",
     "程序/tests/test_browser_lease.py",
     "程序/tests/test_frontend_static.py",
+    "程序/tests/test_yuketang.py",
+    "程序/tests/test_grades_stat.py",
 ]
 
 

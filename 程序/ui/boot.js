@@ -75,24 +75,4 @@ document.addEventListener('click', () => { setTimeout(syncEllipsisTitles, 150); 
 setInterval(syncEllipsisTitles, 2000);
 syncEllipsisTitles();
 
-/* 刷课任务树：向下滚时顶部收成小标题，列表因此变高；向上滚回顶部再展开。
-   状态轮询会重建任务树、把 scrollTop 归零，所以以滚轮方向为准，
-   只在「用户正在滚」时才用 scrollTop 判断回顶，免得被重建抖掉。 */
-(()=>{
-  const list = document.querySelector('#dList'), sec = document.querySelector('#p-work');
-  if (!list || !sec) return;
-  let userScrolling = false, idleTimer = 0;
-  const setCompact = on => sec.classList.toggle('compact', on);
-  list.addEventListener('wheel', e=>{
-    if (!e.deltaY) return;
-    if (e.deltaY > 0 && list.scrollHeight <= list.clientHeight + 8) return;
-    userScrolling = true;
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(()=>{ userScrolling = false; }, 500);
-    setCompact(e.deltaY > 0);
-  }, {passive:true});
-  list.addEventListener('scroll', ()=>{
-    if (userScrolling && list.scrollTop <= 12) setCompact(false);
-  }, {passive:true});
-})();
 

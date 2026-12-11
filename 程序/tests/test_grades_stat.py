@@ -83,11 +83,11 @@ def main():
 
     # --- 平台清单 ---
     plats = G.known_platforms()
-    ck([p["key"] for p in plats] == ["uooc", "chaoxing", "zhihuishu", "yuketang"],
+    ck([p["key"] for p in plats] == ["uooc", "chaoxing", "yuketang", "zhihuishu"],
        "四家平台都登记，顺序固定")
-    ck(sum(1 for p in plats if p["has_source"]) == 1, "只有优课有成绩页数据源")
-    ck(all(p["planned"] for p in plats if p["key"] in ("zhihuishu", "yuketang")),
-       "未接入的两家标 planned")
+    ck(sum(1 for p in plats if p["has_source"]) == 2, "优课和雨课堂有成绩数据源")
+    ck(all(p["planned"] for p in plats if p["key"] == "zhihuishu"),
+       "未接入的智慧树标 planned")
 
     # --- 基础统计：不遗漏 + 口径 + 可核对 ---
     before = copy.deepcopy(rows)

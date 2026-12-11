@@ -565,6 +565,10 @@ REQUIRED_ZIP_FILES = (
     "程序/index.html",
     "程序/version.py",
 )
+REQUIRED_ZIP_FILES_FROZEN = (
+    "程序/挂机助手.exe",
+    "程序/_internal/index.html",
+)
 _BRAND_PAT = re.compile(r"挂机助手|开始刷课|结束刷课|一键刷课|一键退出|出问题点这个|autoplay|uooc", re.I)
 
 _UPGRADE_LOCK = threading.Lock()
@@ -877,6 +881,18 @@ def _read_version_py(path):
     return ""
 
 
+def _read_version_changelog(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            txt = fh.read(4096)
+        m = re.search(r"^##\s+v?(\d+\.\d+\.\d+)", txt, re.M)
+        if m:
+            return m.group(1).strip()
+    except Exception:
+        pass
+    return ""
+
+
 def verify_zip_package(zip_path, extract_dir):
     """校验新版 zip 完整性、防路径穿越，并解压自检必需文件与版本号。"""
     if not zip_path or not os.path.isfile(zip_path):
@@ -930,10 +946,10 @@ def verify_zip_package(zip_path, extract_dir):
 
     # 兼容两种便携包结构：
     # 1) 源码绿色版（程序/serve.py 等 .py 文件）
-    # 2) PyInstaller Windows 便携版（程序/挂机助手.exe + 程序/_internal/）
-    is_frozen_win_pkg = (
-        os.path.isfile(os.path.join(payload_root, "程序", "挂机助手.exe"))
-        and os.path.isdir(os.path.join(payload_root, "程序", "_internal"))
+    # 2) PyInstaller Windows 便携版（程序/挂机助手.exe + 程序/_internal/index.html）
+    is_frozen_win_pkg = all(
+        os.path.isfile(os.path.join(payload_root, *rel.split("/")))
+        for rel in REQUIRED_ZIP_FILES_FROZEN
     )
     if not is_frozen_win_pkg:
         missing = [rel for rel in REQUIRED_ZIP_FILES
@@ -942,6 +958,11 @@ def verify_zip_package(zip_path, extract_dir):
             raise ValueError("新版压缩包内容不完整，缺少关键文件：%s" % ", ".join(missing[:3]))
 
     pkg_ver = _read_version_py(os.path.join(payload_root, "程序", "version.py"))
+    if not pkg_ver:
+        for rel_cl in (("程序", "_internal", "CHANGELOG.md"), ("CHANGELOG.md",)):
+            pkg_ver = _read_version_changelog(os.path.join(payload_root, *rel_cl))
+            if pkg_ver:
+                break
     return {
         "ok": True,
         "kind": "zip",

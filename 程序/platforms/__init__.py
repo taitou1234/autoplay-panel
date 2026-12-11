@@ -11,13 +11,16 @@ import os
 
 from .uooc import UoocAdapter
 from .chaoxing import ChaoxingAdapter
+from .yuketang import YuketangAdapter
 
-ADAPTERS = (UoocAdapter, ChaoxingAdapter)
+ADAPTERS = (UoocAdapter, ChaoxingAdapter, YuketangAdapter)
 # key -> 适配器。key 是我们自己用的短名，其余中文/别名都指同一家。
 BY_NAME = {"uooc": UoocAdapter, "优课": UoocAdapter, "uooc.net.cn": UoocAdapter,
            "chaoxing": ChaoxingAdapter, "xuexitong": ChaoxingAdapter,
-           "学习通": ChaoxingAdapter, "超星": ChaoxingAdapter, "chaoxing.com": ChaoxingAdapter}
-KEYS = {"uooc": UoocAdapter, "chaoxing": ChaoxingAdapter}
+           "学习通": ChaoxingAdapter, "超星": ChaoxingAdapter, "chaoxing.com": ChaoxingAdapter,
+           "yuketang": YuketangAdapter, "雨课堂": YuketangAdapter,
+           "yuketang.cn": YuketangAdapter, "yuketang.com": YuketangAdapter}
+KEYS = {"uooc": UoocAdapter, "chaoxing": ChaoxingAdapter, "yuketang": YuketangAdapter}
 
 
 def all_adapters():

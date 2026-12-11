@@ -133,7 +133,7 @@ def courses():
         key = str(g.get("key") or "")
         if not key.isdigit():
             continue
-        if (g.get("platform") or "").strip() == "学习通":
+        if (g.get("platform") or "").strip() in ("学习通", "雨课堂"):
             continue
         out.append({"course_id": key, "name": g.get("name") or ""})
     return out
@@ -149,7 +149,7 @@ def tasks_manual():
     out = []
     for g in td.get("groups") or []:
         plat = (g.get("platform") or "").strip()
-        pkey = {"学习通": "chaoxing", "优课": "uooc"}.get(plat, "")
+        pkey = {"学习通": "chaoxing", "优课": "uooc", "雨课堂": "yuketang"}.get(plat, "")
         for t in g.get("tasks") or []:
             if t.get("state") != "manual":
                 continue
@@ -252,12 +252,6 @@ def sync(port=None, ids=None):
         cs = [c for c in cs if c["course_id"] in ids]
     st = {"ok": True, "courses_ok": 0, "courses_all": len(cs),
           "auto": 0, "kept_manual": 0, "dropped": 0, "errors": []}
-    if not cs:
-        # 新装的包第一次点刷新会走到这里：驱动还没扫过课程，tasks.json 没有 groups。
-        # 不报错，给一句能照做的话 —— 用户不需要知道 tasks.json 是什么。
-        st["msg"] = "还没扫到课程：先让刷课跑几分钟（它会扫描课程目录），再回来刷新"
-        st["hint"] = "no_courses"
-        return st
     seen = set()
     done = set()
     for c in cs:
@@ -292,9 +286,56 @@ def sync(port=None, ids=None):
             items[iid] = rec
             seen.add(iid)
             st["auto"] += 1
+
+    # 同步雨课堂作业/考试待办（如果浏览器里开着雨课堂）
+    ykt_res = {"ok": False, "courses_ok": 0, "courses_all": 0, "items": [], "errors": []}
+    try:
+        import yuketang_sync
+        ykt_res = yuketang_sync.sync_todos(port=port)
+    except Exception:
+        pass
+    ykt_done = set()
+    if ykt_res.get("ok"):
+        st["courses_all"] += int(ykt_res.get("courses_all") or 0)
+        st["courses_ok"] += int(ykt_res.get("courses_ok") or 0)
+        for r in ykt_res.get("items") or []:
+            cid = str(r.get("course_id") or "").strip()
+            name = (r.get("name") or "").strip()
+            if not cid or not name:
+                continue
+            ykt_done.add(cid)
+            due = due_norm(r.get("due")) or (r.get("due") or "")
+            iid = item_id("yuketang", cid, name)
+            old = items.get(iid) or {}
+            rec = {
+                "name": name, "course": r.get("course") or "", "platform": "雨课堂",
+                "course_id": cid, "due": due,
+                "start": due_norm(r.get("start")) or (r.get("start") or ""),
+                "status": (r.get("status") or "").strip(),
+                "score": (r.get("score") or "").strip(),
+                "kind": r.get("kind") or "作业",
+                "auto_due": due,
+                "src": "auto", "fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            if old.get("src") == "manual":
+                rec["due"] = old.get("due") or due
+                rec["src"] = "manual"
+                st["kept_manual"] += 1
+            items[iid] = rec
+            seen.add(iid)
+            st["auto"] += 1
+    elif not cs and ykt_res.get("errors"):
+        st["errors"].extend(ykt_res.get("errors") or [])
+
+    if not cs and not ykt_res.get("ok"):
+        st["msg"] = "还没扫到课程：先打开优课或雨课堂课程页，再回来刷新"
+        st["hint"] = "no_courses"
+        return st
+
     # 抓成功的课里，上次还在、这次没了的 auto 项 = 平台删了/改名了
+    done_all = done | ykt_done
     gone = [k for k, v in items.items()
-            if v.get("src") == "auto" and v.get("course_id") in done and k not in seen]
+            if v.get("src") == "auto" and v.get("course_id") in done_all and k not in seen]
     for k in gone:
         items.pop(k, None)
     st["dropped"] = len(gone)

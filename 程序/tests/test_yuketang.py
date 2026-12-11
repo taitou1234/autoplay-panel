@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""雨课堂平台适配器 + 待办/成绩解析 + 作业同步离线单元测试。"""
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROG = os.path.dirname(HERE)
+if PROG not in sys.path:
+    sys.path.insert(0, PROG)
+
+import grades_stat  # noqa: E402
+import hw  # noqa: E402
+import launcher  # noqa: E402
+import platform_info  # noqa: E402
+import platforms  # noqa: E402
+import yuketang_sync as ys  # noqa: E402
+
+PASS, FAIL = [], []
+
+
+def ck(cond, msg):
+    (PASS if cond else FAIL).append(msg)
+    print("%s  %s" % ("PASS" if cond else "FAIL", msg))
+
+
+def test_adapter_and_launcher():
+    adp = platforms.get_by_key("yuketang")
+    ck(adp is not None and adp.name == "雨课堂", "get_by_key('yuketang') 返回雨课堂适配器")
+    ck(platforms.get_by_key("雨课堂").__class__ is adp.__class__, "中文别名「雨课堂」可匹配")
+
+    for url in (
+        "https://pro.yuketang.cn/v2/web/studentCards/123456",
+        "https://changjiang.yuketang.cn/v2/web/studentLog/654321",
+        "https://www.yuketang.cn/v2/web/xcloud/video-student/998877",
+        "https://www.yuketang.com/lms/course/112233",
+    ):
+        a = platforms.get_adapter(url=url)
+        ck(a is not None and platforms.key_of(a) == "yuketang", "URL 命中雨课堂: %s" % url)
+        ck(a.is_brush(url), "识别为可刷课页: %s" % url)
+        ck(launcher._is_brush_url(url, "yuketang"), "launcher 识别为可刷课页: %s" % url)
+
+    ck(not adp.is_brush("https://www.yuketang.cn/v2/web/index"), "首页不算可刷课页")
+    ck(adp.tab_sig("https://pro.yuketang.cn/v2/web/studentCards/123456") == "123456", "tab_sig 提取课号")
+    ck(adp.tab_sig("https://changjiang.yuketang.cn/v2/web/studentLog/654321") == "654321", "tab_sig 提取日志页课号")
+    ck(adp.doc_step_sec == 3.0, "雨课堂 PPT 推进间隔为 3 秒")
+    ck("__YKT_AP_INJECTED" in adp.inject_text(PROG), "成功读取 inject_ykt.js")
+    ck(platform_info.platform_of_url("https://pro.yuketang.cn/v2/web/index") == "yuketang", "platform_info 识别 yuketang.cn")
+
+
+def test_yuketang_sync_parsers():
+    ck(ys.norm_ts("2026-12-20 23:59:00") == "2026-12-20T23:59", "字符串时间归一化")
+    ck(ys.norm_ts("2026/12/05") == "2026-12-05T23:59", "纯日期补 23:59")
+    ts_str = ys.norm_ts(1797782340000)
+    ck(len(ts_str) == 16 and ts_str[10] == "T", "毫秒时间戳归一化: %s" % ts_str)
+
+    now = 1796000000.0
+    courses = [{"classroom_id": 10001, "name": "0253014942", "course": {"name": "人工智能导论"}}]
+    acts = {
+        "10001": [
+            {"type": 2, "title": "第1章 绪论 PPT", "view": {"done": True}},
+            {"type": 2, "title": "第十三章测试题(2)", "count": 10, "view": {"depth": 1, "done": False}},
+            {"type": 14, "title": "4 酶--03（2）", "attend_status": True, "is_finished": True},
+            {"type": 19, "title": "第一次课后作业", "deadline": (now + 86400) * 1000, "view": {"done": False}},
+            {"type": 4, "title": "期中在线考试", "deadline": (now - 3600) * 1000, "view": {"done": False}},
+            {"type": 19, "title": "第二次作业", "deadline": (now + 86400) * 1000, "score": 95, "view": {"done": True}},
+            {"type": 17, "title": "随堂小测", "deadline": (now + 86400) * 1000, "is_submit": True},
+        ]
+    }
+    todos = ys.extract_todos(courses, acts, now_ts=now)
+    ck(len(todos) == 4, "过滤掉 type=2 PPT（含测试题标题）与 type=14 课堂考勤，保留 4 条作业/考试/测验")
+    ck(todos[0]["course"] == "人工智能导论", "优先取 course.name 而不是班级号")
+
+    fallback_rows = ys.build_grade_rows(courses, grade_payloads={}, activities_by_cid=acts)
+    fb_names = {it["name"]: it for it in fallback_rows[0]["items"]}
+    ck("PPT 课件完成率" in fb_names and fb_names["PPT 课件完成率"]["score_v"] == 50.0, "无总评接口时正确统计 PPT 完成率 (1/2=50%)")
+    ck("课堂出勤率" in fb_names and fb_names["课堂出勤率"]["score_v"] == 100.0, "无总评接口时正确统计课堂出勤率 (1/1=100%)")
+
+    prog_items = ys.build_progress_items(courses, acts)
+    ck(len(prog_items) == 1 and prog_items[0]["done"] == 1 and prog_items[0]["total"] == 2,
+       "build_progress_items 正确统计 PPT 份数 (1/2)")
+    p_tasks = prog_items[0]["tasks"]
+    ck(any("第十三章测试题(2)（1/10页）" in t["name"] and t["state"] == "in_progress" for t in p_tasks),
+       "build_progress_items 保留具体 PPT 页码与进行中状态")
+    ck(any(t["name"] == "[作业] 第一次课后作业" and t["state"] == "manual" for t in p_tasks),
+       "build_progress_items 正确标注需人工处理的作业")
+    by_name = {t["name"]: t for t in todos}
+    ck(by_name["第一次课后作业"]["status"] == "未提交" and by_name["第一次课后作业"]["kind"] == "作业", "未提交作业识别")
+    ck(by_name["期中在线考试"]["status"] == "已截止" and by_name["期中在线考试"]["kind"] == "考试", "已截止考试识别")
+    ck(by_name["第二次作业"]["status"] == "已批改" and by_name["第二次作业"]["score"] == "95", "已批改带分数识别")
+    ck(by_name["随堂小测"]["status"] == "已提交" and by_name["随堂小测"]["kind"] == "测验", "已提交测验识别")
+
+    rows = ys.build_grade_rows(
+        courses,
+        grade_payloads={
+            "10001": {
+                "total": 88.5,
+                "items": [
+                    {"name": "平时作业", "weight": 30, "score": 90, "weighted": 27.0, "done": 2},
+                    {"name": "期末考试", "weight": 70, "score": 87.86, "weighted": 61.5, "done": 1},
+                ],
+            }
+        },
+        activities_by_cid=acts,
+    )
+    ck(len(rows) == 1 and rows[0]["platform"] == "yuketang", "build_grade_rows 输出带 platform=yuketang")
+    st = grades_stat.build(rows, tasks={})
+    ykt_plat = next((p for p in st["platforms"] if p["key"] == "yuketang"), None)
+    ck(ykt_plat is not None and ykt_plat["course_count"] == 1 and ykt_plat["total_sum"] == 88.5,
+       "grades_stat.build 正确归属雨课堂并汇总总分")
+
+
+def test_hw_sync_merge_yuketang():
+    old_due = hw.DUE_PATH
+    old_tasks = hw.TASKS_PATH
+    old_sync_todos = ys.sync_todos
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            hw.DUE_PATH = os.path.join(td, "hw_deadlines.json")
+            hw.TASKS_PATH = os.path.join(td, "tasks.json")
+            ys.sync_todos = lambda port=9222: {
+                "ok": True,
+                "courses_ok": 1,
+                "courses_all": 1,
+                "items": [{
+                    "course_id": "20002",
+                    "course": "数据结构",
+                    "platform": "雨课堂",
+                    "name": "实验一",
+                    "kind": "作业",
+                    "start": "2026-12-01T08:00",
+                    "due": "2026-12-25T23:59",
+                    "status": "未提交",
+                    "score": "",
+                }],
+                "errors": [],
+            }
+            st = hw.sync(port=9222)
+            ck(st["ok"] is True and st["auto"] == 1, "hw.sync 成功合并雨课堂作业待办")
+            col = hw.collect()["items"]
+            iid = hw.item_id("yuketang", "20002", "实验一")
+            ck(iid in col and col[iid]["platform"] == "雨课堂" and col[iid]["status"] == "未提交",
+               "hw_deadlines.json 落盘且含雨课堂作业")
+
+            # 手改时间后再次同步，应保留手改时间
+            hw.put(iid, "实验一", "数据结构", "雨课堂", "2026-12-26T12:00")
+            st2 = hw.sync(port=9222)
+            col2 = hw.collect()["items"]
+            ck(st2["kept_manual"] == 1 and col2[iid]["due"] == "2026-12-26T12:00",
+               "再次同步保留用户手改截止时间")
+    finally:
+        hw.DUE_PATH = old_due
+        hw.TASKS_PATH = old_tasks
+        ys.sync_todos = old_sync_todos
+
+
+def main():
+    test_adapter_and_launcher()
+    test_yuketang_sync_parsers()
+    test_hw_sync_merge_yuketang()
+    print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))
+    return 0 if not FAIL else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

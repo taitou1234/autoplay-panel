@@ -21,6 +21,7 @@ class Adapter:
     inject_file = None           # 页面内常驻脚本文件名
     quiz_re = r"测验|作业|考试|测试"
     reading_re = ""              # 阅读类任务（如“拓展阅读”）：无视频但可挂时长，driver 会等待完成；空串=不处理
+    doc_step_sec = 12            # 文档/PPT 每次推进间隔秒数（学习通默认 12 秒，雨课堂 PPT 可设为 3 秒）
     # 同一页挂多个媒体任务点时，是否由 driver 逐个按住/放开（学习通需要，优课不需要）
     MULTI_MEDIA_HOLD = False
 

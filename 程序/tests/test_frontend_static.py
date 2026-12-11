@@ -29,9 +29,9 @@ def check(name, cond, detail=""):
 
 # 小窗（Document PiP）里的元素是运行时新建的，不在主文档里，单独排除
 PIP_PREFIX = "p-"
-# #dtInd 是旧版页签滑块，DOM 里已移除；syncTabIndicator() 第一行
-# `if (!bar || !ind) return` 有 null 检查，不会抛异常，别当成"缺失 id"误报。
-OPTIONAL = {"dtInd"}
+# #dtInd / #courseNav / #quietCount / #quietToggle 是旧版 DOM 中已移除的元素，
+# JS 侧均有空值保护，不会抛异常，别当成"缺失 id"误报。
+OPTIONAL = {"dtInd", "courseNav", "quietCount", "quietToggle"}
 
 
 def main():

@@ -36,11 +36,13 @@ PORT = int(os.environ.get("AUTOPLAY_CDP_PORT", "9222"))
 HOME_URL = {
     "uooc": "https://www.uooc.net.cn/",
     "chaoxing": "https://mooc1.chaoxing.com/",
+    "yuketang": "https://www.yuketang.cn/v2/web/index",
 }
 # 判断"这家是不是已经开着标签页"用的域名特征
 DOMAIN = {
     "uooc": ("uooc.net.cn",),
     "chaoxing": ("chaoxing.com", "edu.cn/star3"),
+    "yuketang": ("yuketang.cn", "yuketang.com"),
 }
 # 后台进度扫描临时打开的页面特征（不算用户手动开的正常平台标签）
 INTERNAL_SCAN_HINTS = (
@@ -57,6 +59,7 @@ LOGIN_HINTS = (
 BRUSH_HINTS = {
     "uooc": ("#/",),
     "chaoxing": ("studentstudy", "knowledge/cards", "ananas/modules"),
+    "yuketang": ("video-student", "studentcards", "studentlog", "courseware", "/lms/", "slide", "cards"),
 }
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 

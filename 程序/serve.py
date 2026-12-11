@@ -660,6 +660,11 @@ UOOC_PROGRESS_TTL = 600
 _UOOC_LOCK = threading.Lock()
 _UOOC_STATE = {"running": False, "last_try": 0.0, "err": ""}
 
+YKT_PROGRESS_PATH = os.path.join(APP_DIR, "ykt_progress.json")
+YKT_PROGRESS_TTL = 600
+_YKT_LOCK = threading.Lock()
+_YKT_STATE = {"running": False, "last_try": 0.0, "err": ""}
+
 _UOOC_PROGRESS_JS = r"""
 (async function () {
   function api(u) {
@@ -836,6 +841,74 @@ def uooc_progress_tick(force=False):
             "stale": stale, "scanning": running, "err": err, "note": note}
 
 
+def read_ykt_progress():
+    try:
+        with open(YKT_PROGRESS_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _ykt_progress_worker():
+    try:
+        import yuketang_sync
+        res = yuketang_sync.fetch_progress(port=_cdp_port())
+        if not res.get("ok"):
+            err = (res.get("errors") or [{}])[0].get("msg") or "读取雨课堂课程进度失败"
+            with _YKT_LOCK:
+                _YKT_STATE["err"] = str(err)[:160]
+            return
+        data = {
+            "items": res.get("items") or [],
+            "updated": time.time(),
+            "updated_str": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        tmp = YKT_PROGRESS_PATH + ".%d.tmp" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        sysplat.replace_retry(tmp, YKT_PROGRESS_PATH)
+        with _YKT_LOCK:
+            _YKT_STATE["err"] = ""
+    except Exception as e:
+        with _YKT_LOCK:
+            _YKT_STATE["err"] = str(e)[:160]
+    finally:
+        with _YKT_LOCK:
+            _YKT_STATE["running"] = False
+
+
+def ykt_progress_tick(force=False):
+    """返回雨课堂课程进度缓存；缓存过期就起后台线程统计，不阻塞面板请求。"""
+    now = time.time()
+    cache = read_ykt_progress()
+    items = cache.get("items") or []
+    updated = float(cache.get("updated") or 0)
+    stale = (not items) or (now - updated > YKT_PROGRESS_TTL)
+    note = ""
+    with _YKT_LOCK:
+        if (STANDBY["v"] or STOPPED["v"] or not _browser_port_up()) and not force:
+            note = "待机中 · 选择平台后自动同步"
+        elif now < float(_BOOTING_STATUS.get("until") or 0.0) and not force:
+            note = "正在打开平台，稍后自动同步"
+        elif LEASE.is_busy() and not force:
+            note = "浏览器正被「%s」占用，稍后自动统计" % LEASE.status().get("label", "其他任务")
+        elif (not force) and (not _has_active_platform_tab("yuketang")):
+            note = "雨课堂未登录或未打开，暂不自动同步"
+        elif not _YKT_STATE["running"] and (force or stale) \
+                and (force or now - _YKT_STATE["last_try"] > 30):
+            _YKT_STATE["running"] = True
+            _YKT_STATE["last_try"] = now
+            _YKT_STATE["err"] = ""
+            threading.Thread(target=_ykt_progress_worker, daemon=True).start()
+    with _YKT_LOCK:
+        running = _YKT_STATE["running"]
+        err = _YKT_STATE["err"]
+    return {"items": items, "updated": updated,
+            "updated_str": cache.get("updated_str", ""),
+            "stale": stale, "scanning": running, "err": err, "note": note}
+
+
 def _progress_worker():
     """统计线程：成功后原子写缓存；失败把原因留给接口显示。"""
     try:
@@ -901,8 +974,9 @@ def course_progress_tick(force=False):
         _cool = _PROGRESS_STATE.get("cooldown_until", 0.0)
     if _cool > now and err:
         note = err + "（6 小时内不再自动刷新，登录后点刷新即可）"
-    # 优课是另一套接口/缓存，合并到同一个响应里，看板不用再多拉一次。
+    # 优课和雨课堂各自独立接口/缓存，合并到同一个响应里，看板不用再多拉一次。
     uo = uooc_progress_tick(force=force)
+    ykt = ykt_progress_tick(force=force)
     return {"ok": True, "items": items, "updated": updated,
             "updated_str": cache.get("updated_str", ""),
             "stale": stale, "scanning": running, "err": err, "note": note,
@@ -911,7 +985,13 @@ def course_progress_tick(force=False):
             "uooc_updated_str": uo.get("updated_str") or "",
             "uooc_scanning": bool(uo.get("scanning")),
             "uooc_err": uo.get("err") or "",
-            "uooc_note": uo.get("note") or ""}
+            "uooc_note": uo.get("note") or "",
+            "yuketang": ykt.get("items") or [],
+            "yuketang_updated": ykt.get("updated") or 0,
+            "yuketang_updated_str": ykt.get("updated_str") or "",
+            "yuketang_scanning": bool(ykt.get("scanning")),
+            "yuketang_err": ykt.get("err") or "",
+            "yuketang_note": ykt.get("note") or ""}
 
 
 # ---------------- 答题助手：抓题复制 / 识别填答案 ----------------
@@ -2406,7 +2486,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 import grades_stat
                 # 真读约 15 秒/门，统一走浏览器租约锁（自动暂停/恢复驱动并防并发抢 tab）。
                 with LEASE.hold("grades"):
-                    res = grades.all_courses(_cdp_port(), ids=None, max_age=0)
+                    res = []
+                    uooc_err = ""
+                    try:
+                        res = list(grades.all_courses(_cdp_port(), ids=None, max_age=0) or [])
+                    except Exception as _ge:
+                        uooc_err = str(_ge)[:120]
+                    ykt_rows = []
+                    try:
+                        import yuketang_sync
+                        ykt_res = yuketang_sync.fetch_grades(_cdp_port())
+                        if ykt_res.get("ok"):
+                            ykt_rows = ykt_res.get("courses") or []
+                    except Exception:
+                        pass
+                    if not res and not ykt_rows and uooc_err:
+                        raise RuntimeError(uooc_err)
+                    res.extend(ykt_rows)
                 now = time.strftime("%Y-%m-%d %H:%M:%S")
                 grades_stat.snapshot_save(res, cached_at=now)
                 tasks = {}
@@ -3163,7 +3259,7 @@ def _ensure_platform_tab(plat):
     返回 (ok, msg, target_id)。
     """
     import launcher as _launcher
-    plat_names = {"uooc": "优课", "chaoxing": "学习通"}
+    plat_names = {"uooc": "优课", "chaoxing": "学习通", "yuketang": "雨课堂"}
     if plat not in _launcher.HOME_URL:
         return False, "暂不支持平台：%s" % plat, ""
     with _SWITCH_LOCK:
