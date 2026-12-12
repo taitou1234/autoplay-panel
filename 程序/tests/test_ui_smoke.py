@@ -108,6 +108,15 @@ def main():
               ev("(document.querySelector('#hState')||{}).textContent"))
         check("课程表有数据", (ev("COURSES.length") or 0) > 0, ev("COURSES.length"))
 
+        # 默认课程视图是图标网格（v1.33.23 起）：首屏就该是课程卡，不是逐行任务树
+        ev("dTab='courses'; tFilter='all'; dView='icon'; renderDetail(); 1")
+        time.sleep(0.4)
+        nc = ev("document.querySelectorAll('#dList .ccard').length")
+        check("默认课程视图是图标网格", (nc or 0) > 0, nc)
+        # 下面几条断言针对列表视图（列表才有 .crow / .crow-sub 结构）
+        ev("dView='list'; renderDetail(); 1")
+        time.sleep(0.4)
+
         # 逐个页签
         # 「任务」已并入「课程」（v1.15.0）：courses 展开后就是逐节任务清单，
         # 单独 dTab='tasks' 不再有分支，这里一并去掉
@@ -140,7 +149,7 @@ def main():
                  "if(!st.length) return 'no-row';"
                  "return st.every(function(x){return x.textContent==='要人工'})})()")
         check("筛选「要人工」只剩要人工的行", man is True, man)
-        ev("tFilter='all'; cTouched.clear(); renderDetail(); 1")
+        ev("tFilter='all'; cTouched.clear(); dView='icon'; renderDetail(); 1")
 
         # 设置弹层：打开 → 点倍速 → 关掉（不点保存，不动真配置）
         ok = ev("(function(){try{document.querySelector('#btnSet').click();"

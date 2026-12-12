@@ -1330,11 +1330,15 @@ function cnavEdges(ul){
    tFilter  = 全部|要人工|失败|已忽略
    cTouched = 每门课的展开状态（用户点过才记，没点过的走默认：正在刷的那门展开） */
 let dTab = 'courses', tFilter = 'all';
-/* 课程列表视图：list=逐行任务树（默认）/ icon=课程卡网格。
+/* 课程页的排列与筛选：cSort=排序方式，cPlat=平台筛选（'' = 全部） */
+let cSort = 'default';
+let cPlat = '';
+/* 课程列表视图：icon=课程卡网格（默认）/ list=逐行任务树。
    选择存在 localStorage，重启面板还是上次那个。图标模式只做总览，
-   点卡切回列表并展开那门课——逐节/章节/开刷入口都不复制第二套。 */
-let dView = 'list';
-try { if (localStorage.getItem('dview') === 'icon') dView = 'icon'; } catch(e){}
+   点卡弹出课程详情——逐节/章节/开刷入口都不复制第二套。
+   键名用 dview2：老版本存过 dview=list，不能让它把新默认顶掉。 */
+let dView = 'icon';
+try { if (localStorage.getItem('dview2') === 'list') dView = 'list'; } catch(e){}
 /* 图标视图里正在原地展开的那门课（点卡=展开/收起，不跳列表） */
 let courseDlgCid = '';             // 图标视图弹出层正在看哪门课（'' = 没开）
 const cTouched = new Map();
@@ -1464,6 +1468,47 @@ function sortCourses(arr){
     for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
     return String(a.name || '').localeCompare(String(b.name || ''), 'zh');
   });
+}
+/* 课程页排序：默认（当前平台优先 + 进度近）/ 按进度（最欠的在前）/ 按平台 / 最近更新 */
+function orderCourses(arr, statOf){
+  const base = arr.slice();
+  if (cSort === 'recent'){
+    return base.sort((a, b)=>String(b.upd || '').localeCompare(String(a.upd || '')));
+  }
+  if (cSort === 'platform'){
+    return base.sort((a, b)=>{
+      const pa = PLAT_ORDER.indexOf(a.plat), pb = PLAT_ORDER.indexOf(b.plat);
+      if (pa !== pb) return (pa < 0 ? 9 : pa) - (pb < 0 ? 9 : pb);
+      return String(a.name || '').localeCompare(String(b.name || ''), 'zh');
+    });
+  }
+  if (cSort === 'progress'){
+    /* 完成度低的排前面：最欠账的先刷；同完成度按剩余多的在前。
+       口径必须和卡片/行上显示的百分比一致（任务点优先），否则排序看起来是乱的 */
+    const pctOf = x=>{
+      /* 和行上/卡片上写的百分比用同一个公式，避免"看着 100% 却排在 0% 前面" */
+      if (x.ptCounted === true) return Math.min(100, x.ptPct || 0);
+      if (x.total) return Math.round((x.done || 0) * 100 / x.total);
+      return 101;   /* 没读到进度的排最后 */
+    };
+    return base.sort((a, b)=>{
+      const pa = pctOf(a), pb = pctOf(b);
+      if (pa !== pb) return pa - pb;
+      const ra = (a.total || 0) - (a.done || 0), rb = (b.total || 0) - (b.done || 0);
+      if (ra !== rb) return rb - ra;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'zh');
+    });
+  }
+  return sortCourses(arr);
+}
+/* 一门课是否命当前筛选（平台 + 任务状态） */
+function courseHits(x, stat){
+  if (cPlat && x.plat !== cPlat) return false;
+  if (tFilter === 'manual' && !(stat && stat.manual)) return false;
+  if (tFilter === 'fail' && !(stat && stat.failed)) return false;
+  if (tFilter === 'junk' && !(stat && stat.ignored)) return false;
+  if (tFilter === 'absent' && !x.absent) return false;
+  return true;
 }
 /* 演示模式没有真实任务表：用 fakeSections 造一份同结构的，渲染/统计一条路走 */
 function statOfCourse(c){
@@ -1657,7 +1702,7 @@ function renderDetail(){
     /* 展开状态也算内容：点了展开/收起必须立刻重画。
        注意要带上 false 的那些键 —— 只拼 true 的话，「收起全部」之后
        签名跟「一个都没点过」一样，画面不刷新，第一门课还张着。 */
-    sig += '/' + tFilter + '/' + dView + '|' +
+    sig += '/' + tFilter + '/' + dView + '/' + cPlat + '/' + cSort + '|' +
       [...cTouched].map(([k, v]) => k + (v ? '1' : '0')).join(',');
     sig += '|' + COURSES.map(x=>String(x.id)+':'+x.done+':'+(x.total||0)+':'+
       (x.ptPct==null?'':x.ptPct)+':'+(x.ptCounted==null?'?':(x.ptCounted?1:0))+':'+
@@ -1687,41 +1732,44 @@ function renderDetail(){
     const want = tFilter==='manual' ? 'manual' : tFilter==='fail' ? 'failed'
       : tFilter==='junk' ? 'ignored' : null;
     const statOf = new Map();
+    COURSES.forEach(x=>statOf.set(String(x.id || x.name), statOfCourse(x)));
+    /* 排序 + 筛选只算一次，列表和图标墙共用同一份结果 */
+    const ordered = orderCourses(COURSES, statOf);
+    const vis = ordered.filter(x=>courseHits(x, statOf.get(String(x.id || x.name))));
     let sumDone = 0, sumAll = 0, sumManual = 0, sumFail = 0, sumJunk = 0;
-    COURSES.forEach(x=>{
-      const s = statOfCourse(x);
-      statOf.set(String(x.id || x.name), s);
-      sumDone += s.done; sumAll += s.total;
-      sumManual += s.manual; sumFail += s.failed; sumJunk += s.ignored;
+    vis.forEach(x=>{
+      const s = statOf.get(String(x.id || x.name)) || {};
+      sumDone += s.done || 0; sumAll += s.total || 0;
+      sumManual += s.manual || 0; sumFail += s.failed || 0; sumJunk += s.ignored || 0;
     });
-    $('#dLead').textContent = want
-      ? ('只看' + (want==='manual' ? '要人工' : want==='fail' ? '失败' : '已忽略') +
-         ' · ' + (want==='manual' ? sumManual : want==='fail' ? sumFail : sumJunk) +
-         ' 项 / 共 ' + sumAll + ' 项')
-      : (COURSES.length + ' 门课 · 完成 ' + sumDone + ' / ' + sumAll);
+    /* 顶上那行说清「现在在看哪一坨」：平台 / 任务状态 + 门数与完成度 */
+    const fNames = [];
+    if (cPlat) fNames.push((PLATS[cPlat] || {}).name || cPlat);
+    if (want) fNames.push(want === 'manual' ? '要人工' : want === 'fail' ? '失败' : '已忽略');
+    if (tFilter === 'absent') fNames.push('有缺勤');
+    $('#dLead').textContent = (fNames.length ? fNames.join(' · ') + ' · ' : '') +
+      (vis.length + ' 门课 · 完成 ' + sumDone + ' / ' + sumAll);
     /* 「要人工 / 失败」不再在这行重复一遍：下面筛选条上已经各有一个数字，
        同一屏里三处报同一个数，读者要花力气确认它们是不是一回事。 */
     /* 默认展开哪门：正在刷的那门；没有在跑的（刚开面板 / 已停止）就展开第一门还欠任务的，
        否则一进来全是收起状态，等于把「任务」这个信息藏起来了。 */
-    const runAny = COURSES.some(x => x.plat===cur && x.name===RUNNING_COURSE[cur]);
+    const runAny = vis.some(x => x.plat===cur && x.name===RUNNING_COURSE[cur]);
     /* 按渲染顺序（平台分组 + 进度）取第一门还欠账的：
        用 COURSES 原序取会撞上「默认展开的那门其实排在列表第 4 个」 */
     const firstOpenCid = runAny ? '' : (()=>{
-      const f = sortCourses(COURSES).find(x=>{
+      const f = vis.find(x=>{
         const s = statOf.get(String(x.id || x.name));
         return s && s.total > s.done;
       });
       return f ? String(f.id || f.name) : '';
     })();
-    if (dView === 'icon') renderCourseCards(ul, { want, statOf });
-    else sortCourses(COURSES).forEach(x=>{
+    if (dView === 'icon') renderCourseCards(ul, { want, statOf, list: vis });
+    else vis.forEach(x=>{
       const CP = PLATS[x.plat];
       const isRunning = x.plat===cur && x.name===RUNNING_COURSE[cur];
       const cid = String(x.id || x.name);
       const stat = statOf.get(cid);
       const hitN = want ? stat.rows.filter(r=>r.state===want).length : 0;
-      /* 筛选时有命中的课必须露出来，哪怕平时收在侧边隐藏区 */
-      if (want && !hitN) return;
       const open = want ? true
         : (cTouched.has(cid) ? !!cTouched.get(cid)
           : (isRunning || (!runAny && cid === firstOpenCid)));
@@ -2097,47 +2145,121 @@ function taskGroupsOf(st){
 function renderTF(S){
   const bar = $('#tFilters');
   if (dTab !== 'courses'){ bar.hidden = true; bar.dataset.sig = ''; return; }
-  const stat = COURSES.map(c=>statOfCourse(c));
-  const cMan = stat.reduce((n,s)=>n+s.manual, 0);
-  const cFail = stat.reduce((n,s)=>n+s.failed, 0);
-  const cJunk = stat.reduce((n,s)=>n+s.ignored, 0);
-  const cAll = stat.reduce((n,s)=>n+(s.total||0), 0);
-  const items = [['all','全部',cAll]];
-  if (cMan) items.push(['manual','要人工',cMan]);
-  if (cFail) items.push(['fail','失败',cFail]);
-  if (cJunk) items.push(['junk','已忽略',cJunk]);
-  /* dView 也算签名：图标模式要藏「展开/收起全部」，只切视图时这条必须重画 */
-  const sig = 'tf|c|' + dView + '|' + tFilter + '|' + items.map(i=>i[0]+i[2]).join(',');
+
+  /* 排序下拉只绑一次；值跟着 cSort 走 */
+  const sel = $('#cSortSel');
+  if (sel){
+    if (!sel.dataset.wired){
+      sel.dataset.wired = '1';
+      sel.onchange = ()=>{
+        cSort = sel.value || 'default';
+        detailJumped = '';
+        const dl = $('#dList'); if (dl) dl.scrollTop = 0;
+        renderDetail();
+      };
+    }
+    if (sel.value !== cSort) sel.value = cSort;
+  }
+
+  /* 计数按「其它维度」算：平台数忽略平台本身，状态数带上平台筛选 */
+  const stats = new Map();
+  COURSES.forEach(c=>stats.set(String(c.id || c.name), statOfCourse(c)));
+  const countPlat = (p)=>{
+    let n = 0;
+    COURSES.forEach(c=>{
+      if (c.plat !== p) return;
+      const st = stats.get(String(c.id || c.name)) || {};
+      if (tFilter === 'manual' && !st.manual) return;
+      if (tFilter === 'fail' && !st.failed) return;
+      if (tFilter === 'junk' && !st.ignored) return;
+      if (tFilter === 'absent' && !c.absent) return;
+      n++;
+    });
+    return n;
+  };
+  const inPlat = COURSES.filter(c=>!cPlat || c.plat === cPlat)
+    .map(c=>({ c, st: stats.get(String(c.id || c.name)) || {} }));
+  const sum = k => inPlat.reduce((n, o)=>n + (o.st[k] || 0), 0);
+  const cAll = sum('total'), cMan = sum('manual'), cFail = sum('failed'), cJunk = sum('ignored');
+  const cAbsent = inPlat.filter(o=>o.c.absent).length;
+  const platKeys = PLAT_ORDER.filter(p=>PLATS[p]).slice().sort((a, b)=>{
+    if (a === cur) return -1;
+    if (b === cur) return 1;
+    return countPlat(b) - countPlat(a);
+  });
+
+  const sig = ['tf', dView, cPlat, tFilter, cAll, cMan, cFail, cJunk, cAbsent,
+    platKeys.map(p=>p + countPlat(p)).join('.')].join('|');
   if (bar.dataset.sig === sig) return;
   bar.dataset.sig = sig;
   bar.hidden = false;
   bar.innerHTML = '';
-  items.forEach(([key,label,n])=>{
+
+  const chip = (label, n, on, fn, cls)=>{
     const b = document.createElement('button');
-    b.className = tFilter===key ? 'on' : '';
-    b.innerHTML = label + '<span class="n"></span>';
-    b.querySelector('.n').textContent = n;
-    b.onclick = ()=>{
-      if (tFilter === key) return;
-      tFilter = key;
-      detailJumped = '';
-      renderDetail();
-    };
-    bar.appendChild(b);
+    b.className = (on ? 'on ' : '') + (cls || '');
+    b.innerHTML = label + (n == null ? '' : '<span class="n"></span>');
+    if (n != null) b.querySelector('.n').textContent = n;
+    b.onclick = fn;
+    return b;
+  };
+  const group = (lab)=>{
+    const g = document.createElement('span');
+    g.className = 'tf-group';
+    if (lab){
+      const l = document.createElement('span');
+      l.className = 'tf-lab';
+      l.textContent = lab;
+      g.appendChild(l);
+    }
+    return g;
+  };
+  const pick = (plat, task)=>{
+    cPlat = plat || '';
+    tFilter = task || 'all';
+    detailJumped = '';
+    renderDetail();
+  };
+
+  /* 状态组：全部 / 要人工 / 失败 / 已忽略 / 有缺勤（点亮的再点一次 = 取消） */
+  const gs = group('状态');
+  gs.appendChild(chip('全部', cAll, !cPlat && tFilter === 'all', ()=>pick('', 'all')));
+  if (cMan) gs.appendChild(chip('要人工', cMan, tFilter === 'manual',
+    ()=>pick(cPlat, tFilter === 'manual' ? 'all' : 'manual')));
+  if (cFail) gs.appendChild(chip('失败', cFail, tFilter === 'fail',
+    ()=>pick(cPlat, tFilter === 'fail' ? 'all' : 'fail')));
+  if (cJunk) gs.appendChild(chip('已忽略', cJunk, tFilter === 'junk',
+    ()=>pick(cPlat, tFilter === 'junk' ? 'all' : 'junk')));
+  if (cAbsent) gs.appendChild(chip('缺勤', cAbsent + ' 门', tFilter === 'absent',
+    ()=>pick(cPlat, tFilter === 'absent' ? 'all' : 'absent'), 'tf-warn'));
+  bar.appendChild(gs);
+
+  /* 平台组：只有真有几门才出，避免一排 0 */
+  const gp = group('平台');
+  let platShown = 0;
+  platKeys.forEach(p=>{
+    const n = countPlat(p);
+    if (!n && cPlat !== p) return;
+    const CP = PLATS[p];
+    platShown++;
+    const b = chip(CP.name, n, cPlat === p, ()=>pick(cPlat === p ? '' : p, tFilter));
+    b.style.setProperty('--chip', CP.color);
+    b.className += ' tf-plat';
+    gp.appendChild(b);
   });
-  /* 展开/收起全部：533 项逐门点开太累，给一个总的。
-     两个按钮包成一组：右栏窄到 330 时它们会整组换行，
-     以前是「展开全部」留在上一行、「收起全部」掉到下一行左端。 */
-  /* 展开/收起全部：533 项逐门点开太累，给一个总的。
-     两个按钮包成一组：右栏窄到 330 时它们会整组换行，
-     以前是「展开全部」留在上一行、「收起全部」掉到下一行左端。
-     图标视图没有展开概念，这两个按钮直接不出。 */
+  if (platShown) bar.appendChild(gp);
+
+  if (cPlat || tFilter !== 'all'){
+    bar.appendChild(chip('清除筛选', null, false, ()=>pick('', 'all'), 'tf-clear'));
+  }
+
+  /* 展开/收起全部：图标视图没有展开概念，直接不出 */
   if (dView !== 'icon'){
     const acts = document.createElement('span');
     acts.className = 'tf-acts';
     const exp = document.createElement('button');
     exp.className = 'tf-allbtn';
-    exp.textContent = '展开全部';
+    exp.textContent = '展开';
     exp.onclick = ()=>{
       COURSES.forEach(c=>cTouched.set(String(c.id || c.name), true));
       detailJumped = '';
@@ -2145,7 +2267,7 @@ function renderTF(S){
     };
     const col = document.createElement('button');
     col.className = 'tf-allbtn';
-    col.textContent = '收起全部';
+    col.textContent = '收起';
     col.onclick = ()=>{
       COURSES.forEach(c=>cTouched.set(String(c.id || c.name), false));
       detailJumped = '';
@@ -2174,7 +2296,7 @@ function renderViewSeg(){
       const b = e.target.closest('button[data-v]');
       if (!b || b.dataset.v === dView) return;
       dView = b.dataset.v === 'icon' ? 'icon' : 'list';
-      try { localStorage.setItem('dview', dView); } catch(err){}
+      try { localStorage.setItem('dview2', dView); } catch(err){}
       detailJumped = '';
       const dl = $('#dList');
       if (dl) dl.scrollTop = 0;
@@ -2193,15 +2315,14 @@ function renderViewSeg(){
    环 40px 贴着字号走（<64px 不往环里塞百分比文字，数字放环左侧做主读数）。 */
 function renderCourseCards(ul, ctx){
   const { want, statOf } = ctx;
-  const list = sortCourses(COURSES).filter(x=>{
+  const list = (ctx.list || sortCourses(COURSES)).filter(x=>{
     const CP = PLATS[x.plat] || {};
     const stat = statOf.get(String(x.id || x.name));
-    /* 和列表同一条隐藏规则：没进度记录 / 还没接入的课，主视图不摆 */
+    /* 和列表同一条隐藏规则：没进度记录 / 还没接入的课，主视图不摆
+       （排序和平台/状态筛选已由 renderDetail 统一算好传进来） */
     const quiet = !want && ((x.ptCounted === false) || CP.planned ||
       (!x.ptCounted && !x.total && !x.done && !(stat && stat.total)));
-    if (quiet) return false;
-    if (want && stat && !stat.rows.some(r=>r.state === want)) return false;
-    return true;
+    return !quiet;
   });
   ul.innerHTML = '';
   if (!list.length){
@@ -2447,7 +2568,7 @@ function courseDetailEl(x, stat, CP){
   toList.onclick = ()=>{
     closeCourseDlg();
     dView = 'list';
-    try { localStorage.setItem('dview', 'list'); } catch(err){}
+    try { localStorage.setItem('dview2', 'list'); } catch(err){}
     cTouched.set(cid, true);
     focusCid = cid;
     detailJumped = '';

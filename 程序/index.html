@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>挂机台</title>
-<link rel="stylesheet" href="/ui/app.css?v=1.33.22">
-<script>const VER = '1.33.22';</script>
-<script defer src="/ui/debug_overlay.js?v=1.33.22"></script>
-<script defer src="/ui/core.js?v=1.33.22"></script>
-<script defer src="/ui/quiz.js?v=1.33.22"></script>
-<script defer src="/ui/discuss.js?v=1.33.22"></script>
-<script defer src="/ui/grades.js?v=1.33.22"></script>
-<script defer src="/ui/hw.js?v=1.33.22"></script>
-<script defer src="/ui/overview.js?v=1.33.22"></script>
-<script defer src="/ui/boot.js?v=1.33.22"></script>
+<link rel="stylesheet" href="/ui/app.css?v=1.33.23">
+<script>const VER = '1.33.23';</script>
+<script defer src="/ui/debug_overlay.js?v=1.33.23"></script>
+<script defer src="/ui/core.js?v=1.33.23"></script>
+<script defer src="/ui/quiz.js?v=1.33.23"></script>
+<script defer src="/ui/discuss.js?v=1.33.23"></script>
+<script defer src="/ui/grades.js?v=1.33.23"></script>
+<script defer src="/ui/hw.js?v=1.33.23"></script>
+<script defer src="/ui/overview.js?v=1.33.23"></script>
+<script defer src="/ui/boot.js?v=1.33.23"></script>
 </head>
 <body data-boot>
 <!-- 进度环渐变（图标视图用）：stop-color 走主题变量，亮/暗自动跟着变 -->
@@ -38,7 +38,7 @@
         </span>
         <div class="brand-txt">
           <span class="brand">挂机台</span>
-          <span class="ver" id="verTag" title="点击检查更新与公告">v1.33.22</span>
+          <span class="ver" id="verTag" title="点击检查更新与公告">v1.33.23</span>
         </div>
       </div>
       <div class="nav-hd-acts">
@@ -215,6 +215,15 @@
         <div class="work-bar">
           <p class="dlead" id="dLead">—</p>
           <nav class="tfbar" id="tFilters" hidden></nav>
+          <label class="csort" title="课程排序方式">
+            <span>排序</span>
+            <select id="cSortSel">
+              <option value="default">默认</option>
+              <option value="progress">按进度</option>
+              <option value="platform">按平台</option>
+              <option value="recent">最近更新</option>
+            </select>
+          </label>
           <nav class="dview" id="dViewSeg" hidden aria-label="课程视图切换">
             <button type="button" data-v="list" aria-pressed="false">
               <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>列表</button>

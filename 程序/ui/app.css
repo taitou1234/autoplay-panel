@@ -686,11 +686,11 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
   padding:5px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);
   font-variant-numeric:tabular-nums;
 }
-.tfbar{flex:1;display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.tfbar{flex:1;display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .tfbar button{
-  height:30px;padding:0 13px;border-radius:999px;border:1px solid var(--line);
-  background:var(--card);font-size:12.5px;color:var(--fg2);
-  display:inline-flex;align-items:center;gap:6px;transition:all var(--t-1) var(--e-out);
+  height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--line);
+  background:var(--card);font-size:12px;color:var(--fg2);
+  display:inline-flex;align-items:center;gap:5px;transition:all var(--t-1) var(--e-out);
 }
 .tfbar button .n{font-size:11.5px;color:var(--fg3);font-variant-numeric:tabular-nums}
 .tfbar button:hover{border-color:var(--line-hover);color:var(--fg);background:var(--card2)}
@@ -700,7 +700,7 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
 }
 .tfbar button.on .n{color:var(--info)}
 .tfbar .tf-acts{margin-left:auto;display:flex;gap:6px}
-.tfbar .tf-allbtn{height:30px;padding:0 11px;font-size:12px;color:var(--fg3)}
+.tfbar .tf-allbtn{height:28px;padding:0 9px;font-size:11.5px;color:var(--fg3)}
 .tfbar .tf-allbtn:hover{color:var(--fg)}
 
 /* ── 视图切换：列表 / 图标（只切课程列表区，实时刷课区不动） ── */
@@ -718,6 +718,43 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
 .dview button.on{background:var(--row);color:var(--fg);font-weight:600}
 .dview button:focus-visible{outline:2px solid var(--blue-hi);outline-offset:1px}
 .dview svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* ── 排序下拉（课程页） ── */
+.csort{display:inline-flex;align-items:center;gap:6px;flex:none;
+  font-size:11.5px;color:var(--fg3);font-weight:600}
+.csort select{
+  height:28px;padding:0 22px 0 8px;border-radius:8px;border:1px solid var(--line);
+  background:var(--card);color:var(--fg2);font-size:12px;font-weight:500;
+  appearance:none;-webkit-appearance:none;cursor:pointer;
+  background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),
+                   linear-gradient(135deg,currentColor 50%,transparent 50%);
+  background-position:calc(100% - 12px) 12px, calc(100% - 8px) 12px;
+  background-size:4px 4px,4px 4px;background-repeat:no-repeat;
+  transition:border-color var(--t-1) var(--e-out),color var(--t-1) var(--e-out);
+}
+.csort select:hover{border-color:var(--line2);color:var(--fg)}
+.csort select:focus-visible{outline:2px solid var(--blue-hi);outline-offset:1px}
+
+/* ── 筛选条分组：状态 / 平台 + 清除 ── */
+.tf-group{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.tf-lab{font-size:11px;font-weight:600;color:var(--fg3);letter-spacing:.02em;margin-right:1px}
+.tf-group + .tf-group{position:relative;margin-left:8px;padding-left:12px}
+.tf-group + .tf-group::before{
+  content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);
+  width:1px;height:16px;background:var(--line);
+}
+.tfbar .tf-plat{padding-left:10px}
+.tfbar .tf-plat::before{
+  content:"";width:6px;height:6px;border-radius:50%;flex:none;
+  background:var(--chip,var(--fg3));margin-right:1px;
+}
+.tfbar .tf-plat.on{border-color:color-mix(in srgb, var(--chip) 55%, transparent);
+  background:color-mix(in srgb, var(--chip) 14%, transparent)}
+.tfbar .tf-warn .n{color:var(--warn)}
+.tfbar .tf-clear{
+  border-style:dashed;color:var(--fg3);background:transparent;padding:0 10px;
+}
+.tfbar .tf-clear:hover{color:var(--fg);border-color:var(--line-hover);background:var(--card2)}
 
 /* ── 图标视图：课程卡网格 ──
    一屏多看，只做总览；点卡切回列表并展开那门课（逐节/章节/开刷入口都在列表里）。 */
