@@ -10,7 +10,11 @@ import time
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_ROOT = os.path.join(SRC, "dist")
 os.makedirs(OUT_ROOT, exist_ok=True)
-DEST = os.path.join(OUT_ROOT, "挂机助手-微信版")
+FINAL = os.path.join(OUT_ROOT, "挂机助手-微信版")
+# 先构建到临时目录，全部自检通过后再替换正式目录。
+# 原来是「一上来就把正式目录移进废纸篓」，之后 REQUIRED / AST 自检失败会 sys.exit(1)，
+# 上一次完好的产物就凭空消失了，只能去废纸篓捞（2026-12-11 审查发现）。
+DEST = os.path.join(OUT_ROOT, ".building-挂机助手-微信版")
 
 
 def to_trash(p):
@@ -46,7 +50,9 @@ elif "--platform" in sys.argv:
         raise SystemExit("微信分发包只出 Windows 版（2026-12-11 定）。\n"
                          "macOS 请用根目录的 build_mac.command 出 .app / .dmg。")
 
-# 参数校验通过后再动 dist 目录：先删后校验的话，一次误传 --mac 就会把现成目录挪走。
+# 参数校验通过后才动临时目录。注意这里只清 .building-，正式目录 FINAL 要保持原样，
+# 直到全部自检通过、文件都写完，才在脚本末尾一次性替换 —— 中途任何 sys.exit(1)
+# 都不会影响上一次的可用产物。
 if os.path.isdir(DEST):
     to_trash(DEST)
 os.makedirs(DEST)
@@ -325,3 +331,9 @@ with open(os.path.join(prog_dst, "使用说明.txt"), "w", encoding="utf-8-sig",
 top_items = sorted(os.listdir(DEST))
 print("目录已生成:", DEST)
 print("根目录内容（共 %d 项）:" % len(top_items), top_items)
+
+# ---------- 全部检查通过，才把临时目录替换成型 ----------
+if os.path.isdir(FINAL):
+    to_trash(FINAL)
+os.replace(DEST, FINAL)
+print("发布目录已就绪:", FINAL)

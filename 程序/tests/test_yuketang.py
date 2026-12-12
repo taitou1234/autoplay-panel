@@ -49,6 +49,61 @@ def test_adapter_and_launcher():
     ck(platform_info.platform_of_url("https://pro.yuketang.cn/v2/web/index") == "yuketang", "platform_info 识别 yuketang.cn")
 
 
+def test_login_and_scroll_js():
+    """2026-12-12 两处线上事故的回归闸门。
+
+    1) 登录判据：会话过期后页面落到 /web/?next=/v2/web/studentCards/...，
+       旧逻辑用 location.href 匹配业务路径会命中 query 里的 next=，
+       把登录页判成「已登录」→ 驱动永不暂停，一直刷存不了量的页面。
+    2) 缩略图坐标：scrollIntoView 会把容器 scrollTop 改掉（实测 7483），
+       和 swiper 自己的 translate 叠加，坐标偏移几千像素 → 点错位置，
+       表现成「有的页怎么点都不消」（77 页只认 9 页）。
+    """
+    adp = platforms.get_by_key("yuketang")
+    lg = adp.LOGIN_JS
+
+    ck("location.pathname" in lg, "LOGIN_JS 用 pathname 判业务路径")
+    # 只看代码段（注释里提到 href 不算）：「读 href 再匹配」才是那个致命写法
+    _code = lg[lg.find("var p ="):] if "var p =" in lg else lg
+    ck("location.href" not in _code, "LOGIN_JS 代码段不用 location.href 判业务路径")
+    ck("扫码登录" in lg and "账号登录" in lg, "LOGIN_JS 覆盖真实登录页文案「账号登录/扫码登录」")
+    ck("二维码失效" in lg or "登录已过期" in lg, "LOGIN_JS 覆盖会话过期文案")
+    # 标题判据必须是「以登录结尾」，不能是「含登录」——否则「登录系统设计 - 雨课堂」整门课会被判失效
+    ck("登录\\s*$" in lg, "标题判据锚定在结尾（避免课程名含「登录」误伤）")
+    # 登录信号必须在业务路径之前判断
+    i_login = lg.find("扫码登录")
+    i_biz = lg.find("v2\\/web\\/(index|studentlog|studentcards")
+    ck(i_login > 0 and i_biz > 0 and i_login < i_biz, "登录信号优先于业务路径兜底")
+
+    sc = adp.SCROLL_PDF_JS
+    ck("slideTo" in sc, "SCROLL_PDF_JS 用 swiper.slideTo 定位缩略图")
+    ck("scrollTop = 0" in sc or "scrollTop=0" in sc, "SCROLL_PDF_JS 点击前把容器 scrollTop 归零")
+    ck(".pptThumbsSwiper" in sc and "swiper" in sc, "SCROLL_PDF_JS 显式取 swiper 实例")
+
+    # 语法闸门：注入脚本必须是合法 JS（Python 侧看不出语法错，线上会静默 ppt:err）
+    import subprocess
+    for name in ("LOGIN_JS", "SCROLL_PDF_JS", "NEXT_JS", "MEMORY_JS", "PROGRESS_JS"):
+        src = getattr(adp, name, "")
+        if not src:
+            ck(False, "%s 为空" % name)
+            continue
+        p = os.path.join(tempfile.mkdtemp(), name + ".js")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("var x = (" + src + ");\n")
+        r = subprocess.run(["node", "--check", p], capture_output=True)
+        ck(r.returncode == 0, "%s JS 语法合法" % name)
+
+    # 接口挑课件脚本挂在 doc_next_js 上（不是大写常量），单独校验
+    dnj = getattr(adp, "doc_next_js", "") or ""
+    ck(bool(dnj), "doc_next_js 已挂到雨课堂适配器")
+    if dnj:
+        p = os.path.join(tempfile.mkdtemp(), "doc_next.js")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("var x = (" + dnj + ");\n")
+        r = subprocess.run(["node", "--check", p], capture_output=True)
+        ck(r.returncode == 0, "doc_next_js JS 语法合法")
+
+
 def test_yuketang_sync_parsers():
     ck(ys.norm_ts("2026-12-20 23:59:00") == "2026-12-20T23:59", "字符串时间归一化")
     ck(ys.norm_ts("2026/12/05") == "2026-12-05T23:59", "纯日期补 23:59")
@@ -157,6 +212,7 @@ def test_hw_sync_merge_yuketang():
 
 def main():
     test_adapter_and_launcher()
+    test_login_and_scroll_js()
     test_yuketang_sync_parsers()
     test_hw_sync_merge_yuketang()
     print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))

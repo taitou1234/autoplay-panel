@@ -26,25 +26,39 @@ DOC_STEP_SEC = 3.0
 READING_RE_PATTERN = r"课件|PPT|幻灯片|图文|文档|讲义|阅读|资料|预习"
 QUIZ_RE_PATTERN = r"测验|作业|考试|测试|试卷|习题|问卷|讨论|互评"
 
-LOGIN_JS = (
-    "(function(){"
-    "var u=(location.href||'').toLowerCase();"
-    "if(u.indexOf('/login')>=0||u.indexOf('passport')>=0) return true;"
-    # 已经是我们的课页/首页时一律判为已登录。雨课堂从旧版 /web?next=... 跳新版时，
-    # 中间会有一瞬间 body 还没渲染、title 还是旧值；旧逻辑「title 含『登录』或
-    # 全页文案正则」正好在这瞬间命中，把登录好的状态判成失效并自动暂停
-    # （2026-12-11 现场 23:37:05：用户明明已登录，看板显示「登录已失效」）。
-    "if(/(?:v2\\/web\\/(?:index|studentlog|studentcards|video-student)|\\/lms\\/)/.test(u)) return false;"
-    "if(document.querySelector('input[type=password],.login-qrcode,#qrcode,[class*=login-form],[class*=LoginForm]')) return true;"
-    "var t=(document.title||'').trim();"
-    "if(/^(?:登录|用户登录|登录页)(?:\\s*[-|]\\s*雨课堂)?$/.test(t)) return true;"
-    # 文案判据只认「短页面 + 登录关键词」：首页/课页文案很长，角落里也可能有
-    # 「手机号登录」这种入口文字，按全页正则匹配会稳定误报。
-    "var b=(document.body&&document.body.innerText)||'';"
-    "if(b.length>0 && b.length<300 && /微信扫码登录|请使用微信扫一扫|手机号登录|验证码登录/.test(b)) return true;"
-    "return false;"
-    "})()"
-)
+LOGIN_JS = r"""(function(){
+  // 判据顺序铁律：登录信号优先，业务路径最后兜底。
+  // 2026-12-12 现场：会话过期后页面落到 https://www.yuketang.cn/web/?next=/v2/web/studentCards/...
+  // 旧逻辑用 location.href 匹配业务路径，正好命中 query 里 next= 嵌的 /v2/web/studentCards，
+  // 于是登录页被判成「已登录」(LOGIN_JS=false) → 驱动永不暂停，会一直刷一个存不了量的页面。
+  // 所以下面一律用 location.pathname 判业务路径，登录信号放最前面。
+  var p = (location.pathname || '').toLowerCase();
+  var t = (document.title || '').trim();
+  var b = (document.body && document.body.innerText) || '';
+
+  // 1) 硬信号：密码框 / 二维码 / 登录表单容器
+  try {
+    if (document.querySelector('input[type=password],.login-qrcode,#qrcode,[class*=login-form],[class*=LoginForm],[class*=loginForm],[class*=qrcode],[class*=Qrcode]')) return true;
+  } catch (e) {}
+
+  // 2) URL 自身就是登录/认证页
+  if (p.indexOf('/login') >= 0 || p.indexOf('passport') >= 0) return true;
+
+  // 3) 短页面 + 登录文案（登录页实测约 200 字；课页/首页普遍上千字，
+  //    角落里就算有「手机号登录」入口也不会误伤）
+  if (b.length > 0 && b.length < 500
+      && /扫码登录|账号登录|微信快捷登录|手机号登录|验证码登录|二维码失效|登录已过期|请重新登录/.test(b)) return true;
+
+  // 4) 标题「以登录结尾」才算登录页（雨课堂实测「雨课堂网页版-登录」）。
+  //    不能用「标题含登录」：课程名完全可能是「登录系统设计 - 雨课堂」，
+  //    那样整门课都会被判成失效（2026-12-12 fixture 实测复现）。
+  if (t.length > 0 && t.length <= 40 && /(?:^|[-|_—\s])登录\s*$/.test(t)) return true;
+
+  // 5) 业务路径 → 已登录。只看 pathname，绝不用 href：query 里的 next= 会骗人。
+  if (/(^|\/)v2\/web\/(index|studentlog|studentcards|video-student)/.test(p) || /\/lms\//.test(p)) return false;
+
+  return false;
+})()"""
 
 TASK_KIND_JS = r"""(function(){
   try {
@@ -160,7 +174,22 @@ SCROLL_PDF_JS = r"""(function(){
 
       var sEl = slides[pick];
       var clickEl = sEl.querySelector('.thumbImg-container') || sEl.querySelector('.container') || sEl;
-      try { clickEl.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) { try { clickEl.scrollIntoView(); } catch (e2) {} }
+      // 缩略图是纵向 swiper（overflow:hidden + transform 位移），绝不能用 scrollIntoView：
+      // 它会把容器的 scrollTop 改掉（实测爬到 7483），而 swiper 自己的 translate 同时在推，
+      // 两者叠加把整条列表送到视口上方一万多像素，元素的 getBoundingClientRect().top 变成
+      // 负几千 → 驱动按这个坐标点，实际点到的是别的东西（空白或已读页），
+      // 表现成「有的页怎么点都不消」：2026-12-11 现场第五节 77 页只认 9 页、第十章 270 页只认 80 页。
+      // 正确做法：把容器 scrollTop 归零，只让 swiper 自己定位（实测 reset 后 top 回到容器顶 82px）。
+      try {
+        var _box = slides[pick] && slides[pick].parentElement && slides[pick].parentElement.parentElement;
+        if (_box && typeof _box.scrollTop === 'number' && _box.scrollTop !== 0) _box.scrollTop = 0;
+        var _sw = document.querySelector('.pptThumbsSwiper') && document.querySelector('.pptThumbsSwiper').swiper;
+        if (_sw && typeof _sw.slideTo === 'function') {
+          if (_sw.activeIndex !== pick) _sw.slideTo(pick, 0);
+        } else {
+          try { clickEl.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) { try { clickEl.scrollIntoView(); } catch (e2) {} }
+        }
+      } catch (e) {}
       try { clickEl.click(); } catch (e) {}
       var unreadAfter = Math.max(0, unreadList.length - 1);
       window.__YKT_PPT_STATE = {

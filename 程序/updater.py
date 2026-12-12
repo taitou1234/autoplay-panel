@@ -50,19 +50,47 @@ _CACHE = {"ts": 0.0, "key": "", "data": None}
 
 
 def parse_ver(v):
-    """把 'v1.30.3' / '1.30.3-beta' 解析成可比较的整数元组 (1, 30, 3)。"""
+    """把 'v1.30.3' / '1.30.3-beta' / '1.33.4.0' 解析成可比较的整数元组。
+
+    只取「第一段连续的点分数字」作为版本号主体，后面碰到 - _ + 空格就截断：
+    '1.33.4-build2026' 必须解析成 (1,33,4)，不能把后缀里的 2026 当成第 4 段
+    （否则同版本会被判成「有新版本」，每次检查都弹更新提示）。
+    """
     s = str(v or "").strip()
     if s.startswith(("v", "V")):
         s = s[1:]
-    nums = [int(x) for x in re.findall(r"\d+", s)[:4]]
+    m = re.search(r"\d+(?:\.\d+)*", s)
+    if not m:
+        return (0, 0, 0)
+    nums = [int(x) for x in m.group(0).split(".")][:4]
     while len(nums) < 3:
         nums.append(0)
     return tuple(nums)
 
 
+def safe_pkg_name(asset_name, ext):
+    """把外部可控的 asset_name 收敛成安全的安装包文件名。
+
+    asset_name 来自远端 JSON（GitHub 列表 / 自定义 manifest）或 /update/apply 请求体。
+    直接 os.path.join(work_dir, asset_name) 时传 "../../evil.zip" 就能把文件写出临时目录，
+    随后被当成安装包执行。只取 basename，并强制保留安装包扩展名。
+    """
+    name = os.path.basename(str(asset_name or "").replace("\\", "/")).strip()
+    if not name or name in (".", "..") or "/" in name or "\\" in name:
+        return "update" + ext
+    if not name.lower().endswith((".zip", ".dmg")):
+        return "update" + ext
+    return name
+
+
 def compare_ver(cur, latest):
     """返回 -1（有新版）/ 0（相同）/ 1（本地更新）。"""
     a, b = parse_ver(cur), parse_ver(latest)
+    # 长度不同的元组直接比较会判错：Python 里 (1,33,4) < (1,33,4,0) 为 True，
+    # 于是 "1.33.4" 对 "v1.33.4.0" 会一直显示「有新版本」。补齐到同长度再比。
+    n = max(len(a), len(b))
+    a = a + (0,) * (n - len(a))
+    b = b + (0,) * (n - len(b))
     if a < b:
         return -1
     if a > b:
@@ -791,6 +819,11 @@ def _download_single(url, dest_path, timeout=90, progress_cb=None):
                         progress_cb(written, total, pct)
     if written <= 0:
         raise ValueError("下载到的文件为空")
+    # 服务器声明的长度和实际落盘字节不一致 = 连接中途断了。
+    # 原来的实现只在 written==0 时报错，短读会静默通过，把截断包交给安装流程
+    # （macOS 上安装脚本已经把旧 .app 移走，解压失败就只剩废纸篓可捞）。
+    if total > 0 and written != total:
+        raise ValueError("下载不完整：应为 %d 字节，实际 %d 字节" % (total, written))
     return written
 
 
@@ -1014,12 +1047,25 @@ def verify_zip_package(zip_path, extract_dir):
 
 
 def verify_dmg_package(dmg_path):
-    """校验 macOS .dmg 安装包基础完整性。"""
+    """校验 macOS .dmg 安装包基础完整性。
+
+    只判「≥64KB」是不够的：网络中断留下的截断包往往也有几十 MB，
+    解压时才发现坏，而那时旧 .app 已经被移走了。DMG 的 UDIF 格式要求
+    文件**末尾 512 字节**是 koly trailer（前 4 字节为 b'koly'），
+    截断包一定没有。这条能低成本挡住绝大多数下坏的情况。
+    """
     if not dmg_path or not os.path.isfile(dmg_path):
         raise ValueError("找不到下载的 DMG 安装包")
     size = os.path.getsize(dmg_path)
-    if size < 1024 * 64:
+    if size < 1024 * 1024:
         raise ValueError("DMG 文件过小（%d 字节），可能下载失败" % size)
+    try:
+        with open(dmg_path, "rb") as fh:
+            fh.seek(max(0, size - 512))
+            if fh.read(4) != b"koly":
+                raise ValueError("DMG 结构不完整（缺少 koly 尾部签名），文件可能没下完")
+    except OSError as exc:
+        raise ValueError("无法读取 DMG 校验尾部：%s" % exc)
     return {"ok": True, "kind": "dmg", "dmg_path": dmg_path, "size": size}
 
 
@@ -1467,7 +1513,7 @@ def generate_upgrade_script(stage_root, install_root, current_pid, current_versi
             "",
             "mkdir -p \"$TRASH_DIR\"",
             "if [ -d \"$APP_DST\" ]; then",
-            "  mv \"$APP_DST\" \"$TRASH_DIR/%s-旧版-v%s-%s\"" % (app_base, ver_tag, stamp),
+            "  mv \"$APP_DST\" \"$TRASH_DIR/%s-旧版-v%s-%s-$$\"" % (app_base, ver_tag, stamp),
             "fi",
             "ditto \"$NEW_APP\" \"$APP_DST\"",
             "xattr -dr com.apple.quarantine \"$APP_DST\" >/dev/null 2>&1 || true",
@@ -1504,8 +1550,36 @@ def generate_upgrade_script(stage_root, install_root, current_pid, current_versi
             "STAGE_ROOT=%s" % _sh_q(os.path.abspath(stage_root)),
             "INSTALL_ROOT=%s" % _sh_q(os.path.abspath(install_root)),
             "TRASH_DIR=%s" % _sh_q(trash_default),
-            "TRASH_GROUP=\"$TRASH_DIR/挂机助手-旧版-v%s-%s\"" % (ver_tag, stamp),
+            # 目录名必须唯一：只带「秒级时间戳」时，同一秒内跑两次（回滚后立刻重试）
+            # 会撞名，第二次的 mv 目标已存在 → 旧版被搬进 TRASH_GROUP/程序/程序 里嵌套，
+            # 回滚也跟着错位。带上脚本自己的 PID。
+            "TRASH_GROUP=\"$TRASH_DIR/挂机助手-旧版-v%s-%s-$$\"" % (ver_tag, stamp),
             "PRESERVE_DIR=%s" % _sh_q(os.path.join(os.path.abspath(sdir), "preserve-data")),
+            "",
+            # 回滚保护：脚本是「先 mv 旧版 → 再 cp 新版」，set -e 下 cp 一旦失败
+            # （磁盘满/权限/被杀软占用）就整体中止，安装目录只剩根启动器、程序/ 没了，
+            # 也不会重启。ERR trap 负责把已移进废纸篓组的旧版搬回原位。
+            "ROLLBACK_DONE=0",
+            "rollback() {",
+            "  if [ \"$ROLLBACK_DONE\" = \"1\" ]; then return 0; fi",
+            "  ROLLBACK_DONE=1",
+            "  set +e",
+            "  echo '升级失败，正在回滚旧版…' >&2",
+            "  if [ -e \"$INSTALL_ROOT/.程序-new\" ]; then",
+            "    mv \"$INSTALL_ROOT/.程序-new\" \"$TRASH_GROUP/程序-未完成-$(date +%s)\" 2>/dev/null || true",
+            "  fi",
+            "  if [ -d \"$TRASH_GROUP/程序\" ] && [ ! -e \"$INSTALL_ROOT/程序\" ]; then",
+            "    mv \"$TRASH_GROUP/程序\" \"$INSTALL_ROOT/程序\"",
+            "  fi",
+            "  for _mf in %s; do" % managed_str,
+            "    if [ -e \"$TRASH_GROUP/$_mf\" ] && [ ! -e \"$INSTALL_ROOT/$_mf\" ]; then",
+            "      mv \"$TRASH_GROUP/$_mf\" \"$INSTALL_ROOT/$_mf\"",
+            "    fi",
+            "  done",
+            "  echo '已回滚到升级前的版本，请稍后重试或手动下载新版。' >&2",
+            "  exit 1",
+            "}",
+            "trap rollback ERR",
             "",
             "# 1. 等待旧主进程优雅退出（最多 25 秒）",
             "for i in $(seq 1 50); do",
@@ -1533,8 +1607,18 @@ def generate_upgrade_script(stage_root, install_root, current_pid, current_versi
             "  fi",
             "done",
             "",
-            "# 4. 放置新版 程序/ 与启动器/关闭器到原位",
-            "cp -R \"$STAGE_ROOT/程序\" \"$INSTALL_ROOT/程序\"",
+            "# 4. 放置新版：先整体复制到 .程序-new，自检关键文件后再改名到原位。",
+            "#    直接 cp -R 到 程序/ 的话，中途失败会留下半个目录，且旧版已在废纸篓组里，",
+            "#    程序就彻底起不来了。",
+            "NEW_TMP=\"$INSTALL_ROOT/.程序-new\"",
+            "# 只清理本脚本自己上一轮失败残留下来的临时目录，不碰任何用户数据",
+            "[ -e \"$NEW_TMP\" ] && mv \"$NEW_TMP\" \"$TRASH_GROUP/程序-未完成-$(date +%s)\" 2>/dev/null || true",
+            "cp -R \"$STAGE_ROOT/程序\" \"$NEW_TMP\"",
+            "if [ ! -f \"$NEW_TMP/launcher.py\" ] || [ ! -f \"$NEW_TMP/version.py\" ]; then",
+            "  echo '新版程序复制不完整（缺少 launcher.py / version.py）' >&2",
+            "  false",
+            "fi",
+            "mv \"$NEW_TMP\" \"$INSTALL_ROOT/程序\"",
             "for mf in %s; do" % managed_str,
             "  if [ -e \"$STAGE_ROOT/$mf\" ]; then",
             "    cp -p \"$STAGE_ROOT/$mf\" \"$INSTALL_ROOT/$mf\"",
@@ -1628,7 +1712,7 @@ def start_inplace_upgrade(download_url="", asset_name="", target_version="",
         work_dir = tempfile.mkdtemp(prefix="autoplay-upgrade-")
         try:
             ext = ".dmg" if is_dmg else ".zip"
-            pkg_path = os.path.join(work_dir, aname or ("update" + ext))
+            pkg_path = os.path.join(work_dir, safe_pkg_name(aname, ext))
             dl_fn = downloader or download_file
 
             dl_start_ts = [time.monotonic()]

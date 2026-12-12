@@ -182,7 +182,15 @@ def main(argv):
     print("=" * 60)
 
     ok = True
-    if "--check" in args or "--all" in args:
+    # 只要会产出安装包（--win/--mac/--all），就必须先过门禁。
+    # 2026-12-12 之前只有 --check/--all 调 gate()，`release.py --win` 能完全绕过
+    # 测试直接打出安装包发出去 —— 与「门禁不过不许打包发版」的口径相反。
+    builds = any(a in args for a in ("--win", "--mac", "--all"))
+    needs_gate = builds or "--check" in args
+    if needs_gate and "--skip-gate" in args:
+        print("\n⚠ 已显式指定 --skip-gate：跳过发版门禁。")
+        print("  仅在「刚跑过完整门禁、只重打产物」时使用；发出去之前请自己确认。")
+    elif needs_gate:
         check_products()
         check_sync_offline()
         ok = gate() and ok

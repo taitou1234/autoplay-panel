@@ -3426,16 +3426,23 @@ def _run_driver_loop(target, panel_guard):
                     # 接口优先：雨课堂的目录页（学习日志）条目点了不跳转，靠点击只是
                     # 原地打转；接口能直接给出「下一份未完成课件」的播放页地址。
                     # 每 60 秒最多问一次，避免 6 秒一请求被平台当异常流量。
-                    if _dn_js and time.time() - _LOOP.get("_dn_ts", 0) > 60:
+                    # 间隔 120 秒；调用失败时把时间戳推到 4 分钟后（负差值 → 不进分支）。
+                    # 2026-12-11 00:10 现场：连调几次后页面里的 fetch 直接挂住不返回，
+                    # 同步 evaluate 却正常 —— 是平台接口在限流，越重试越回不来。
+                    if _dn_js and time.time() - _LOOP.get("_dn_ts", 0) > 120:
                         _LOOP["_dn_ts"] = time.time()
                         try:
+                            # 30 秒：这个脚本要先 fetch 学习日志接口再返回，
+                            # PPT 页本身在渲染缩略图时会把 evaluate 拖慢，
+                            # 25 秒实测会超时（2026-12-11 00:10:05 现场）。
                             _nr = cdp.call("Runtime.evaluate",
                                            {"expression": _dn_js, "returnByValue": True,
-                                            "awaitPromise": True}, timeout=25)
+                                            "awaitPromise": True}, timeout=30)
                             _nu = (_nr or {}).get("result", {}).get("value")
                         except Exception as _e:
                             _nu = None
-                            log("[PPT] 接口挑课件失败:", _e)
+                            _LOOP["_dn_ts"] = time.time() + 240   # 失败后退避 4 分钟
+                            log("[PPT] 接口挑课件失败(退避4分钟):", _e)
                         if isinstance(_nu, str) and _nu.startswith("http"):
                             log("[PPT] 接口挑到下一份课件:", _nu[-46:])
                             emit("打开下一份课件")
@@ -3459,6 +3466,11 @@ def _run_driver_loop(target, panel_guard):
                             _r = cdp.call("Runtime.evaluate", {"expression": _next_expr(),
                                                                "returnByValue": True})
                             _c = _r and _r.get("result", {}).get("value")
+                            # 有接口挑课件能力的平台，别用「返回课程目录」兜底：
+                            # 接口偶尔超时时会落到这条路径上，一点就离开还没刷完的
+                            # 课件（2026-12-11 00:10:10 现场，158/169 就走了）。
+                            if _c and _c.get("x") and _dn_js and "返回" in str(_c.get("info") or ""):
+                                _c = None
                             if _c and _c.get("x"):
                                 _click_coord(cdp, _c)
                                 _mark_advance()

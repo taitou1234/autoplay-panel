@@ -415,6 +415,143 @@ def main():
             srv.shutdown()
             srv.server_close()
 
+        # ---- 版本比较：2026-12-12 修的两个「反复提示更新」路径 ----
+        ver_cases = [
+            ("1.33.4", "v1.33.4.0", 0, "4 位补零不该判新版"),
+            ("1.33.4", "v1.33.4-build2026", 0, "后缀数字不算版本段"),
+            ("1.33.4", "release-1.33.4", 0, "带非数字前缀的同版本"),
+            ("1.33.4", "v1.33.5", -1, "真新版"),
+            ("1.33.4", "v1.33.3", 1, "本地更新"),
+            ("1.9.0", "v1.10.0", -1, "两位数按数值比不按字符串"),
+            ("1.33.4", "", 1, "空版本当 0.0.0"),
+        ]
+        for cur, latest, exp, note in ver_cases:
+            got = updater.compare_ver(cur, latest)
+            check("compare_ver(%s, %s)==%d（%s）" % (cur or '""', latest or '""', exp, note),
+                  got == exp, got)
+        check("parse_ver 不把后缀数字当第 4 段",
+              updater.parse_ver("1.33.4-build2026") == (1, 33, 4),
+              updater.parse_ver("1.33.4-build2026"))
+
+        # ---- 安装包文件名：外部可控 asset_name 不能穿越出临时目录 ----
+        wd = tempfile.mkdtemp(prefix="pkgname-")
+        evil = ["../../evil.zip", "..\\..\\evil.zip", "/etc/passwd",
+                "C:\\Windows\\evil.zip", "..", ".", "", "a/b/c.zip"]
+        escaped = []
+        for name in evil:
+            got = updater.safe_pkg_name(name, ".zip")
+            p = os.path.abspath(os.path.join(wd, got))
+            if os.path.dirname(p) != os.path.abspath(wd):
+                escaped.append((name, got, p))
+        check("asset_name 路径穿越全部被收敛在临时目录内", not escaped, escaped)
+        check("正常安装包名保持原样",
+              updater.safe_pkg_name("挂机助手-v1.33.9-微信版.zip", ".zip") == "挂机助手-v1.33.9-微信版.zip")
+        check("非安装包扩展名被替换成 update.zip",
+              updater.safe_pkg_name("说明.txt", ".zip") == "update.zip")
+        shutil.rmtree(wd, ignore_errors=True)
+
+        # ---- DMG 结构校验：截断包必须拦在安装之前 ----
+        dmg_dir = tempfile.mkdtemp(prefix="dmg-")
+        try:
+            def _mk(name, size, tail):
+                p = os.path.join(dmg_dir, name)
+                with open(p, "wb") as f:
+                    f.write(b"\x00" * (size - len(tail)) + tail)
+                return p
+
+            good_dmg = _mk("good.dmg", 2 * 1024 * 1024, b"koly" + b"\x00" * 508)
+            trunc_dmg = _mk("trunc.dmg", 2 * 1024 * 1024, b"\x00" * 512)
+            tiny_dmg = _mk("tiny.dmg", 100, b"koly" + b"\x00" * 96)
+            r = updater.verify_dmg_package(good_dmg)
+            check("正常 dmg（末尾 koly 签名）通过校验", r["ok"] is True, r)
+            for p, note in ((trunc_dmg, "够大但无 koly 的截断包"),
+                            (tiny_dmg, "100 字节的文件"),
+                            (os.path.join(dmg_dir, "不存在.dmg"), "路径不存在")):
+                try:
+                    updater.verify_dmg_package(p)
+                    check("dmg 校验应拒绝%s" % note, False)
+                except ValueError:
+                    check("dmg 校验拒绝%s" % note, True)
+        finally:
+            shutil.rmtree(dmg_dir, ignore_errors=True)
+
+        # ---- 下载短读：服务器声明长度与实际字节不符必须报错 ----
+        blob_short = b"X" * 5000
+
+        class _ShortHandler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(blob_short)))
+                self.end_headers()
+                if self.path.startswith("/short"):
+                    self.wfile.write(blob_short[:2000])   # 声明 5000 只给 2000
+                else:
+                    self.wfile.write(blob_short)
+                self.wfile.flush()
+                self.close_connection = True
+
+            def log_message(self, *a):
+                pass
+
+        ssrv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ShortHandler)
+        sport = ssrv.server_address[1]
+        threading.Thread(target=ssrv.serve_forever, daemon=True).start()
+        try:
+            okp = os.path.join(tmp, "dl_ok.bin")
+            n = updater.download_file("http://127.0.0.1:%d/ok.bin" % sport, okp, workers=1)
+            check("完整下载字节数一致", n == len(blob_short) and os.path.getsize(okp) == len(blob_short), n)
+            try:
+                updater.download_file("http://127.0.0.1:%d/short.bin" % sport,
+                                      os.path.join(tmp, "dl_short.bin"), workers=1)
+                check("下载短读必须报错", False)
+            except ValueError as exc:
+                check("下载短读报错并带字节数", "应为 5000" in str(exc), str(exc))
+        finally:
+            ssrv.shutdown()
+            ssrv.server_close()
+
+        # ---- macOS 绿色目录升级失败必须回滚（2026-12-12 修） ----
+        # 脚本流程是「先 mv 旧版进废纸篓 → 再 cp 新版」。原来 set -e 下 cp 失败直接中止，
+        # 安装目录只剩根启动器、程序/ 没了，也不重启。现在有 ERR trap 回滚。
+        if not sys.platform.startswith("win"):
+            def _upgrade_case(tag, new_files, expect_rc):
+                base = tempfile.mkdtemp(prefix="upg-%s-" % tag)
+                install = os.path.join(base, "install")
+                stage = os.path.join(base, "stage")
+                os.makedirs(os.path.join(install, "程序"))
+                os.makedirs(os.path.join(stage, "程序"))
+                for fn, body in (("launcher.py", "old"), ("version.py", "old"),
+                                 ("memory.json", '{"keep":1}')):
+                    with open(os.path.join(install, "程序", fn), "w", encoding="utf-8") as f:
+                        f.write(body)
+                for fn in new_files:
+                    with open(os.path.join(stage, "程序", fn), "w", encoding="utf-8") as f:
+                        f.write("new")
+                sp, cmd = updater.generate_upgrade_script(
+                    stage, install, 0, "1.33.8", "1.33.9",
+                    platform_name="macos", script_dir=os.path.join(base, "s"),
+                    auto_restart=False)
+                syn = subprocess.run(["bash", "-n", sp], capture_output=True, text=True)
+                run = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+                prog = os.path.join(install, "程序")
+                files = sorted(os.listdir(prog)) if os.path.isdir(prog) else []
+                shutil.rmtree(base, ignore_errors=True)
+                return syn.returncode, run.returncode, files
+
+            syn_rc, rc, files = _upgrade_case("ok", ["launcher.py", "version.py", "serve.py"], 0)
+            check("macOS 升级脚本 bash 语法合法", syn_rc == 0)
+            check("macOS 升级成功时新版完整落到原位", rc == 0 and "serve.py" in files, (rc, files))
+
+            for missing in ("launcher.py", "version.py"):
+                new_files = [f for f in ("launcher.py", "version.py", "serve.py") if f != missing]
+                syn_rc, rc, files = _upgrade_case("bad" + missing[0], new_files, 1)
+                check("新版缺 %s 时升级中止并回滚旧版" % missing,
+                      rc != 0 and "launcher.py" in files and "version.py" in files
+                      and "memory.json" in files,
+                      (rc, files))
+
     finally:
         if old_trash_env is None:
             os.environ.pop("AUTOPLAY_TRASH_DIR", None)
