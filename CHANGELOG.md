@@ -23,26 +23,20 @@ python3 bump.py patch "修好了讨论记录看不到的问题 :: renderHead 里
 
 ## v1.33.21 · 2026-12-12
 
-- 图标视图点卡片改成弹出式详情：中间弹窗看进度环、数字、章节折叠目录，后面卡片墙保留，关掉回原处
-  技术：#courseDlg 弹窗（复用 .dlg/.dlg-box）+ courseDetailEl 内容（cdlg-top 进度环 / 数字带 / 操作 / 章节目录 details）；X/遮罩/Esc 关闭并回焦原卡；「在列表里打开」才切列表；openCourseDlg 按 cid 现算 stat，弹层不参与轮询重画，章节开合不被打断
-
-
-## v1.33.20 · 2026-12-12
-
-- 图标视图点卡片改成进二级页：整页看这门课的进度、数字和章节菜单，左上角返回，不再是往卡片里塞一块
-  技术：renderCourseCards 增 iconDrillCid 分支 + renderIconDrill 二级页（吸顶头/数字带/章节目录 details 折叠）；courseBrief/ringSvgHtml 提取共用口径；drillOpen 记章节开合（轮询不收起）；二级页隐藏课程筛选条；Esc/返回回到墙；test_ui_smoke 断言排除雨课堂考勤条（「缺勤 N 次」不是任务行）
+- 课程列表的「图标」视图里，点一门课会弹出它的详情：刷到第几章、还剩多少份、每章有没有要人工或没刷动的，都在这一个窗里看完；点右上角的 × 就回到原来的列表，位置不变
+  技术：#courseDlg 弹窗（复用 .dlg/.dlg-box）+ courseDetailEl（进度环 / 数字带 / 章节目录 details）；X/遮罩/Esc 关闭并回焦原卡；openCourseDlg 按 cid 现算 stat，弹层不参与轮询重画
 
 
 ## v1.33.19 · 2026-12-12
 
-- 修图标视图卡片高矮不齐：名字一行/两行的卡高度不一样，整面墙看着参差
-  技术：.cc-name 固定两行位（min-height:2.8em）+ .cc-foot margin-top:auto 沉底，卡高不再随名字长短变化；实测 1024/1200/1440/1512/1920 五档宽度每行高度全等（154px），无溢出；已刷完卡去掉右边重复的「齐了」
+- 图标视图里每张课卡一样高了，不会因为课名长短而参差
+  技术：.cc-name 固定两行位（min-height:2.8em）+ .cc-foot margin-top:auto 沉底；实测 1024/1200/1440/1512/1920 五档宽度每行高度全等（154px）
 
 
 ## v1.33.18 · 2026-12-12
 
-- 课程列表能切成图标墙：一屏多看十几门课，圆环扫进度、颜色看状态，点一下回到明细
-  技术：core.js 加 dView 双模式（localStorage 记忆）+ renderCourseCards 卡片渲染，与列表共用 statOf/filter/隐藏规则；app.css .drows.gridmode 网格 + .ccard 卡片（40px 环/渐变弧/软绿勾徽章）；index.html 加 #dViewSeg 与环形渐变 defs；图标模式藏「展开/收起全部」，暂停/失败/要人工按语义色区分
+- 课程列表右上角多了「列表 / 图标」切换：切到图标后一屏能看十几门课，每门课刷了多少、有没有要人工或失败，扫一眼就知道
+  技术：core.js dView 双模式（localStorage 记忆）+ renderCourseCards；app.css .drows.gridmode + .ccard；index.html #dViewSeg 与渐变 defs；图标模式藏「展开/收起全部」
 
 
 ## v1.33.17 · 2026-12-12
