@@ -100,3 +100,6 @@ build/
 dmg_stage/
 *.dmg
 程序/assets/
+
+# WorkBuddy 预览画布的元数据（不该进仓库）
+*.miora
