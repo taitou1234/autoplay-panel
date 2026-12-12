@@ -133,7 +133,10 @@ def main():
         man = ev("(function(){var b=[].slice.call(document.querySelectorAll('#tFilters button'))"
                  ".filter(function(x){return x.textContent.indexOf('要人工')===0})[0];"
                  "if(!b) return 'no-btn'; b.click();"
-                 "var st=[].slice.call(document.querySelectorAll('#dList .crow-sub .st'));"
+                 # 雨课堂考勤条（「缺勤 N 次 / 考勤 M」）也挂在 .crow-sub 里，它不是任务行，
+                 # 断言只看任务行的状态，别让考勤数据把这条测试带挂
+                 "var st=[].slice.call(document.querySelectorAll('#dList .crow-sub .st'))"
+                 ".filter(function(x){return x.textContent.indexOf('缺勤')!==0});"
                  "if(!st.length) return 'no-row';"
                  "return st.every(function(x){return x.textContent==='要人工'})})()")
         check("筛选「要人工」只剩要人工的行", man is True, man)

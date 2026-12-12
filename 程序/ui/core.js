@@ -1335,6 +1335,9 @@ let dTab = 'courses', tFilter = 'all';
    点卡切回列表并展开那门课——逐节/章节/开刷入口都不复制第二套。 */
 let dView = 'list';
 try { if (localStorage.getItem('dview') === 'icon') dView = 'icon'; } catch(e){}
+/* 图标视图里正在原地展开的那门课（点卡=展开/收起，不跳列表） */
+let iconDrillCid = '';            // 图标视图二级页：正在看哪门课的详情
+const drillOpen = new Set();       // 二级页里手动开/关过的章节（轮询重画不丢）
 const cTouched = new Map();
 let focusCid = '';          // 左栏高亮的课 = 最近点过的那门
 let animOpenCid = '';       // 这一轮渲染要给哪门课播展开动画
@@ -1644,8 +1647,12 @@ function renderDetail(){
   $('#taskView').hidden = dTab !== 'courses';
   const ul = dTab === 'logs' ? $('#logList') : $('#dList');
   ul.hidden = !(dTab === 'courses' || dTab === 'logs');
-  /* 图标模式只作用于课程列表；日志页仍是时间轴 */
-  ul.classList.toggle('gridmode', dTab === 'courses' && dView === 'icon');
+  /* 图标模式只作用于课程列表；日志页仍是时间轴。
+     二级页（点卡进入的课程详情）走普通块布局，不再铺卡片网格。 */
+  const iconOn = dTab === 'courses' && dView === 'icon';
+  const drilling = iconOn && !!iconDrillCid;
+  ul.classList.toggle('gridmode', iconOn && !drilling);
+  ul.classList.toggle('drillmode', drilling);
   $('#dLead').hidden = dTab !== 'courses';
   renderViewSeg();
   /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
@@ -1654,7 +1661,7 @@ function renderDetail(){
     /* 展开状态也算内容：点了展开/收起必须立刻重画。
        注意要带上 false 的那些键 —— 只拼 true 的话，「收起全部」之后
        签名跟「一个都没点过」一样，画面不刷新，第一门课还张着。 */
-    sig += '/' + tFilter + '/' + dView + '|' +
+    sig += '/' + tFilter + '/' + dView + '/' + iconDrillCid + '|' +
       [...cTouched].map(([k, v]) => k + (v ? '1' : '0')).join(',');
     sig += '|' + COURSES.map(x=>String(x.id)+':'+x.done+':'+(x.total||0)+':'+
       (x.ptPct==null?'':x.ptPct)+':'+(x.ptCounted==null?'?':(x.ptCounted?1:0))+':'+
@@ -2081,7 +2088,8 @@ function taskGroupsOf(st){
    垃圾判定/去重在驱动那边做完（数据只有一处真相），这里只负责显示。 */
 function renderTF(S){
   const bar = $('#tFilters');
-  if (dTab !== 'courses'){ bar.hidden = true; bar.dataset.sig = ''; return; }
+  /* 二级页筛选条没有意义（这里筛的是课程不是小节），一并收起 */
+  if (dTab !== 'courses' || iconDrillCid){ bar.hidden = true; bar.dataset.sig = ''; return; }
   const stat = COURSES.map(c=>statOfCourse(c));
   const cMan = stat.reduce((n,s)=>n+s.manual, 0);
   const cFail = stat.reduce((n,s)=>n+s.failed, 0);
@@ -2150,6 +2158,13 @@ function renderViewSeg(){
   if (!show) return;
   if (!seg.dataset.wired){
     seg.dataset.wired = '1';
+    /* Esc 收起原地展开的卡（卡片自身失焦时也能用） */
+    document.addEventListener('keydown', e=>{
+      if (e.key === 'Escape' && iconDrillCid){
+        iconDrillCid = '';
+        renderDetail();
+      }
+    });
     seg.addEventListener('click', e=>{
       const b = e.target.closest('button[data-v]');
       if (!b || b.dataset.v === dView) return;
@@ -2168,11 +2183,22 @@ function renderViewSeg(){
   });
 }
 /* 图标视图：一屏多看的课程卡。
-   只做总览，不复制逐节/章节逻辑——点卡切回列表并展开这门课，
-   逐节清单、章节折叠、「▶ 按章节刷这门」都还在列表里，只有一处真相。
+   点卡进入「二级页」——整页换成这门课的详情（返回 / 进度 / 章节折叠清单），
+   不往卡片墙里插块，也不跳去列表；要用原列表就在详情里点「在列表里打开」。
    环 40px 贴着字号走（<64px 不往环里塞百分比文字，数字放环左侧做主读数）。 */
 function renderCourseCards(ul, ctx){
   const { want, statOf } = ctx;
+  /* 二级页优先：正看着某门课的详情 */
+  if (iconDrillCid){
+    const target = COURSES.find(x=>String(x.id || x.name) === iconDrillCid);
+    const stat = statOf.get(iconDrillCid);
+    if (target && stat){
+      ul.innerHTML = '';
+      ul.appendChild(renderIconDrill(target, stat));
+      return;
+    }
+    iconDrillCid = '';      /* 这门课从数据里没了：退回墙 */
+  }
   const list = sortCourses(COURSES).filter(x=>{
     const CP = PLATS[x.plat] || {};
     const stat = statOf.get(String(x.id || x.name));
@@ -2191,126 +2217,302 @@ function renderCourseCards(ul, ctx){
     ul.appendChild(g);
     return;
   }
-  const R = 15, C = 2 * Math.PI * R;      // 40px 环：r=15 → 周长 ≈ 94.25
   list.forEach(x=>{
-    const CP = PLATS[x.plat] || { name: x.plat || '—', color: '#94a3b8', rate: 1 };
-    const cid = String(x.id || x.name);
-    const stat = statOf.get(cid) || { rows: [], done: 0, total: 0, manual: 0, failed: 0, ignored: 0 };
-    const isRunning = x.plat === cur && x.name === RUNNING_COURSE[cur];
-    /* 和看板同一条判据：running 且没暂停才算真在跑，否则「已暂停」会被画成绿环脉冲 */
-    const runningNow = isRunning && V && V.s && V.s.running && !V.s.paused && !liveDead();
-    const hasPt = x.ptCounted === true;
-    const pct = hasPt ? Math.min(100, x.ptPct || 0)
-      : (x.total ? Math.min(100, Math.round(x.done / x.total * 100)) : 0);
-    const doneAll = hasPt ? pct >= 100 : (x.total > 0 && x.done >= x.total);
-    const doneCnt = hasPt ? (x.ptDone || 0) : (x.done || 0);
-    const allCnt = hasPt ? (x.ptTotal || 0) : (x.total || 0);
-    const unit = x.plat === 'yuketang' ? '份' : '节';
-    const rem = Math.max(0, allCnt - doneCnt);
-
-    /* 状态与环色同一套语义色：绿=运行/完成，橙=要人工/缺勤，红=出错，灰=没开刷。
-       有进度但既没在跑也没出事的课用强调蓝（--info），比灰色「像禁用」更贴实际。
-       优先级：失败 > 正在跑 > 待办 > 课件齐了——课件齐但还有作业没做的课
-       不能报「已刷完」，那正是以前"永远到不了 100%"的老毛病。 */
-    const cleanDone = doneAll && !stat.manual && !stat.failed;
-    let tone = 'info', word = '待刷', pulse = false;
-    if (stat.failed){ tone = 'err'; word = stat.failed + ' 项失败'; }
-    else if (isRunning){
-      /* 当前这门跟列表/主看板读同一个词（播放中/已暂停/等你登录/被拦/已停止），
-         只有「播放中」才给绿+脉冲；其余是等人处理=橙，彻底停了=灰 */
-      const w = playWord(V);
-      word = w;
-      if (w === '播放中'){ tone = 'ok'; pulse = true; }
-      else if (w === '已停止'){ tone = 'off'; }
-      else { tone = 'warn'; }
-    }
-    else if (stat.manual){ tone = 'warn'; word = stat.manual + ' 项要人工'; }
-    else if (cleanDone){ tone = 'ok'; word = '已刷完'; }
-    else if (x.absent){ tone = 'warn'; word = '缺勤 ' + x.absent + ' 次'; }
-    else if (x.st === 'paused'){ tone = 'warn'; word = '已暂停'; }
-    else if (!allCnt){ tone = 'off'; word = '没读到进度'; }
-
-    const ringStroke = tone === 'ok' ? 'url(#gOkG)'
-      : tone === 'warn' ? 'url(#gWarnG)'
-        : tone === 'err' ? 'var(--err)'
-          : tone === 'off' ? 'var(--fg3)' : 'var(--info)';
-    const off = (C * (1 - pct / 100)).toFixed(1);
-    const cap = pct > 0 && pct < 10 ? ' butt' : '';
-
-    const card = document.createElement('li');
-    card.className = 'ccard' + (runningNow ? ' live' : '');
-    card.dataset.cid = cid;
-    card.tabIndex = 0;
-    card.setAttribute('role', 'button');
-    card.setAttribute('aria-label', x.name + ' 进度 ' + pct + '% ' + word);
-
-    const metaBits = [];
-    if (x.teacher && x.teacher !== '—') metaBits.push(x.teacher);
-    if (allCnt) metaBits.push(doneCnt + '/' + allCnt + ' ' + unit);
-
-    card.innerHTML =
-      '<div class="cc-top">' +
-        '<div class="cc-id">' +
-          '<span class="cc-plat"><i></i><span class="nm"></span></span>' +
-          '<div class="cc-name"></div>' +
-          '<div class="cc-meta"></div>' +
-        '</div>' +
-        '<div class="cc-gauge">' +
-          (cleanDone
-            ? '<div class="ccb"><svg viewBox="0 0 24 24"><path d="M4 12.5l5.2 5.2L20 6.5"/></svg></div>'
-            : '<div class="cc-pv">' + pct + '<span class="pc">%</span></div>') +
-          '<div class="cc-ring" role="progressbar" aria-valuenow="' + pct +
-            '" aria-valuemin="0" aria-valuemax="100">' +
-            '<svg width="40" height="40" viewBox="0 0 40 40">' +
-              '<circle cx="20" cy="20" r="' + R + '" fill="none" stroke="var(--track)" stroke-width="4"/>' +
-              '<circle class="arc' + cap + '" cx="20" cy="20" r="' + R + '" fill="none" ' +
-                'stroke="' + ringStroke + '" stroke-width="4" stroke-linecap="round" ' +
-                'stroke-dasharray="' + C.toFixed(1) + '" stroke-dashoffset="' + off + '"/>' +
-            '</svg>' +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-      '<div class="cc-div"></div>' +
-      '<div class="cc-foot">' +
-        '<span class="cc-st ' + tone + (pulse ? ' cc-pulse' : '') + '"><i></i><span class="w"></span></span>' +
-        '<span class="cc-eta"></span>' +
-      '</div>';
-
-    const platEl = card.querySelector('.cc-plat');
-    platEl.style.color = CP.planned ? 'var(--fg-3)' : CP.color;
-    platEl.querySelector('.nm').textContent = CP.name;
-    const nameEl = card.querySelector('.cc-name');
-    nameEl.textContent = x.name;
-    nameEl.title = x.name;
-    card.querySelector('.cc-meta').textContent = metaBits.join(' · ') || '—';
-    card.querySelector('.cc-st .w').textContent = word;
-    /* 已刷完的卡左边已经写了「已刷完」，右边不再重复「齐了」 */
-    card.querySelector('.cc-eta').textContent = allCnt && rem > 0
-      ? ('剩 ' + rem + ' ' + unit + ' · ' + fmtLeft(rem * AVG_SECTION_MIN / (CP.rate || 1)))
-      : '';
-    if (x.ptCounted === false) card.querySelector('.cc-eta').textContent = '不计进度';
-
-    const go = ()=>{
-      if (CP.planned){ toast('「' + CP.name + '」下一批接入'); return; }
-      /* 切回列表并展开这门：逐节清单/章节/开刷入口都在列表里 */
-      dView = 'list';
-      try { localStorage.setItem('dview', 'list'); } catch(err){}
-      cTouched.set(cid, true);
-      focusCid = cid;
-      detailJumped = '';
-      renderDetail();
-      requestAnimationFrame(()=>{
-        const el = [...document.querySelectorAll('#dList .crow')]
-          .find(li=>li.dataset.cid === cid);
-        if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
-      });
-    };
-    card.onclick = go;
-    card.onkeydown = e=>{
-      if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); go(); }
-    };
-    ul.appendChild(card);
+    const stat = statOf.get(String(x.id || x.name)) ||
+      { rows: [], done: 0, total: 0, manual: 0, failed: 0, ignored: 0 };
+    ul.appendChild(iconCardEl(x, stat));
   });
+}
+/* 一门课在图标视图里的口径（卡片和二级页共用，避免两边各说各话） */
+function courseBrief(x, stat, CP){
+  const isRunning = x.plat === cur && x.name === RUNNING_COURSE[cur];
+  const runningNow = isRunning && V && V.s && V.s.running && !V.s.paused && !liveDead();
+  const hasPt = x.ptCounted === true;
+  const pct = hasPt ? Math.min(100, x.ptPct || 0)
+    : (x.total ? Math.min(100, Math.round(x.done / x.total * 100)) : 0);
+  const doneAll = hasPt ? pct >= 100 : (x.total > 0 && x.done >= x.total);
+  /* 课件齐但还有作业/测验没做，不能报「已刷完」——那是"永远到不了 100%"的老毛病 */
+  const cleanDone = doneAll && !stat.manual && !stat.failed;
+  const doneCnt = hasPt ? (x.ptDone || 0) : (x.done || 0);
+  const allCnt = hasPt ? (x.ptTotal || 0) : (x.total || 0);
+  const unit = x.plat === 'yuketang' ? '份' : '节';
+  const rem = Math.max(0, allCnt - doneCnt);
+
+  /* 语义色：绿=运行/完成，橙=要人工/缺勤，红=出错，灰=没开刷；
+     有进度但没在跑也没出事的用强调蓝。优先级 失败 > 正在跑 > 待办 > 齐了。 */
+  let tone = 'info', word = '待刷', pulse = false;
+  if (stat.failed){ tone = 'err'; word = stat.failed + ' 项失败'; }
+  else if (isRunning){
+    const w = playWord(V);
+    word = w;
+    if (w === '播放中'){ tone = 'ok'; pulse = true; }
+    else if (w === '已停止'){ tone = 'off'; }
+    else { tone = 'warn'; }
+  }
+  else if (stat.manual){ tone = 'warn'; word = stat.manual + ' 项要人工'; }
+  else if (cleanDone){ tone = 'ok'; word = '已刷完'; }
+  else if (x.absent){ tone = 'warn'; word = '缺勤 ' + x.absent + ' 次'; }
+  else if (x.st === 'paused'){ tone = 'warn'; word = '已暂停'; }
+  else if (!allCnt){ tone = 'off'; word = '没读到进度'; }
+
+  const ringStroke = tone === 'ok' ? 'url(#gOkG)'
+    : tone === 'warn' ? 'url(#gWarnG)'
+      : tone === 'err' ? 'var(--err)'
+        : tone === 'off' ? 'var(--fg3)' : 'var(--info)';
+  return { isRunning, runningNow, pct, doneAll, cleanDone, doneCnt, allCnt,
+           unit, rem, tone, word, pulse, ringStroke };
+}
+/* 环形进度的一段 SVG（尺寸/线宽成对给，环径跟字号走） */
+function ringSvgHtml(size, strokeW, pct, ringStroke){
+  const R = (size - strokeW) / 2;
+  const C = 2 * Math.PI * R;
+  const off = (C * (1 - pct / 100)).toFixed(1);
+  const cap = (pct > 0 && pct < 10) ? ' butt' : '';
+  return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '">' +
+    '<circle cx="' + size / 2 + '" cy="' + size / 2 + '" r="' + R +
+      '" fill="none" stroke="var(--track)" stroke-width="' + strokeW + '"/>' +
+    '<circle class="arc' + cap + '" cx="' + size / 2 + '" cy="' + size / 2 + '" r="' + R +
+      '" fill="none" stroke="' + ringStroke + '" stroke-width="' + strokeW +
+      '" stroke-linecap="round" stroke-dasharray="' + C.toFixed(1) +
+      '" stroke-dashoffset="' + off + '"/>' +
+    '</svg>';
+}
+function iconCardEl(x, stat){
+  const CP = PLATS[x.plat] || { name: x.plat || '—', color: '#94a3b8', rate: 1 };
+  const cid = String(x.id || x.name);
+  const b = courseBrief(x, stat, CP);
+  const card = document.createElement('li');
+  card.className = 'ccard' + (b.runningNow ? ' live' : '');
+  card.dataset.cid = cid;
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  card.setAttribute('aria-label', x.name + ' 进度 ' + b.pct + '% ' + b.word + '，进入详情');
+
+  const metaBits = [];
+  if (x.teacher && x.teacher !== '—') metaBits.push(x.teacher);
+  if (b.allCnt) metaBits.push(b.doneCnt + '/' + b.allCnt + ' ' + b.unit);
+
+  card.innerHTML =
+    '<div class="cc-top">' +
+      '<div class="cc-id">' +
+        '<span class="cc-plat"><i></i><span class="nm"></span></span>' +
+        '<div class="cc-name"></div>' +
+        '<div class="cc-meta"></div>' +
+      '</div>' +
+      '<div class="cc-gauge">' +
+        (b.cleanDone
+          ? '<div class="ccb"><svg viewBox="0 0 24 24"><path d="M4 12.5l5.2 5.2L20 6.5"/></svg></div>'
+          : '<div class="cc-pv">' + b.pct + '<span class="pc">%</span></div>') +
+        '<div class="cc-ring">' + ringSvgHtml(40, 4, b.pct, b.ringStroke) + '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="cc-div"></div>' +
+    '<div class="cc-foot">' +
+      '<span class="cc-st ' + b.tone + (b.pulse ? ' cc-pulse' : '') + '"><i></i><span class="w"></span></span>' +
+      '<span class="cc-eta"></span>' +
+    '</div>';
+
+  const platEl = card.querySelector('.cc-plat');
+  platEl.style.color = CP.planned ? 'var(--fg-3)' : CP.color;
+  platEl.querySelector('.nm').textContent = CP.name;
+  const nameEl = card.querySelector('.cc-name');
+  nameEl.textContent = x.name;
+  nameEl.title = x.name;
+  card.querySelector('.cc-meta').textContent = metaBits.join(' · ') || '—';
+  card.querySelector('.cc-st .w').textContent = b.word;
+  card.querySelector('.cc-eta').textContent = b.allCnt && b.rem > 0
+    ? ('剩 ' + b.rem + ' ' + b.unit + ' · ' + fmtLeft(b.rem * AVG_SECTION_MIN / (CP.rate || 1)))
+    : '';
+  if (x.ptCounted === false) card.querySelector('.cc-eta').textContent = '不计进度';
+
+  const enter = ()=>{
+    if (CP.planned){ toast('「' + CP.name + '」下一批接入'); return; }
+    iconDrillCid = cid;
+    const dl = $('#dList'); if (dl) dl.scrollTop = 0;
+    renderDetail();
+  };
+  card.onclick = enter;
+  card.onkeydown = e=>{
+    if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); enter(); }
+  };
+  return card;
+}
+/* 二级页：整页换成这门课的详情。
+   布局 = 返回+标题+进度环（吸顶）/ 三四个数字 / 操作 / 章节目录（折叠展开）。 */
+function renderIconDrill(x, stat){
+  const CP = PLATS[x.plat] || { name: x.plat || '—', color: '#94a3b8', rate: 1 };
+  const cid = String(x.id || x.name);
+  const b = courseBrief(x, stat, CP);
+  const rows = stat.rows.filter(r=>r.state !== 'ignored');
+  const li = document.createElement('li');
+  li.className = 'drill';
+  li.innerHTML =
+    '<div class="drill-hd">' +
+      '<button class="drill-back" type="button" title="返回课程墙（Esc）">' +
+        '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg><span>返回</span></button>' +
+      '<div class="drill-id">' +
+        '<span class="drill-plat"><i></i><span class="nm"></span></span>' +
+        '<div class="drill-name"></div>' +
+        '<div class="drill-meta"></div>' +
+      '</div>' +
+      '<div class="drill-gauge">' +
+        (b.cleanDone ? '' : '<div class="drill-pv">' + b.pct + '<span class="pc">%</span></div>') +
+        '<div class="drill-ring">' + ringSvgHtml(56, 5, b.pct, b.ringStroke) + '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="drill-stats"></div>' +
+    '<div class="drill-acts"></div>' +
+    '<div class="drill-list"></div>';
+
+  /* 标题区 */
+  const platEl = li.querySelector('.drill-plat');
+  platEl.style.color = CP.planned ? 'var(--fg-3)' : CP.color;
+  platEl.querySelector('.nm').textContent = CP.name;
+  li.querySelector('.drill-name').textContent = x.name;
+  const metaBits = [];
+  if (x.teacher && x.teacher !== '—') metaBits.push(x.teacher);
+  if (b.allCnt) metaBits.push(b.doneCnt + ' / ' + b.allCnt + ' ' + b.unit);
+  metaBits.push(b.word);
+  li.querySelector('.drill-meta').textContent = metaBits.join(' · ');
+
+  /* 数字带 */
+  const stats = li.querySelector('.drill-stats');
+  const mkStat = (val, label, cls)=>{
+    const d = document.createElement('div');
+    d.className = 'dstat';
+    d.innerHTML = '<b class="' + (cls || '') + '"></b><span></span>';
+    d.querySelector('b').textContent = val;
+    d.querySelector('span').textContent = label;
+    stats.appendChild(d);
+  };
+  mkStat(String(b.doneCnt), '已刷 / 共 ' + b.allCnt + ' ' + b.unit, 'ok');
+  mkStat(String(b.rem), '还剩（' + b.unit + '）');
+  if (b.rem > 0) mkStat(fmtLeft(b.rem * AVG_SECTION_MIN / (CP.rate || 1)), '预计刷完');
+  if (x.absent) mkStat('缺勤 ' + x.absent + ' 次', '考勤', 'warn');
+
+  /* 操作 */
+  const acts = li.querySelector('.drill-acts');
+  if (x.plat === 'yuketang' && MODE === 'live'){
+    const p = document.createElement('button');
+    p.type = 'button';
+    p.className = 'primary';
+    p.textContent = '▶ 按章节刷这门';
+    p.title = '跳到这门课的目录，按章节顺序自动刷 PPT；测验/考试会标出来留给你手动做';
+    p.onclick = ()=>{
+      p.disabled = true;
+      p.textContent = '正在切换…';
+      fetch('/control?cmd=pick_course&target=' + encodeURIComponent(cid))
+        .then(r=>r.json()).then(j=>{
+          toast((j && j.msg) || (j && j.ok) ? '已开始刷这门课' : '切换失败');
+          if (!(j && j.ok)){ p.disabled = false; p.textContent = '▶ 按章节刷这门'; }
+        }).catch(()=>{
+          toast('切换失败：看板服务没响应');
+          p.disabled = false;
+          p.textContent = '▶ 按章节刷这门';
+        });
+    };
+    acts.appendChild(p);
+  }
+  const toList = document.createElement('button');
+  toList.type = 'button';
+  toList.textContent = '在列表里打开';
+  toList.title = '切回原来的列表视图并展开这门课（章节折叠、筛选、逐节操作都在那边）';
+  toList.onclick = ()=>{
+    const back = iconDrillCid;
+    iconDrillCid = '';
+    dView = 'list';
+    try { localStorage.setItem('dview', 'list'); } catch(err){}
+    cTouched.set(back, true);
+    focusCid = back;
+    detailJumped = '';
+    renderDetail();
+    requestAnimationFrame(()=>{
+      const el = [...document.querySelectorAll('#dList .crow')].find(n=>n.dataset.cid === back);
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+    });
+  };
+  acts.appendChild(toList);
+
+  li.querySelector('.drill-back').onclick = ()=>{
+    iconDrillCid = '';
+    renderDetail();
+    const dl = $('#dList'); if (dl) dl.scrollTop = 0;
+  };
+
+  /* 章节目录：每章一个 <details>，默认展开「第一个还没刷完的章」 */
+  const listEl = li.querySelector('.drill-list');
+  if (!rows.length){
+    const e = document.createElement('div');
+    e.className = 'drill-empty';
+    e.textContent = '这门课还没读到逐节清单 · 开它跑一轮就会列出来';
+    listEl.appendChild(e);
+    return li;
+  }
+  const map = new Map();
+  rows.forEach(r=>{
+    const ch = chapOf(r.name);
+    if (!map.has(ch)) map.set(ch, []);
+    map.get(ch).push(r);
+  });
+  const keys = [...map.keys()].sort((a2, b2)=>{
+    const na = parseInt(a2, 10), nb = parseInt(b2, 10);
+    const fa = isNaN(na), fb = isNaN(nb);
+    if (fa !== fb) return fa ? 1 : -1;
+    if (!fa && na !== nb) return na - nb;
+    return String(a2).localeCompare(String(b2));
+  });
+  const firstUndone = keys.find(k=>map.get(k).some(r=>r.state !== 'done')) || keys[0];
+  const WORDS = { done: ['ok', '已刷完'], manual: ['warn', '要人工'],
+                  failed: ['err', '失败'], pending: ['off', '待刷'], paused: ['warn', '已暂停'] };
+
+  keys.forEach((ch, idx)=>{
+    const grp = map.get(ch);
+    const doneN = grp.filter(r=>r.state === 'done').length;
+    const manualN = grp.filter(r=>r.state === 'manual').length;
+    const failN = grp.filter(r=>r.state === 'failed').length;
+    const allDone = doneN === grp.length;
+    const d = document.createElement('details');
+    d.className = 'dch' + (allDone ? ' done' : '');
+    const key = cid + '|' + ch;
+    d.open = drillOpen.has(key) ? true
+      : (drillOpen.has('!' + key) ? false : ch === firstUndone);
+    d.innerHTML =
+      '<summary>' +
+        '<span class="dch-chev">' + svgOf('next', 12) + '</span>' +
+        '<span class="dch-t"></span>' +
+        '<span class="dch-c"></span>' +
+        '<span class="dch-bar"><i></i></span>' +
+        '<span class="dch-b"></span>' +
+      '</summary>' +
+      '<div class="dch-rows"></div>';
+    d.querySelector('.dch-t').textContent = ch ? ('第 ' + ch + ' 章') : '其他';
+    d.querySelector('.dch-c').textContent = doneN + ' / ' + grp.length + ' ' + b.unit;
+    d.querySelector('.dch-bar i').style.width = Math.round(doneN * 100 / grp.length) + '%';
+    const badge = d.querySelector('.dch-b');
+    if (failN){ badge.className = 'dch-b err'; badge.textContent = '失败 ' + failN; }
+    else if (manualN){ badge.textContent = '要人工 ' + manualN; }
+    else if (allDone){ badge.textContent = '已齐'; }
+
+    /* 展开状态记在 drillOpen：轮询重画不会把用户打开的章又收起来 */
+    d.addEventListener('toggle', ()=>{
+      if (d.open){ drillOpen.add(key); drillOpen.delete('!' + key); }
+      else { drillOpen.add('!' + key); drillOpen.delete(key); }
+    });
+
+    const body = d.querySelector('.dch-rows');
+    grp.forEach(r=>{
+      const w = WORDS[r.state] || ['off', '待刷'];
+      const row = document.createElement('div');
+      row.className = 'drow ' + w[0] + (r.state === 'done' ? ' is-done' : '');
+      row.innerHTML = '<i></i><span class="nm"></span><span class="w"></span>';
+      row.querySelector('.nm').textContent = r.name;
+      row.querySelector('.nm').title = r.name + (r.reason ? '（' + r.reason + '）' : '');
+      row.querySelector('.w').textContent = r.state === 'done' ? '' : w[1];
+      body.appendChild(row);
+    });
+    listEl.appendChild(d);
+  });
+  return li;
 }
 /* 列表切页动画：方向跟着页签从左到右的顺序走 */
 function animTabList(dir){

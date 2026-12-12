@@ -21,6 +21,12 @@ python3 bump.py patch "修好了讨论记录看不到的问题 :: renderHead 里
 
 <!-- versions -->
 
+## v1.33.20 · 2026-12-12
+
+- 图标视图点卡片改成进二级页：整页看这门课的进度、数字和章节菜单，左上角返回，不再是往卡片里塞一块
+  技术：renderCourseCards 增 iconDrillCid 分支 + renderIconDrill 二级页（吸顶头/数字带/章节目录 details 折叠）；courseBrief/ringSvgHtml 提取共用口径；drillOpen 记章节开合（轮询不收起）；二级页隐藏课程筛选条；Esc/返回回到墙；test_ui_smoke 断言排除雨课堂考勤条（「缺勤 N 次」不是任务行）
+
+
 ## v1.33.19 · 2026-12-12
 
 - 修图标视图卡片高矮不齐：名字一行/两行的卡高度不一样，整面墙看着参差
