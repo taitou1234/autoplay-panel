@@ -344,7 +344,13 @@ function renderPills(cur){
     const blocked = running && al;
     const b = document.createElement(P.planned ? 'span' : 'button');
     if (!P.planned) b.type = 'button';
-    b.className = 'pill' + (P.planned ? ' nix' : ' plat-btn') + (running
+    b.className = 'pill' + (P.planned ? ' nix' : ' plat-btn')
+      /* cur = 这是我当前选中的那一家。必须单独标出来：
+         原来「当前平台已停止」和「没选中的平台」都只挂 off，
+         而 .pill.off 只把圆点设成默认色，等于零差异 ——
+         用户根本分不出「我的雨课堂停了」和「优课还能切」（2026-12-12 提出）。 */
+      + (running ? ' cur' : '')
+      + (running
         ? (blocked ? ' err' : (dead ? ' off' : (holdWarn ? ' warn' : (hold ? ' off' : ' on'))))
         : '')
       + (!running && !P.planned && MODE === 'live' && !opened ? ' off' : '');

@@ -77,6 +77,10 @@ else:
     ROOT_SCRIPTS = [
         ("一键刷课.bat", "开始刷课.bat"),
         ("一键退出.bat", "结束刷课.bat"),
+        # 隐藏黑窗口启动（VBS 调 bat，Run 参数 0 = 窗口不可见）。
+        # 原来的 bat 会把 launcher 挂在自己控制台上，关掉窗口就停止刷课；
+        # 这个包装不改 bat 一行，只是把窗口藏起来。失败仍可回退双击 开始刷课.bat。
+        ("安静启动.vbs", "安静启动.vbs"),
     ]
     PROG_EXTRA_SCRIPTS = ["出问题点这个.bat"]
 PROG_EXTRA_ROOT_FILES = ["CHANGELOG.md"]
@@ -246,10 +250,12 @@ README = """挂机助手 · 使用说明
 一、这个文件夹怎么用
 
   Windows 用户：
-      双击  一键刷课.bat          （什么都不用装，包里自带 Python）
+      双击  开始刷课.bat          （什么都不用装，包里自带 Python）
+      不想看到黑色窗口就双击      安静启动.vbs
+      （效果一样，窗口完全隐藏；万一没起来会弹提示，那时改双击 开始刷课.bat 看详细原因）
 
   Mac 用户：
-      双击  一键刷课.command        （第一次若提示"无法打开"，右键 -> 打开）
+      双击  开始刷课.command        （第一次若提示"无法打开"，右键 -> 打开）
 
   出问题点这个.bat   -> Windows 出毛病时双击，会生成一个 诊断_xxx.txt，发给我
   使用说明.txt       -> 就是你正在看的这个
@@ -262,7 +268,7 @@ README = """挂机助手 · 使用说明
 
 二、准备（只做一次）
 
-  Windows：什么都不用装。包里有 python 文件夹，双击 一键刷课.bat 就能用。
+  Windows：什么都不用装。包里有 python 文件夹，双击 开始刷课.bat 就能用。
            （万一你把它删了，也可以自己装 Python 3.9+，安装第一屏勾
              "Add python.exe to PATH"）
   Mac：一般自带 python3，缺了脚本会提示。
@@ -310,12 +316,12 @@ README = """挂机助手 · 使用说明
       ① 在压缩软件里直接双击的 —— 必须先把压缩包「全部解压」到桌面再双击；
       ② 被杀毒软件删了文件 —— 去杀毒软件的隔离区恢复 python 文件夹。
   - 窗口一闪就没（想看完整报错）：在该文件夹按住 Shift 右键 -> 在此处打开
-    PowerShell，执行 .\\一键刷课.bat，报错会留在窗口里
+    PowerShell，执行 .\\开始刷课.bat，报错会留在窗口里
   - 提示"调试端口没起来"：先关掉所有 Edge 再试
   - 面板显示已连接但一直无视频：你还停在课程目录页，要点进具体小节
   - 视频画面不动、进度卡在同一个数字：多半是刷课那个浏览器窗口自己卡了
     （它的视频解码坏了，跟账号和课程都没关系）。关掉那个 Edge 窗口，
-    重新双击一键刷课就好；看板也会弹提示提醒你。
+    重新双击 开始刷课.bat 就好；看板也会弹提示提醒你。
   - 笔记本合盖会睡眠导致视频停：别合盖，插电更稳
   - 重复双击没关系，脚本自己判断是否已在运行
 
@@ -331,6 +337,28 @@ with open(os.path.join(prog_dst, "使用说明.txt"), "w", encoding="utf-8-sig",
 top_items = sorted(os.listdir(DEST))
 print("目录已生成:", DEST)
 print("根目录内容（共 %d 项）:" % len(top_items), top_items)
+
+# ---------- 说明文档与包根文件名对账 ----------
+# 曾经出现过：使用说明里写「双击 一键刷课.bat」，而包里实际叫「开始刷课.bat」
+# （ROOT_SCRIPTS 会重命名），用户照着说明根本找不到那个文件。
+# 这里把 README 里提到的启动脚本名和包根实际文件比一遍，对不上就中止。
+import re as _re
+# 注意剥掉路径前缀（说明里可能写 .\开始刷课.bat），并按当前平台只校验该平台的脚本：
+# 同一份 README 同时讲 Windows 和 Mac，Windows 包里当然不会有 .command。
+_mentioned = set()
+for _raw in _re.findall(r"[^\s'\"（）()，,。:：、「」]+\.(?:bat|command|vbs)", README):
+    _mentioned.add(_raw.replace("\\", "/").rsplit("/", 1)[-1])
+_want_ext = ".command" if TARGET == "mac" else (".bat", ".vbs")
+# 这几个只存在于 程序/ 子目录，不该出现在包根
+_in_sub = lambda n: n.startswith("出问题点这个")
+_missing_in_pkg = sorted(n for n in _mentioned
+                         if n.endswith(_want_ext) and n not in top_items and not _in_sub(n))
+if _missing_in_pkg:
+    print("打包中止：使用说明里提到的启动文件名在包根不存在：%s" % _missing_in_pkg)
+    print("      包根实际有：%s" % top_items)
+    print("      要么改说明文字，要么改 ROOT_SCRIPTS 的映射名，两边必须一致。")
+    sys.exit(1)
+print("说明文档文件名对账通过（提到 %d 个脚本名，全部存在）" % len(_mentioned))
 
 # ---------- 全部检查通过，才把临时目录替换成型 ----------
 if os.path.isdir(FINAL):
