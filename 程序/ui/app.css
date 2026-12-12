@@ -746,6 +746,8 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
 .cc-plat i{width:5px;height:5px;border-radius:50%;background:currentColor;flex:none}
 .cc-name{
   font-size:14px;font-weight:600;color:var(--fg);line-height:1.4;margin-top:5px;
+  /* 名字固定占两行位：一行名/两行名不再撑出两种卡高，整面墙严丝合缝 */
+  min-height:2.8em;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
 }
 .cc-meta{
@@ -768,7 +770,7 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
 .ccb svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:3;
   stroke-linecap:round;stroke-linejoin:round}
 .cc-div{height:1px;background:var(--line)}
-.cc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.cc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;margin-top:auto}
 .cc-st{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;
   min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cc-st i{width:5px;height:5px;border-radius:50%;background:currentColor;flex:none}

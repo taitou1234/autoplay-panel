@@ -2284,9 +2284,10 @@ function renderCourseCards(ul, ctx){
     nameEl.title = x.name;
     card.querySelector('.cc-meta').textContent = metaBits.join(' · ') || '—';
     card.querySelector('.cc-st .w').textContent = word;
+    /* 已刷完的卡左边已经写了「已刷完」，右边不再重复「齐了」 */
     card.querySelector('.cc-eta').textContent = allCnt && rem > 0
       ? ('剩 ' + rem + ' ' + unit + ' · ' + fmtLeft(rem * AVG_SECTION_MIN / (CP.rate || 1)))
-      : (cleanDone ? '齐了' : '');
+      : '';
     if (x.ptCounted === false) card.querySelector('.cc-eta').textContent = '不计进度';
 
     const go = ()=>{
