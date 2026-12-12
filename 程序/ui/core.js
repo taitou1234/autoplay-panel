@@ -1336,8 +1336,7 @@ let dTab = 'courses', tFilter = 'all';
 let dView = 'list';
 try { if (localStorage.getItem('dview') === 'icon') dView = 'icon'; } catch(e){}
 /* 图标视图里正在原地展开的那门课（点卡=展开/收起，不跳列表） */
-let iconDrillCid = '';            // 图标视图二级页：正在看哪门课的详情
-const drillOpen = new Set();       // 二级页里手动开/关过的章节（轮询重画不丢）
+let courseDlgCid = '';             // 图标视图弹出层正在看哪门课（'' = 没开）
 const cTouched = new Map();
 let focusCid = '';          // 左栏高亮的课 = 最近点过的那门
 let animOpenCid = '';       // 这一轮渲染要给哪门课播展开动画
@@ -1649,10 +1648,7 @@ function renderDetail(){
   ul.hidden = !(dTab === 'courses' || dTab === 'logs');
   /* 图标模式只作用于课程列表；日志页仍是时间轴。
      二级页（点卡进入的课程详情）走普通块布局，不再铺卡片网格。 */
-  const iconOn = dTab === 'courses' && dView === 'icon';
-  const drilling = iconOn && !!iconDrillCid;
-  ul.classList.toggle('gridmode', iconOn && !drilling);
-  ul.classList.toggle('drillmode', drilling);
+  ul.classList.toggle('gridmode', dTab === 'courses' && dView === 'icon');
   $('#dLead').hidden = dTab !== 'courses';
   renderViewSeg();
   /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
@@ -1661,7 +1657,7 @@ function renderDetail(){
     /* 展开状态也算内容：点了展开/收起必须立刻重画。
        注意要带上 false 的那些键 —— 只拼 true 的话，「收起全部」之后
        签名跟「一个都没点过」一样，画面不刷新，第一门课还张着。 */
-    sig += '/' + tFilter + '/' + dView + '/' + iconDrillCid + '|' +
+    sig += '/' + tFilter + '/' + dView + '|' +
       [...cTouched].map(([k, v]) => k + (v ? '1' : '0')).join(',');
     sig += '|' + COURSES.map(x=>String(x.id)+':'+x.done+':'+(x.total||0)+':'+
       (x.ptPct==null?'':x.ptPct)+':'+(x.ptCounted==null?'?':(x.ptCounted?1:0))+':'+
@@ -2088,8 +2084,7 @@ function taskGroupsOf(st){
    垃圾判定/去重在驱动那边做完（数据只有一处真相），这里只负责显示。 */
 function renderTF(S){
   const bar = $('#tFilters');
-  /* 二级页筛选条没有意义（这里筛的是课程不是小节），一并收起 */
-  if (dTab !== 'courses' || iconDrillCid){ bar.hidden = true; bar.dataset.sig = ''; return; }
+  if (dTab !== 'courses'){ bar.hidden = true; bar.dataset.sig = ''; return; }
   const stat = COURSES.map(c=>statOfCourse(c));
   const cMan = stat.reduce((n,s)=>n+s.manual, 0);
   const cFail = stat.reduce((n,s)=>n+s.failed, 0);
@@ -2151,6 +2146,7 @@ function renderTF(S){
 /* 视图切换（列表 / 图标）：只在课程页出现。
    点了不重画整页，只让签名带上 dView 后走 renderDetail，滚动位置重置到顶部。 */
 function renderViewSeg(){
+  wireCourseDlg();
   const seg = $('#dViewSeg');
   if (!seg) return;
   const show = dTab === 'courses';
@@ -2160,10 +2156,7 @@ function renderViewSeg(){
     seg.dataset.wired = '1';
     /* Esc 收起原地展开的卡（卡片自身失焦时也能用） */
     document.addEventListener('keydown', e=>{
-      if (e.key === 'Escape' && iconDrillCid){
-        iconDrillCid = '';
-        renderDetail();
-      }
+      if (e.key === 'Escape' && courseDlgCid) closeCourseDlg();
     });
     seg.addEventListener('click', e=>{
       const b = e.target.closest('button[data-v]');
@@ -2188,17 +2181,6 @@ function renderViewSeg(){
    环 40px 贴着字号走（<64px 不往环里塞百分比文字，数字放环左侧做主读数）。 */
 function renderCourseCards(ul, ctx){
   const { want, statOf } = ctx;
-  /* 二级页优先：正看着某门课的详情 */
-  if (iconDrillCid){
-    const target = COURSES.find(x=>String(x.id || x.name) === iconDrillCid);
-    const stat = statOf.get(iconDrillCid);
-    if (target && stat){
-      ul.innerHTML = '';
-      ul.appendChild(renderIconDrill(target, stat));
-      return;
-    }
-    iconDrillCid = '';      /* 这门课从数据里没了：退回墙 */
-  }
   const list = sortCourses(COURSES).filter(x=>{
     const CP = PLATS[x.plat] || {};
     const stat = statOf.get(String(x.id || x.name));
@@ -2327,9 +2309,7 @@ function iconCardEl(x, stat){
 
   const enter = ()=>{
     if (CP.planned){ toast('「' + CP.name + '」下一批接入'); return; }
-    iconDrillCid = cid;
-    const dl = $('#dList'); if (dl) dl.scrollTop = 0;
-    renderDetail();
+    openCourseDlg(cid, card);
   };
   card.onclick = enter;
   card.onkeydown = e=>{
@@ -2337,46 +2317,82 @@ function iconCardEl(x, stat){
   };
   return card;
 }
-/* 二级页：整页换成这门课的详情。
-   布局 = 返回+标题+进度环（吸顶）/ 三四个数字 / 操作 / 章节目录（折叠展开）。 */
-function renderIconDrill(x, stat){
+/* 弹出式课程详情：卡片墙还在后面，关掉回原处。
+   head 放平台 + 课名；body = 进度环 + 数字带 + 操作 + 章节折叠目录。
+   弹层用 <details> 折叠章节，状态在 DOM 里；轮询不重画它，开合不会被打断。 */
+function openCourseDlg(cid, fromEl){
+  const x = COURSES.find(c=>String(c.id || c.name) === cid);
+  if (!x) return;
+  const stat = statOfCourse(x);
   const CP = PLATS[x.plat] || { name: x.plat || '—', color: '#94a3b8', rate: 1 };
+  courseDlgCid = cid;
+
+  const platEl = $('#cdPlat');
+  platEl.style.color = CP.planned ? 'var(--fg-3)' : CP.color;
+  platEl.querySelector('i').style.background = 'currentColor';
+  $('#cdPlatNm').textContent = CP.name;
+  $('#cdTitle').textContent = x.name;
+  $('#cdTitle').title = x.name;
+
+  const body = $('#cdBody');
+  body.innerHTML = '';
+  body.appendChild(courseDetailEl(x, stat, CP));
+
+  const dlg = $('#courseDlg');
+  dlg.hidden = false;
+  const box = dlg.querySelector('.dlg-box');
+  if (box) box.scrollTop = 0;
+  const xb = $('#cdX');
+  if (xb) xb.focus();
+
+  /* 关掉后焦点回到原来那张卡，键盘用户不会掉进虚空 */
+  dlg.dataset.from = fromEl ? (fromEl.dataset.cid || '') : '';
+  courseDlgReturn = fromEl || null;
+}
+let courseDlgReturn = null;
+function closeCourseDlg(){
+  const dlg = $('#courseDlg');
+  if (!dlg || dlg.hidden) return;
+  dlg.hidden = true;
+  courseDlgCid = '';
+  const back = courseDlgReturn;
+  courseDlgReturn = null;
+  if (back && back.isConnected && back.focus) back.focus();
+}
+
+/* 详情内容：标题区（百分比+环）/ 数字带 / 操作 / 章节目录 */
+function courseDetailEl(x, stat, CP){
   const cid = String(x.id || x.name);
   const b = courseBrief(x, stat, CP);
   const rows = stat.rows.filter(r=>r.state !== 'ignored');
-  const li = document.createElement('li');
-  li.className = 'drill';
-  li.innerHTML =
-    '<div class="drill-hd">' +
-      '<button class="drill-back" type="button" title="返回课程墙（Esc）">' +
-        '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg><span>返回</span></button>' +
-      '<div class="drill-id">' +
-        '<span class="drill-plat"><i></i><span class="nm"></span></span>' +
-        '<div class="drill-name"></div>' +
-        '<div class="drill-meta"></div>' +
-      '</div>' +
-      '<div class="drill-gauge">' +
-        (b.cleanDone ? '' : '<div class="drill-pv">' + b.pct + '<span class="pc">%</span></div>') +
-        '<div class="drill-ring">' + ringSvgHtml(56, 5, b.pct, b.ringStroke) + '</div>' +
+  const wrap = document.createElement('div');
+  wrap.className = 'cdlg';
+  wrap.innerHTML =
+    '<div class="cdlg-top">' +
+      '<div class="cdlg-meta"></div>' +
+      '<div class="cdlg-gauge">' +
+        (b.cleanDone ? '' : '<div class="cdlg-pv">' + b.pct + '<span class="pc">%</span></div>') +
+        ringSvgHtml(64, 6, b.pct, b.ringStroke) +
       '</div>' +
     '</div>' +
     '<div class="drill-stats"></div>' +
     '<div class="drill-acts"></div>' +
+    '<div class="cdlg-sec"><span>章节目录</span><span class="n"></span></div>' +
     '<div class="drill-list"></div>';
 
-  /* 标题区 */
-  const platEl = li.querySelector('.drill-plat');
-  platEl.style.color = CP.planned ? 'var(--fg-3)' : CP.color;
-  platEl.querySelector('.nm').textContent = CP.name;
-  li.querySelector('.drill-name').textContent = x.name;
-  const metaBits = [];
-  if (x.teacher && x.teacher !== '—') metaBits.push(x.teacher);
-  if (b.allCnt) metaBits.push(b.doneCnt + ' / ' + b.allCnt + ' ' + b.unit);
-  metaBits.push(b.word);
-  li.querySelector('.drill-meta').textContent = metaBits.join(' · ');
+  /* 标题行只放「谁/多少份/什么状态」，已刷数留给下面数字带，别报两遍 */
+  const meta = wrap.querySelector('.cdlg-meta');
+  const bits = [];
+  if (x.teacher && x.teacher !== '—') bits.push(x.teacher);
+  if (b.allCnt) bits.push('共 ' + b.allCnt + ' ' + b.unit);
+  meta.textContent = bits.join(' · ');
+  const st = document.createElement('span');
+  st.className = 'cdlg-st ' + b.tone;
+  st.textContent = b.word;
+  if (bits.length) meta.appendChild(document.createTextNode(' · '));
+  meta.appendChild(st);
 
-  /* 数字带 */
-  const stats = li.querySelector('.drill-stats');
+  const stats = wrap.querySelector('.drill-stats');
   const mkStat = (val, label, cls)=>{
     const d = document.createElement('div');
     d.className = 'dstat';
@@ -2385,13 +2401,12 @@ function renderIconDrill(x, stat){
     d.querySelector('span').textContent = label;
     stats.appendChild(d);
   };
-  mkStat(String(b.doneCnt), '已刷 / 共 ' + b.allCnt + ' ' + b.unit, 'ok');
+  mkStat(String(b.doneCnt), '已刷（' + b.unit + '）', 'ok');
   mkStat(String(b.rem), '还剩（' + b.unit + '）');
   if (b.rem > 0) mkStat(fmtLeft(b.rem * AVG_SECTION_MIN / (CP.rate || 1)), '预计刷完');
   if (x.absent) mkStat('缺勤 ' + x.absent + ' 次', '考勤', 'warn');
 
-  /* 操作 */
-  const acts = li.querySelector('.drill-acts');
+  const acts = wrap.querySelector('.drill-acts');
   if (x.plat === 'yuketang' && MODE === 'live'){
     const p = document.createElement('button');
     p.type = 'button';
@@ -2416,37 +2431,31 @@ function renderIconDrill(x, stat){
   const toList = document.createElement('button');
   toList.type = 'button';
   toList.textContent = '在列表里打开';
-  toList.title = '切回原来的列表视图并展开这门课（章节折叠、筛选、逐节操作都在那边）';
+  toList.title = '收起弹层，切回列表视图并展开这门课（章节折叠、筛选、逐节操作都在那边）';
   toList.onclick = ()=>{
-    const back = iconDrillCid;
-    iconDrillCid = '';
+    closeCourseDlg();
     dView = 'list';
     try { localStorage.setItem('dview', 'list'); } catch(err){}
-    cTouched.set(back, true);
-    focusCid = back;
+    cTouched.set(cid, true);
+    focusCid = cid;
     detailJumped = '';
     renderDetail();
     requestAnimationFrame(()=>{
-      const el = [...document.querySelectorAll('#dList .crow')].find(n=>n.dataset.cid === back);
+      const el = [...document.querySelectorAll('#dList .crow')].find(n=>n.dataset.cid === cid);
       if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
     });
   };
   acts.appendChild(toList);
 
-  li.querySelector('.drill-back').onclick = ()=>{
-    iconDrillCid = '';
-    renderDetail();
-    const dl = $('#dList'); if (dl) dl.scrollTop = 0;
-  };
-
-  /* 章节目录：每章一个 <details>，默认展开「第一个还没刷完的章」 */
-  const listEl = li.querySelector('.drill-list');
+  const listEl = wrap.querySelector('.drill-list');
+  const secN = wrap.querySelector('.cdlg-sec .n');
+  if (secN) secN.textContent = '共 ' + Math.max(1, new Set(rows.map(r=>chapOf(r.name))).size) + ' 章';
   if (!rows.length){
     const e = document.createElement('div');
     e.className = 'drill-empty';
     e.textContent = '这门课还没读到逐节清单 · 开它跑一轮就会列出来';
     listEl.appendChild(e);
-    return li;
+    return wrap;
   }
   const map = new Map();
   rows.forEach(r=>{
@@ -2465,7 +2474,7 @@ function renderIconDrill(x, stat){
   const WORDS = { done: ['ok', '已刷完'], manual: ['warn', '要人工'],
                   failed: ['err', '失败'], pending: ['off', '待刷'], paused: ['warn', '已暂停'] };
 
-  keys.forEach((ch, idx)=>{
+  keys.forEach(ch=>{
     const grp = map.get(ch);
     const doneN = grp.filter(r=>r.state === 'done').length;
     const manualN = grp.filter(r=>r.state === 'manual').length;
@@ -2473,9 +2482,7 @@ function renderIconDrill(x, stat){
     const allDone = doneN === grp.length;
     const d = document.createElement('details');
     d.className = 'dch' + (allDone ? ' done' : '');
-    const key = cid + '|' + ch;
-    d.open = drillOpen.has(key) ? true
-      : (drillOpen.has('!' + key) ? false : ch === firstUndone);
+    d.open = (ch === firstUndone);
     d.innerHTML =
       '<summary>' +
         '<span class="dch-chev">' + svgOf('next', 12) + '</span>' +
@@ -2493,13 +2500,7 @@ function renderIconDrill(x, stat){
     else if (manualN){ badge.textContent = '要人工 ' + manualN; }
     else if (allDone){ badge.textContent = '已齐'; }
 
-    /* 展开状态记在 drillOpen：轮询重画不会把用户打开的章又收起来 */
-    d.addEventListener('toggle', ()=>{
-      if (d.open){ drillOpen.add(key); drillOpen.delete('!' + key); }
-      else { drillOpen.add('!' + key); drillOpen.delete(key); }
-    });
-
-    const body = d.querySelector('.dch-rows');
+    const bodyEl = d.querySelector('.dch-rows');
     grp.forEach(r=>{
       const w = WORDS[r.state] || ['off', '待刷'];
       const row = document.createElement('div');
@@ -2508,11 +2509,20 @@ function renderIconDrill(x, stat){
       row.querySelector('.nm').textContent = r.name;
       row.querySelector('.nm').title = r.name + (r.reason ? '（' + r.reason + '）' : '');
       row.querySelector('.w').textContent = r.state === 'done' ? '' : w[1];
-      body.appendChild(row);
+      bodyEl.appendChild(row);
     });
     listEl.appendChild(d);
   });
-  return li;
+  return wrap;
+}
+/* 弹层开关按钮/遮罩：只绑一次，内容每次重填 */
+function wireCourseDlg(){
+  const dlg = $('#courseDlg');
+  if (!dlg || dlg.dataset.wired) return;
+  dlg.dataset.wired = '1';
+  const x = $('#cdX'), scrim = $('#cdScrim');
+  if (x) x.onclick = closeCourseDlg;
+  if (scrim) scrim.onclick = closeCourseDlg;
 }
 /* 列表切页动画：方向跟着页签从左到右的顺序走 */
 function animTabList(dir){
