@@ -4130,6 +4130,14 @@ $('#dList').addEventListener('scroll', e=>markScroll(e.currentTarget), {passive:
   });
 })();
 addEventListener('resize', ()=>markScroll($('#dList')));
+/* 矮窗口把「当前课程」卡收紧凑：顶部卡固定不滚之后，它太占高度列表就没地方了。
+   只在真矮（视口 <680）时收——900 高的窗口收掉「已读 xx/yy 页」反而丢信息。 */
+function syncCompact(){
+  const el = $('#p-work');
+  if (el) el.classList.toggle('compact', window.innerHeight < 680);
+}
+syncCompact();
+addEventListener('resize', syncCompact, {passive:true});
 
 /* ---------- 小窗（置顶） ---------- */
 let pipWin = null;
