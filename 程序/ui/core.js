@@ -602,8 +602,14 @@ function renderHero(S){
   else if (PS === 'novideo'){ word='没有视频'; cls='off'; }
   else if (v.exists){ word='播放中'; cls='live'; }   /* 老驱动没这个字段时的兜底 */
   else { word='没有视频'; cls='off'; }
-  st.textContent = word;
-  st.className = 'h-state ' + cls;
+  /* 词没变就别重写/别播动画：轮询每 2 秒都会走这里 */
+  if (st.dataset.word !== word) st.textContent = word;
+  st.dataset.word = word;
+  if (st.dataset.cls !== cls){
+    st.dataset.cls = cls;
+    st.className = 'h-state ' + cls + ' bump';
+    setTimeout(()=>st.classList.remove('bump'), 240);
+  }
 
   /* 倍速只在真的在播时才报；报的是实测速度，不是设定值 */
   const note = [];
@@ -631,12 +637,20 @@ function renderHero(S){
     ? '未选择平台'
     : ((_cn0 && _cn0 !== '当前课程' ? _cn0 : '') + (c.chapters_total ?
       (' · 第 '+c.current_chapter+' / '+c.chapters_total+' 章') : ''));
-  $('#hTask').textContent = standby
+  /* 大标题只在内容真变了才重播入场：换节、换课、进告警 —— 轮询重写同一句不播 */
+  const taskEl = $('#hTask');
+  const taskTxt = standby
     ? '请选择要开始的课程平台'
     : s.alert
     ? ((s.alert.code ? s.alert.code + ' ' : '') + '去刷课浏览器里输验证码')
     : s.needs_login ? '等你登录'
     : (useful(c.current_section) || (ppt && ppt.title) || '暂无正在播放的小节');
+  if (taskEl.textContent !== taskTxt){
+    taskEl.textContent = taskTxt;
+    taskEl.classList.remove('tick');
+    void taskEl.offsetWidth;        // 强制重排，同名动画才能重播
+    taskEl.classList.add('tick');
+  }
 
   /* 大进度条 + 数字 */
   /* 大进度条 + 数字（没有视频且没有 PPT 时给个明白的空态） */
@@ -1475,6 +1489,16 @@ function sortCourses(arr){
     return String(a.name || '').localeCompare(String(b.name || ''), 'zh');
   });
 }
+/* 向上找真正在滚的容器（overflowY 可滚且内容确实溢出）；找不到就是页面本身 */
+function scrollBoxFor(el){
+  let p = el && el.parentElement;
+  while (p && p !== document.body && p !== document.documentElement){
+    const cs = getComputedStyle(p);
+    if (/auto|scroll/.test(cs.overflowY) && p.scrollHeight > p.clientHeight + 2) return p;
+    p = p.parentElement;
+  }
+  return document.scrollingElement || document.documentElement;
+}
 /* 课程页排序：默认（当前平台优先 + 进度近）/ 按进度（最欠的在前）/ 按平台 / 最近更新 */
 function orderCourses(arr, statOf){
   const base = arr.slice();
@@ -1727,16 +1751,19 @@ function renderDetail(){
   }
   if (ul.dataset.sig === sig){ animOnce = false; return; }
   ul.dataset.sig = sig;
-  /* 抓滚动锚点（课程页）：缓存第一张露头的卡/行 + 它离容器顶的距离 */
+  /* 抓滚动锚点（课程页）：缓存第一张露头的卡/行 + 它离「真正在滚的那个容器」顶的距离。
+     注意滚动不一定发生 #dList：矮窗口下外层 .panel 会连 hero 一起滚，
+     筛选让内容变短时它的 scrollTop 被夹回，整页就往上弹。 */
   let anchor = null;
   if (dTab === 'courses' && anchorNext){
     anchorNext = false;
-    const top = ul.getBoundingClientRect().top;
+    const sc = scrollBoxFor(ul);
+    const scTop = sc.getBoundingClientRect ? sc.getBoundingClientRect().top : 0;
     const first = [...ul.querySelectorAll('.ccard, .crow')]
-      .find(el=>el.getBoundingClientRect().bottom > top + 4);
+      .find(el=>el.getBoundingClientRect().bottom > scTop + 4);
     if (first && first.dataset.cid){
-      anchor = { cid: first.dataset.cid,
-                 off: Math.round(first.getBoundingClientRect().top - top) };
+      anchor = { cid: first.dataset.cid, sc,
+                 off: Math.round(first.getBoundingClientRect().top - scTop) };
     }
   }
   ul.innerHTML = '';
@@ -2096,16 +2123,17 @@ function renderDetail(){
       ul.innerHTML = '<li class="row ghost">暂无记录</li>';
     }
   }
-  /* 筛选/排序后：把原先顶上看得到的那张卡放回同样的屏幕位置（被筛掉就回顶部） */
+  /* 筛选/排序后：把原先顶上看得到的那张卡放回同样的屏幕位置 */
   if (anchor){
     const hit = [...ul.querySelectorAll('.ccard, .crow')]
       .find(el=>el.dataset.cid === anchor.cid);
     if (hit){
-      const dy = hit.getBoundingClientRect().top - ul.getBoundingClientRect().top;
-      ul.scrollTop = Math.max(0, ul.scrollTop + dy - anchor.off);
-    } else {
-      ul.scrollTop = 0;
+      const sc = anchor.sc;
+      const scTop = sc.getBoundingClientRect ? sc.getBoundingClientRect().top : 0;
+      const dy = hit.getBoundingClientRect().top - scTop;
+      sc.scrollTop = Math.max(0, sc.scrollTop + dy - anchor.off);
     }
+    /* 锚点被筛掉了就不动它：让浏览器自己夹到合法范围，别强行归零再弹一次 */
   }
   /* 统一按“当前真正画出来的那一行”定位：
      不再依赖分组里有没有 current 字段，数据晚到、切页签都能补上。 */

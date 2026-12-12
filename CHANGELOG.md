@@ -21,6 +21,12 @@ python3 bump.py patch "修好了讨论记录看不到的问题 :: renderHead 里
 
 <!-- versions -->
 
+## v1.33.27 · 2026-12-12
+
+- 主屏也有动了：状态标签换颜色时会渐变、状态真变了会轻微弹一下；换节换课时那行大标题会往上淡入，不再硬切
+  技术：.h-state 加 120ms 的 color/background/border 过渡 + stBump .2s（dataset.cls 比对，cls 变了才播）；#hTask 内容变了才 remove('tick')+offsetWidth 重排重播 hTaskIn .22s，同内容轮询不播；进度条原有 width .28s 过渡不动
+
+
 ## v1.33.26 · 2026-12-12
 
 - 课程卡和课程详情里的进度圈，出现时会从 0 一点点画到当前进度，不再是直接跳到位

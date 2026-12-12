@@ -517,7 +517,18 @@ html[data-theme="light"] .nav-i.on{
 .hero.novideo .hero-row #vtime{color:var(--fg2)}
 
 /* 状态胶囊 */
-.h-state{font-size:11.5px;font-weight:600;border-radius:999px;padding:2px 9px;flex:none}
+.h-state{
+  font-size:11.5px;font-weight:600;border-radius:999px;padding:2px 9px;flex:none;
+  /* 换状态时底色渐变过去，不再绿↔橙硬切 */
+  transition:color var(--t-1) var(--e-out),background-color var(--t-1) var(--e-out),
+             border-color var(--t-1) var(--e-out);
+}
+/* 状态词真的变了才回弹一下（每轮刷新重设同一个词不会播） */
+@keyframes stBump{from{transform:scale(1.1)}to{transform:none}}
+.h-state.bump{animation:stBump .2s var(--e-out)}
+/* 换节/换课时大标题重排：4px 上移淡入，让人看得出"跳了一节" */
+@keyframes hTaskIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.focus-t.tick{animation:hTaskIn .22s var(--e-out)}
 .h-state.live,.h-state.done{color:var(--ok);background:var(--ok-soft);border:1px solid rgba(52,211,153,.3)}
 .h-state.off{color:var(--fg2);background:var(--row);border:1px solid var(--line2)}
 .h-state.paused,.h-state.warn{color:var(--warn);background:var(--warn-soft);border:1px solid rgba(245,158,11,.32)}
@@ -2148,9 +2159,11 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{animation
 @keyframes panelIn{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
 .panel-in{animation:panelIn var(--t-3) var(--e-out) both}
 
-/* 刷课整页自然滚动（取消标题与卡片吸顶固定，避免高度突变与卡顿） */
-#p-work{overflow-y:auto;padding-right:4px;scrollbar-gutter:stable}
-#p-work #dList{flex:none;overflow-y:visible;padding-bottom:48px}
+/* 刷课页：顶部「当前课程」卡固定，只有下面列表滚。
+   以前是整页滚（连刷课卡一起滚走），筛选一变短，滚动被夹回，整页就猛地往上弹 */
+#p-work{overflow:hidden;padding-right:4px}
+#p-work #taskView{min-height:0}
+#p-work #dList{flex:1;min-height:0;overflow-y:auto;padding-bottom:48px;scrollbar-gutter:stable}
 #p-work .main-hd,#p-work .main-hd h1,#p-work .focus.hero{
   transition:height var(--t-2) var(--e-out),margin var(--t-2) var(--e-out),
              padding var(--t-2) var(--e-out),font-size var(--t-2) var(--e-out);
