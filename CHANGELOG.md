@@ -21,6 +21,12 @@ python3 bump.py patch "修好了讨论记录看不到的问题 :: renderHead 里
 
 <!-- versions -->
 
+## v1.33.25 · 2026-12-12
+
+- 切视图、点筛选、改排序之后，课程卡会一张张铺开而不是整块硬切；2 秒一次的自动刷新不播这个动画，不会一直闪
+  技术：新增 animOnce 一次性标志 + .drows.anim-in（ccIn .3s / rowIn .2s），卡片 animation-delay 逐张 +16ms 封顶 15 张；renderDetail 早退和无交互重画都清标志；prefers-reduced-motion 下关闭
+
+
 ## v1.33.24 · 2026-12-12
 
 - 刷课列表能按进度或平台排序，也能只看某个平台、只看有缺勤的课；点「全部」一键清空筛选
