@@ -349,16 +349,19 @@ function renderPills(cur){
         : '')
       + (!running && !P.planned && MODE === 'live' && !opened ? ' off' : '');
     b.innerHTML = '<i></i>' + P.name + '<small></small>';
+    /* 按钮上只写平台名，不再挂「打开并切换 / 运行中」这类说明：
+       一是三个按钮长度会随状态变来变去、看着不齐，
+       二是「运行中」和顶部 hero 的状态重复、纯噪音。
+       只保留必须让用户知道的异常态（等登录 / 被拦截 / 已暂停 / 没响应 / 已停止），
+       正常时的运行状态交给绿点 + 绿边表达；操作提示交给 title（悬停可见）。 */
     b.querySelector('small').textContent =
       running ? (blocked ? '被拦截'
                 : dead ? (stopped ? '已停止' : '没响应')
                 : _vs.needs_login ? '等登录'
                 : _vs.paused ? '已暂停'
-                : '运行中')
+                : '')
       : P.planned ? '规划中'
-      : MODE === 'live' ? (standby ? (opened ? '已打开 · 点此开始' : '点此打开')
-                                   : (opened ? '已打开 · 切换' : '打开并切换'))
-      : '点此切换';
+      : '';
     if (!P.planned){
       b.title = running
         ? (dead ? '点击重新启动「' + P.name + '」' : '当前正在接管「' + P.name + '」')

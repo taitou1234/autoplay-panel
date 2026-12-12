@@ -573,6 +573,8 @@ html[data-theme="light"] .sg-card{background:rgba(15,23,42,.025)}
 }
 .pill i{width:7px;height:7px;border-radius:99px;background:#526078;flex:none}
 .pill small{font-size:12px;color:var(--fg3);font-weight:400}
+/* 小字为空时不留那 7px 间隙，否则按钮右侧会多一块空白 */
+.pill small:empty{display:none}
 .pill.on{color:var(--fg);border-color:rgba(52,211,153,.45);background:var(--ok-soft)}
 .pill.on i{background:var(--ok);box-shadow:0 0 0 3px rgba(52,211,153,.18)}
 .pill.on small{color:var(--ok);font-weight:500}
@@ -584,7 +586,7 @@ html[data-theme="light"] .sg-card{background:rgba(15,23,42,.025)}
 .pill.warn i{background:var(--warn);box-shadow:0 0 0 3px rgba(245,158,11,.18)}
 .pill.warn small{color:var(--warn)}
 .pill.nix{opacity:.5}
-button.pill.plat-btn{cursor:pointer}
+button.pill.plat-btn{cursor:pointer;min-width:88px;justify-content:center}
 button.pill.plat-btn:hover{
   color:var(--fg);border-color:var(--info);background:rgba(59,130,246,.12);
   transform:translateY(-1px);box-shadow:0 8px 18px -12px rgba(59,130,246,.75);
