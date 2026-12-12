@@ -254,7 +254,13 @@
       const _blank = leftEl.parentNode.classList.contains('blank');
       const _v = _blank ? '' : String(leftEl.textContent || '');
       const _last = (typeof LIVE_LAST !== 'undefined' && LIVE_LAST) ? LIVE_LAST : null;
-      const _uoocOnline = !!(st.busy || (_last && ((_last.tabs && _last.tabs.uooc) || _last.platform_key === 'uooc')));
+      /* st.busy 是 v1.33.0 引入的笔误：本函数作用域里根本没有 st（38 行那个 st 在
+         别的函数里），renderHead 一跑到这里就 ReferenceError，异常被 loadRuns 的
+         catch 静默吞掉 → renderRuns 永远不执行 → 执行流水永远「暂无记录」
+         （2026-12-12 UI 冒烟 4 项失败的根因）。本意是「讨论正在跑」，与 core.js
+         currentTask 同源：window.DISC_STATE.busy。 */
+      const _disc = (typeof DISC_STATE !== 'undefined' && DISC_STATE) || {};
+      const _uoocOnline = !!(_disc.busy || (_last && ((_last.tabs && _last.tabs.uooc) || _last.platform_key === 'uooc')));
       if (_uoocOnline && /^\d+$/.test(_v) && Number(_v) > 0){
         _bdg.hidden = false;
         _bdg.textContent = _v;
