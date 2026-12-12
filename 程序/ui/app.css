@@ -565,16 +565,6 @@ html[data-theme="light"] .sg-card{background:rgba(15,23,42,.025)}
 .pill.err i{background:var(--err);box-shadow:0 0 0 3px rgba(251,113,133,.18)}
 .pill.err small{color:var(--err)}
 .pill.off i{background:#526078}
-/* 平台灯三态必须一眼分得开（2026-12-12 用户反馈「停止的时候没有颜色，无法区分状态」）：
-     · 绿实心 + 绿底   = 正在跑
-     · 空心灰圈        = 这家是我当前选中的，但没在跑（点一下就能重启）
-     · 半透明          = 没选这家
-   改之前「当前已停止」和「没选中」都只是 off，而 off 与默认样式完全一致，等于没标。 */
-.pill.cur{border-color:var(--fg2)}
-.pill.off:not(.cur){opacity:.5}
-.pill.off.cur i{
-  background:transparent;border:2px solid #526078;box-sizing:border-box;box-shadow:none;
-}
 .pill.warn{color:var(--warn);border-color:rgba(245,158,11,.45);background:var(--warn-soft)}
 .pill.warn i{background:var(--warn);box-shadow:0 0 0 3px rgba(245,158,11,.18)}
 .pill.warn small{color:var(--warn)}
