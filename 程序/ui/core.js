@@ -666,10 +666,13 @@ function renderHero(S){
   const _rem = d>0 ? (d - t)/Math.max(0.5, _sp) : 0;
   const vtEl = $('#vtime');
   if (ppt){
+    // 别写「第 73 / 169 页」：ppt.cur 是「当前正在处理的那一页」，遇到跳过表会往回跳，
+    // 和旁边 98% / 165 页已读直接打架，用户会以为才刷到 73 页（2026-12-12 现场截图）。
+    // 统一成「已读 X / Y」，与条形百分比同源（都是 total - unread）。
     vtEl.textContent = ppt.done
       ? ('PPT 已全部读完（' + ppt.total + ' / ' + ppt.total + ' 页）')
-      : ('第 ' + ppt.cur + ' / ' + ppt.total + ' 页 · 剩 ' + ppt.unread + ' 页未读');
-    vtEl.title = '当前课件总计 ' + ppt.total + ' 页';
+      : ('已读 ' + pptDoneCnt + ' / ' + ppt.total + ' 页 · 还剩 ' + ppt.unread + ' 页');
+    vtEl.title = '当前正在处理第 ' + ppt.cur + ' 页';
   } else if (!v.exists){
     vtEl.textContent = standby ? '点下方平台打开课程页' : '当前无播放中的视频';
   } else if (d>0){
@@ -1845,11 +1848,17 @@ function renderDetail(){
         }
         chp.rows.forEach(t=>{
           let w = SEC_W[t.state] || ['待执行',''];
+          /* 「执行中」必须真的在跑。isRunning 只说明「这门是当前课」——
+             RUNNING_COURSE 在驱动停下后并不会清空（3785 行只要不是 standby 就写入），
+             所以停了以后 in_progress 还会一直挂着蓝色「执行中」，
+             跟侧栏「已停止」自相矛盾（2026-12-12 截图复核）。 */
+          const liveNow = !!(isRunning && V && V.s && V.s.running && !liveDead());
+          if (!liveNow && t.state === 'in_progress') w = ['未完成',''];
           const row = document.createElement('li');
           row.className = 'row crow-sub';
           row.dataset.chap = chp.ch;
           /* 只标真正在刷的那一节；老失败记录别也亮成“当前” */
-          const nowRow = isRunning && ((curSecName && t.name === curSecName)
+          const nowRow = liveNow && ((curSecName && t.name === curSecName)
             || (!curSecName && t.state === 'in_progress'));
           if (nowRow){
             row.classList.add('now-row');
