@@ -3705,8 +3705,11 @@ function renderUpdateInfo(d){
   if (!d) return;
   if (tag && d.ok && d.has_update){
     tag.classList.add('has-upd');
-    tag.textContent = '新版 v' + d.latest;
-    tag.title = '当前 v' + VER + '，发现新版本 v' + d.latest + '，点击一键升级';
+    /* 左上角胶囊永远写「当前装的是哪个版本」，只加绿点表示有新版本可升；
+       新版本号交给下面的更新条去说（那里写着「新版本 vX」）。
+       以前这里直接把文字换成「新版 vX」，当前版本就再也看不见了。 */
+    tag.textContent = 'v' + VER;
+    tag.title = '当前版本 v' + VER + ' · 可更新到 v' + d.latest + '（点击查看并升级）';
     if (banner){
       banner.hidden = false;
       if (bTxt) bTxt.textContent = '新版本 v' + d.latest;
