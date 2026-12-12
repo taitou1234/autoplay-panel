@@ -38,8 +38,10 @@
   /* 语义色（高辨识且护眼） */
   --ok:#34d399;
   --ok-soft:rgba(52,211,153,.13);
+  --ok-hi:#6ee7b7;
   --warn:#f59e0b;
   --warn-soft:rgba(245,158,11,.13);
+  --warn-hi:#fbbf24;
   --err:#fb7185;
   --err-soft:rgba(251,113,133,.13);
   --info:#60a5fa;
@@ -93,8 +95,10 @@ html[data-theme="light"]{
 
   --ok:#059669;
   --ok-soft:rgba(5,150,105,.1);
+  --ok-hi:#10b981;
   --warn:#d97706;
   --warn-soft:rgba(217,119,6,.1);
+  --warn-hi:#f59e0b;
   --err:#e11d48;
   --err-soft:rgba(225,29,72,.1);
   --info:#2563eb;
@@ -698,6 +702,89 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
 .tfbar .tf-acts{margin-left:auto;display:flex;gap:6px}
 .tfbar .tf-allbtn{height:30px;padding:0 11px;font-size:12px;color:var(--fg3)}
 .tfbar .tf-allbtn:hover{color:var(--fg)}
+
+/* ── 视图切换：列表 / 图标（只切课程列表区，实时刷课区不动） ── */
+.dview{
+  flex:none;display:flex;gap:2px;background:var(--card);border:1px solid var(--line);
+  border-radius:999px;padding:3px;
+}
+.dview button{
+  height:24px;padding:0 11px;border:0;border-radius:999px;background:transparent;
+  color:var(--fg3);font-size:12px;font-weight:500;cursor:pointer;
+  display:inline-flex;align-items:center;gap:5px;
+  transition:background var(--t-1) var(--e-out),color var(--t-1) var(--e-out);
+}
+.dview button:hover{color:var(--fg)}
+.dview button.on{background:var(--row);color:var(--fg);font-weight:600}
+.dview button:focus-visible{outline:2px solid var(--blue-hi);outline-offset:1px}
+.dview svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* ── 图标视图：课程卡网格 ──
+   一屏多看，只做总览；点卡切回列表并展开那门课（逐节/章节/开刷入口都在列表里）。 */
+.drows.gridmode{
+  display:grid;align-items:stretch;align-content:start;
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));
+  gap:12px;padding:2px 2px 60px;
+}
+.drows.gridmode .ghost{grid-column:1/-1}
+.ccard{
+  background:var(--card);border:1px solid var(--line);border-radius:16px;
+  padding:14px 15px 12px;display:flex;flex-direction:column;gap:9px;min-width:0;
+  box-shadow:var(--shadow-card);cursor:pointer;
+  transition:background var(--t-1) var(--e-out),border-color var(--t-1) var(--e-out),
+             transform var(--t-1) var(--e-out);
+}
+.ccard:hover{background:var(--card2);border-color:var(--line2);transform:translateY(-1px)}
+.ccard:focus-visible{outline:2px solid var(--blue-hi);outline-offset:1px}
+.ccard.live{
+  border-color:rgba(52,211,153,.42);
+  background:radial-gradient(320px 120px at 8% 0%, var(--ok-soft), transparent 70%),var(--card);
+}
+.cc-top{display:flex;align-items:flex-start;gap:10px;min-width:0}
+.cc-id{min-width:0;flex:1}
+.cc-plat{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;line-height:1}
+.cc-plat i{width:5px;height:5px;border-radius:50%;background:currentColor;flex:none}
+.cc-name{
+  font-size:14px;font-weight:600;color:var(--fg);line-height:1.4;margin-top:5px;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+.cc-meta{
+  font-size:11.5px;color:var(--fg3);margin-top:3px;font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.cc-meta .pt{font-weight:600}
+.cc-gauge{display:flex;align-items:center;gap:7px;flex:none;align-self:center}
+.cc-pv{
+  font-size:16px;font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums;
+  letter-spacing:-.03em;line-height:1;white-space:nowrap;
+}
+.cc-pv .pc{color:var(--fg3);font-weight:500;font-size:10px;margin-left:.5px;letter-spacing:0}
+.cc-ring{position:relative;flex:none;line-height:0}
+.cc-ring svg{transform:rotate(-90deg);display:block;overflow:visible}
+.cc-ring .arc{transition:stroke-dashoffset .55s cubic-bezier(.16,1,.3,1)}
+.cc-ring .arc.butt{stroke-linecap:butt}
+.ccb{width:30px;height:30px;border-radius:50%;background:var(--ok-soft);color:var(--ok);
+  display:flex;align-items:center;justify-content:center;flex:none}
+.ccb svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:3;
+  stroke-linecap:round;stroke-linejoin:round}
+.cc-div{height:1px;background:var(--line)}
+.cc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.cc-st{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc-st i{width:5px;height:5px;border-radius:50%;background:currentColor;flex:none}
+.cc-st.ok{color:var(--ok)} .cc-st.warn{color:var(--warn)} .cc-st.err{color:var(--err)}
+.cc-st.off{color:var(--fg3)}
+.cc-eta{font-size:11px;color:var(--fg3);white-space:nowrap;flex:none;
+  font-variant-numeric:tabular-nums}
+.cc-pulse i{position:relative}
+.cc-pulse i::after{content:"";position:absolute;inset:-3px;border-radius:50%;
+  border:1.5px solid currentColor;animation:ccPulse 1.9s ease-out infinite}
+@keyframes ccPulse{0%{transform:scale(.55);opacity:.9}100%{transform:scale(1.5);opacity:0}}
+@media (prefers-reduced-motion: reduce){
+  .cc-pulse i::after{animation:none}
+  .cc-ring .arc{transition:none}
+  .ccard:hover{transform:none}
+}
 
 .drows{
   flex:1;min-height:0;overflow-y:auto;padding:2px 2px 60px;overscroll-behavior:contain;

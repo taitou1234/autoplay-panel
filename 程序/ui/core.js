@@ -1330,6 +1330,11 @@ function cnavEdges(ul){
    tFilter  = 全部|要人工|失败|已忽略
    cTouched = 每门课的展开状态（用户点过才记，没点过的走默认：正在刷的那门展开） */
 let dTab = 'courses', tFilter = 'all';
+/* 课程列表视图：list=逐行任务树（默认）/ icon=课程卡网格。
+   选择存在 localStorage，重启面板还是上次那个。图标模式只做总览，
+   点卡切回列表并展开那门课——逐节/章节/开刷入口都不复制第二套。 */
+let dView = 'list';
+try { if (localStorage.getItem('dview') === 'icon') dView = 'icon'; } catch(e){}
 const cTouched = new Map();
 let focusCid = '';          // 左栏高亮的课 = 最近点过的那门
 let animOpenCid = '';       // 这一轮渲染要给哪门课播展开动画
@@ -1639,14 +1644,17 @@ function renderDetail(){
   $('#taskView').hidden = dTab !== 'courses';
   const ul = dTab === 'logs' ? $('#logList') : $('#dList');
   ul.hidden = !(dTab === 'courses' || dTab === 'logs');
+  /* 图标模式只作用于课程列表；日志页仍是时间轴 */
+  ul.classList.toggle('gridmode', dTab === 'courses' && dView === 'icon');
   $('#dLead').hidden = dTab !== 'courses';
+  renderViewSeg();
   /* 内容没变就不清空重画：避免你点击的行在中途被换掉（滚动位置另有保护） */
   let sig = 'd|' + dTab;
   if (dTab === 'courses'){
     /* 展开状态也算内容：点了展开/收起必须立刻重画。
        注意要带上 false 的那些键 —— 只拼 true 的话，「收起全部」之后
        签名跟「一个都没点过」一样，画面不刷新，第一门课还张着。 */
-    sig += '/' + tFilter + '|' +
+    sig += '/' + tFilter + '/' + dView + '|' +
       [...cTouched].map(([k, v]) => k + (v ? '1' : '0')).join(',');
     sig += '|' + COURSES.map(x=>String(x.id)+':'+x.done+':'+(x.total||0)+':'+
       (x.ptPct==null?'':x.ptPct)+':'+(x.ptCounted==null?'?':(x.ptCounted?1:0))+':'+
@@ -1702,7 +1710,8 @@ function renderDetail(){
       });
       return f ? String(f.id || f.name) : '';
     })();
-    sortCourses(COURSES).forEach(x=>{
+    if (dView === 'icon') renderCourseCards(ul, { want, statOf });
+    else sortCourses(COURSES).forEach(x=>{
       const CP = PLATS[x.plat];
       const isRunning = x.plat===cur && x.name===RUNNING_COURSE[cur];
       const cid = String(x.id || x.name);
@@ -2082,7 +2091,8 @@ function renderTF(S){
   if (cMan) items.push(['manual','要人工',cMan]);
   if (cFail) items.push(['fail','失败',cFail]);
   if (cJunk) items.push(['junk','已忽略',cJunk]);
-  const sig = 'tf|c|' + tFilter + '|' + items.map(i=>i[0]+i[2]).join(',');
+  /* dView 也算签名：图标模式要藏「展开/收起全部」，只切视图时这条必须重画 */
+  const sig = 'tf|c|' + dView + '|' + tFilter + '|' + items.map(i=>i[0]+i[2]).join(',');
   if (bar.dataset.sig === sig) return;
   bar.dataset.sig = sig;
   bar.hidden = false;
@@ -2103,26 +2113,203 @@ function renderTF(S){
   /* 展开/收起全部：533 项逐门点开太累，给一个总的。
      两个按钮包成一组：右栏窄到 330 时它们会整组换行，
      以前是「展开全部」留在上一行、「收起全部」掉到下一行左端。 */
-  const acts = document.createElement('span');
-  acts.className = 'tf-acts';
-  const exp = document.createElement('button');
-  exp.className = 'tf-allbtn';
-  exp.textContent = '展开全部';
-  exp.onclick = ()=>{
-    COURSES.forEach(c=>cTouched.set(String(c.id || c.name), true));
-    detailJumped = '';
-    renderDetail();
-  };
-  const col = document.createElement('button');
-  col.className = 'tf-allbtn';
-  col.textContent = '收起全部';
-  col.onclick = ()=>{
-    COURSES.forEach(c=>cTouched.set(String(c.id || c.name), false));
-    detailJumped = '';
-    renderDetail();
-  };
-  acts.appendChild(exp); acts.appendChild(col);
-  bar.appendChild(acts);
+  /* 展开/收起全部：533 项逐门点开太累，给一个总的。
+     两个按钮包成一组：右栏窄到 330 时它们会整组换行，
+     以前是「展开全部」留在上一行、「收起全部」掉到下一行左端。
+     图标视图没有展开概念，这两个按钮直接不出。 */
+  if (dView !== 'icon'){
+    const acts = document.createElement('span');
+    acts.className = 'tf-acts';
+    const exp = document.createElement('button');
+    exp.className = 'tf-allbtn';
+    exp.textContent = '展开全部';
+    exp.onclick = ()=>{
+      COURSES.forEach(c=>cTouched.set(String(c.id || c.name), true));
+      detailJumped = '';
+      renderDetail();
+    };
+    const col = document.createElement('button');
+    col.className = 'tf-allbtn';
+    col.textContent = '收起全部';
+    col.onclick = ()=>{
+      COURSES.forEach(c=>cTouched.set(String(c.id || c.name), false));
+      detailJumped = '';
+      renderDetail();
+    };
+    acts.appendChild(exp); acts.appendChild(col);
+    bar.appendChild(acts);
+  }
+}
+/* 视图切换（列表 / 图标）：只在课程页出现。
+   点了不重画整页，只让签名带上 dView 后走 renderDetail，滚动位置重置到顶部。 */
+function renderViewSeg(){
+  const seg = $('#dViewSeg');
+  if (!seg) return;
+  const show = dTab === 'courses';
+  seg.hidden = !show;
+  if (!show) return;
+  if (!seg.dataset.wired){
+    seg.dataset.wired = '1';
+    seg.addEventListener('click', e=>{
+      const b = e.target.closest('button[data-v]');
+      if (!b || b.dataset.v === dView) return;
+      dView = b.dataset.v === 'icon' ? 'icon' : 'list';
+      try { localStorage.setItem('dview', dView); } catch(err){}
+      detailJumped = '';
+      const dl = $('#dList');
+      if (dl) dl.scrollTop = 0;
+      renderDetail();
+    });
+  }
+  seg.querySelectorAll('button[data-v]').forEach(b=>{
+    const on = b.dataset.v === dView;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+/* 图标视图：一屏多看的课程卡。
+   只做总览，不复制逐节/章节逻辑——点卡切回列表并展开这门课，
+   逐节清单、章节折叠、「▶ 按章节刷这门」都还在列表里，只有一处真相。
+   环 40px 贴着字号走（<64px 不往环里塞百分比文字，数字放环左侧做主读数）。 */
+function renderCourseCards(ul, ctx){
+  const { want, statOf } = ctx;
+  const list = sortCourses(COURSES).filter(x=>{
+    const CP = PLATS[x.plat] || {};
+    const stat = statOf.get(String(x.id || x.name));
+    /* 和列表同一条隐藏规则：没进度记录 / 还没接入的课，主视图不摆 */
+    const quiet = !want && ((x.ptCounted === false) || CP.planned ||
+      (!x.ptCounted && !x.total && !x.done && !(stat && stat.total)));
+    if (quiet) return false;
+    if (want && stat && !stat.rows.some(r=>r.state === want)) return false;
+    return true;
+  });
+  ul.innerHTML = '';
+  if (!list.length){
+    const g = document.createElement('li');
+    g.className = 'row ghost';
+    g.textContent = want ? '这个筛选下没有课' : '还没读到课程数据 · 开一轮刷课就会列出来';
+    ul.appendChild(g);
+    return;
+  }
+  const R = 15, C = 2 * Math.PI * R;      // 40px 环：r=15 → 周长 ≈ 94.25
+  list.forEach(x=>{
+    const CP = PLATS[x.plat] || { name: x.plat || '—', color: '#94a3b8', rate: 1 };
+    const cid = String(x.id || x.name);
+    const stat = statOf.get(cid) || { rows: [], done: 0, total: 0, manual: 0, failed: 0, ignored: 0 };
+    const isRunning = x.plat === cur && x.name === RUNNING_COURSE[cur];
+    /* 和看板同一条判据：running 且没暂停才算真在跑，否则「已暂停」会被画成绿环脉冲 */
+    const runningNow = isRunning && V && V.s && V.s.running && !V.s.paused && !liveDead();
+    const hasPt = x.ptCounted === true;
+    const pct = hasPt ? Math.min(100, x.ptPct || 0)
+      : (x.total ? Math.min(100, Math.round(x.done / x.total * 100)) : 0);
+    const doneAll = hasPt ? pct >= 100 : (x.total > 0 && x.done >= x.total);
+    const doneCnt = hasPt ? (x.ptDone || 0) : (x.done || 0);
+    const allCnt = hasPt ? (x.ptTotal || 0) : (x.total || 0);
+    const unit = x.plat === 'yuketang' ? '份' : '节';
+    const rem = Math.max(0, allCnt - doneCnt);
+
+    /* 状态与环色同一套语义色：绿=运行/完成，橙=要人工/缺勤，红=出错，灰=没开刷。
+       有进度但既没在跑也没出事的课用强调蓝（--info），比灰色「像禁用」更贴实际。
+       优先级：失败 > 正在跑 > 待办 > 课件齐了——课件齐但还有作业没做的课
+       不能报「已刷完」，那正是以前"永远到不了 100%"的老毛病。 */
+    const cleanDone = doneAll && !stat.manual && !stat.failed;
+    let tone = 'info', word = '待刷', pulse = false;
+    if (stat.failed){ tone = 'err'; word = stat.failed + ' 项失败'; }
+    else if (isRunning){
+      /* 当前这门跟列表/主看板读同一个词（播放中/已暂停/等你登录/被拦/已停止），
+         只有「播放中」才给绿+脉冲；其余是等人处理=橙，彻底停了=灰 */
+      const w = playWord(V);
+      word = w;
+      if (w === '播放中'){ tone = 'ok'; pulse = true; }
+      else if (w === '已停止'){ tone = 'off'; }
+      else { tone = 'warn'; }
+    }
+    else if (stat.manual){ tone = 'warn'; word = stat.manual + ' 项要人工'; }
+    else if (cleanDone){ tone = 'ok'; word = '已刷完'; }
+    else if (x.absent){ tone = 'warn'; word = '缺勤 ' + x.absent + ' 次'; }
+    else if (x.st === 'paused'){ tone = 'warn'; word = '已暂停'; }
+    else if (!allCnt){ tone = 'off'; word = '没读到进度'; }
+
+    const ringStroke = tone === 'ok' ? 'url(#gOkG)'
+      : tone === 'warn' ? 'url(#gWarnG)'
+        : tone === 'err' ? 'var(--err)'
+          : tone === 'off' ? 'var(--fg3)' : 'var(--info)';
+    const off = (C * (1 - pct / 100)).toFixed(1);
+    const cap = pct > 0 && pct < 10 ? ' butt' : '';
+
+    const card = document.createElement('li');
+    card.className = 'ccard' + (runningNow ? ' live' : '');
+    card.dataset.cid = cid;
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', x.name + ' 进度 ' + pct + '% ' + word);
+
+    const metaBits = [];
+    if (x.teacher && x.teacher !== '—') metaBits.push(x.teacher);
+    if (allCnt) metaBits.push(doneCnt + '/' + allCnt + ' ' + unit);
+
+    card.innerHTML =
+      '<div class="cc-top">' +
+        '<div class="cc-id">' +
+          '<span class="cc-plat"><i></i><span class="nm"></span></span>' +
+          '<div class="cc-name"></div>' +
+          '<div class="cc-meta"></div>' +
+        '</div>' +
+        '<div class="cc-gauge">' +
+          (cleanDone
+            ? '<div class="ccb"><svg viewBox="0 0 24 24"><path d="M4 12.5l5.2 5.2L20 6.5"/></svg></div>'
+            : '<div class="cc-pv">' + pct + '<span class="pc">%</span></div>') +
+          '<div class="cc-ring" role="progressbar" aria-valuenow="' + pct +
+            '" aria-valuemin="0" aria-valuemax="100">' +
+            '<svg width="40" height="40" viewBox="0 0 40 40">' +
+              '<circle cx="20" cy="20" r="' + R + '" fill="none" stroke="var(--track)" stroke-width="4"/>' +
+              '<circle class="arc' + cap + '" cx="20" cy="20" r="' + R + '" fill="none" ' +
+                'stroke="' + ringStroke + '" stroke-width="4" stroke-linecap="round" ' +
+                'stroke-dasharray="' + C.toFixed(1) + '" stroke-dashoffset="' + off + '"/>' +
+            '</svg>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="cc-div"></div>' +
+      '<div class="cc-foot">' +
+        '<span class="cc-st ' + tone + (pulse ? ' cc-pulse' : '') + '"><i></i><span class="w"></span></span>' +
+        '<span class="cc-eta"></span>' +
+      '</div>';
+
+    const platEl = card.querySelector('.cc-plat');
+    platEl.style.color = CP.planned ? 'var(--fg-3)' : CP.color;
+    platEl.querySelector('.nm').textContent = CP.name;
+    const nameEl = card.querySelector('.cc-name');
+    nameEl.textContent = x.name;
+    nameEl.title = x.name;
+    card.querySelector('.cc-meta').textContent = metaBits.join(' · ') || '—';
+    card.querySelector('.cc-st .w').textContent = word;
+    card.querySelector('.cc-eta').textContent = allCnt && rem > 0
+      ? ('剩 ' + rem + ' ' + unit + ' · ' + fmtLeft(rem * AVG_SECTION_MIN / (CP.rate || 1)))
+      : (cleanDone ? '齐了' : '');
+    if (x.ptCounted === false) card.querySelector('.cc-eta').textContent = '不计进度';
+
+    const go = ()=>{
+      if (CP.planned){ toast('「' + CP.name + '」下一批接入'); return; }
+      /* 切回列表并展开这门：逐节清单/章节/开刷入口都在列表里 */
+      dView = 'list';
+      try { localStorage.setItem('dview', 'list'); } catch(err){}
+      cTouched.set(cid, true);
+      focusCid = cid;
+      detailJumped = '';
+      renderDetail();
+      requestAnimationFrame(()=>{
+        const el = [...document.querySelectorAll('#dList .crow')]
+          .find(li=>li.dataset.cid === cid);
+        if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+      });
+    };
+    card.onclick = go;
+    card.onkeydown = e=>{
+      if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); go(); }
+    };
+    ul.appendChild(card);
+  });
 }
 /* 列表切页动画：方向跟着页签从左到右的顺序走 */
 function animTabList(dir){

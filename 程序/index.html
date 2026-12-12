@@ -4,18 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>挂机台</title>
-<link rel="stylesheet" href="/ui/app.css?v=1.33.17">
-<script>const VER = '1.33.17';</script>
-<script defer src="/ui/debug_overlay.js?v=1.33.17"></script>
-<script defer src="/ui/core.js?v=1.33.17"></script>
-<script defer src="/ui/quiz.js?v=1.33.17"></script>
-<script defer src="/ui/discuss.js?v=1.33.17"></script>
-<script defer src="/ui/grades.js?v=1.33.17"></script>
-<script defer src="/ui/hw.js?v=1.33.17"></script>
-<script defer src="/ui/overview.js?v=1.33.17"></script>
-<script defer src="/ui/boot.js?v=1.33.17"></script>
+<link rel="stylesheet" href="/ui/app.css?v=1.33.18">
+<script>const VER = '1.33.18';</script>
+<script defer src="/ui/debug_overlay.js?v=1.33.18"></script>
+<script defer src="/ui/core.js?v=1.33.18"></script>
+<script defer src="/ui/quiz.js?v=1.33.18"></script>
+<script defer src="/ui/discuss.js?v=1.33.18"></script>
+<script defer src="/ui/grades.js?v=1.33.18"></script>
+<script defer src="/ui/hw.js?v=1.33.18"></script>
+<script defer src="/ui/overview.js?v=1.33.18"></script>
+<script defer src="/ui/boot.js?v=1.33.18"></script>
 </head>
 <body data-boot>
+<!-- 进度环渐变（图标视图用）：stop-color 走主题变量，亮/暗自动跟着变 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="gOkG" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="var(--ok-hi)"/><stop offset="1" stop-color="var(--ok)"/>
+    </linearGradient>
+    <linearGradient id="gWarnG" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="var(--warn-hi)"/><stop offset="1" stop-color="var(--warn)"/>
+    </linearGradient>
+  </defs>
+</svg>
 <div class="app">
 
   <!-- ========== 侧栏：Tier 1 板块导航 ========== -->
@@ -27,7 +38,7 @@
         </span>
         <div class="brand-txt">
           <span class="brand">挂机台</span>
-          <span class="ver" id="verTag" title="点击检查更新与公告">v1.33.17</span>
+          <span class="ver" id="verTag" title="点击检查更新与公告">v1.33.18</span>
         </div>
       </div>
       <div class="nav-hd-acts">
@@ -204,6 +215,12 @@
         <div class="work-bar">
           <p class="dlead" id="dLead">—</p>
           <nav class="tfbar" id="tFilters" hidden></nav>
+          <nav class="dview" id="dViewSeg" hidden aria-label="课程视图切换">
+            <button type="button" data-v="list" aria-pressed="false">
+              <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>列表</button>
+            <button type="button" data-v="icon" aria-pressed="false">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>图标</button>
+          </nav>
         </div>
         <ul class="drows" id="dList"><li class="row ghost">等待数据…</li></ul>
       </div>

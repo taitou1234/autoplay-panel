@@ -21,6 +21,12 @@ python3 bump.py patch "修好了讨论记录看不到的问题 :: renderHead 里
 
 <!-- versions -->
 
+## v1.33.18 · 2026-12-12
+
+- 课程列表能切成图标墙：一屏多看十几门课，圆环扫进度、颜色看状态，点一下回到明细
+  技术：core.js 加 dView 双模式（localStorage 记忆）+ renderCourseCards 卡片渲染，与列表共用 statOf/filter/隐藏规则；app.css .drows.gridmode 网格 + .ccard 卡片（40px 环/渐变弧/软绿勾徽章）；index.html 加 #dViewSeg 与环形渐变 defs；图标模式藏「展开/收起全部」，暂停/失败/要人工按语义色区分
+
+
 ## v1.33.17 · 2026-12-12
 
 - 更新公告文案改成用户视角：只讲对你刷课有影响的事，实现细节收进「技术」折叠层不占地方
