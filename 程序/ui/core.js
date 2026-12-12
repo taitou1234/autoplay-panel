@@ -3262,19 +3262,79 @@ function closeUpdateDlg(){ const dlg = $('#updDlg'); if (dlg) dlg.hidden = true;
 
 /* ---------- 版本更新公告（每次升级首次打开自动弹一次） ---------- */
 let _wnData = null;
+/* 条目分三类，决定徽标颜色：修复=蓝 / 新增=绿 / 优化=灰 */
+function wnKindOf(text){
+  const s = String(text || '');
+  if (/(修|修复|不再|消除|解决)/.test(s.slice(0, 12))) return ['fix', '修复'];
+  if (/(新增|加上|支持|加入|新增)/.test(s.slice(0, 12))) return ['new', '新增'];
+  return ['imp', '优化'];
+}
 function renderWhatsNew(d){
   _wnData = d || null;
   const cur = (d && d.current) || null;
   const title = $('#wnTitle'), sub = $('#wnSub'), list = $('#wnList');
-  if (title) title.textContent = '更新公告 · v' + ((cur && cur.version) || (d && d.version) || VER);
-  if (sub) sub.textContent = (cur && cur.date) ? ('更新日期：' + cur.date) : '本次版本主要更新内容如下：';
+  const ver = (cur && cur.version) || (d && d.version) || VER;
+  if (title) title.textContent = '更新公告 · v' + ver;
+  if (sub) sub.textContent = (cur && cur.date) ? ('更新日期 ' + cur.date) : '本次版本主要更新内容如下：';
   if (list){
     list.innerHTML = '';
-    const items = (cur && Array.isArray(cur.items) && cur.items.length) ? cur.items : ['本次为常规优化与问题修复'];
-    items.forEach(txt=>{
+    const items = (cur && Array.isArray(cur.items) && cur.items.length)
+      ? cur.items : [{text: '本次为常规优化与问题修复', detail: ''}];
+    items.forEach(raw=>{
+      const text = (typeof raw === 'string') ? raw : (raw && raw.text) || '';
+      const detail = (typeof raw === 'string') ? '' : (raw && raw.detail) || '';
+      const [kind, kindLabel] = wnKindOf(text);
       const li = document.createElement('li');
-      li.textContent = txt;
+      li.className = 'wn-item';
+      const head = document.createElement('div');
+      head.className = 'wn-row';
+      const badge = document.createElement('span');
+      badge.className = 'wn-badge wn-' + kind;
+      badge.textContent = kindLabel;
+      const p = document.createElement('div');
+      p.className = 'wn-text';
+      p.textContent = text;
+      head.appendChild(badge);
+      head.appendChild(p);
+      li.appendChild(head);
+      if (detail){
+        const det = document.createElement('details');
+        det.className = 'wn-det';
+        const sum = document.createElement('summary');
+        sum.textContent = '技术细节';
+        const body = document.createElement('div');
+        body.className = 'wn-det-body';
+        body.textContent = detail;
+        det.appendChild(sum);
+        det.appendChild(body);
+        li.appendChild(det);
+      }
       list.appendChild(li);
+    });
+  }
+  /* 历史版本折叠区：只列人话标题，别把弹窗撑爆 */
+  const moreWrap = $('#wnMoreWrap'), more = $('#wnMore');
+  if (moreWrap && more){
+    const recent = (d && Array.isArray(d.recent)) ? d.recent : [];
+    const older = recent.filter(x => x && x.version !== ver);
+    more.innerHTML = '';
+    moreWrap.hidden = older.length === 0;
+    older.forEach(v=>{
+      const sec = document.createElement('div');
+      sec.className = 'wn-more-ver';
+      const h = document.createElement('div');
+      h.className = 'wn-more-head';
+      h.textContent = 'v' + v.version + (v.date ? ' · ' + v.date : '');
+      sec.appendChild(h);
+      (Array.isArray(v.items) ? v.items : []).forEach(raw=>{
+        const text = (typeof raw === 'string') ? raw : (raw && raw.text) || '';
+        if (!text) return;
+        const row = document.createElement('div');
+        row.className = 'wn-more-row';
+        row.textContent = text;
+        sec.appendChild(row);
+      });
+      more.appendChild(sec);
     });
   }
 }

@@ -558,6 +558,10 @@ def parse_changelog(max_versions=5, path=None):
         text = text.split(marker, 1)[1]
     entries = []
     cur = None
+
+    def _new_item(text):
+        return {"text": text, "detail": ""}
+
     for raw in text.splitlines():
         line = raw.strip()
         if line.startswith("## "):
@@ -573,11 +577,19 @@ def parse_changelog(max_versions=5, path=None):
         if cur is None or not line:
             continue
         if line.startswith(("- ", "* ")):
-            cur["items"].append(line[2:].strip())
+            cur["items"].append(_new_item(line[2:].strip()))
+        elif line.startswith(("技术：", "技术:", "细节：", "细节:")):
+            # 两层公告：「- 人话」下面一行「技术：……」记为可展开的技术细节
+            prefix = line[:2]           # 「技术」或「细节」
+            detail = line[len(prefix):].lstrip("：: ").strip()
+            if cur["items"]:
+                cur["items"][-1]["detail"] = detail
+            else:
+                cur["items"].append(_new_item(line))
         elif cur["items"]:
-            cur["items"][-1] += " " + line
+            cur["items"][-1]["text"] += " " + line
         else:
-            cur["items"].append(line)
+            cur["items"].append(_new_item(line))
     return entries[:max(1, int(max_versions or 5))]
 
 

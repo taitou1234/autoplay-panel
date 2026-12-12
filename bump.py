@@ -91,7 +91,16 @@ def sync_targets(new):
 def add_changelog(new, note):
     s = read(CHANGELOG)
     stamp = time.strftime("%Y-%m-%d")
-    entry = "## v%s · %s\n\n- %s\n" % (new, stamp, note or "（没写说明）")
+    note = note or "（没写说明）"
+    # 两层公告写法：「人话 :: 技术细节」——弹窗默认只显示人话，细节点开才看。
+    # 没写 :: 就整条当人话。
+    parts = [x.strip() for x in note.split("::", 1)]
+    user_note = parts[0] or "（没写说明）"
+    tech_note = parts[1] if len(parts) > 1 else ""
+    body = "- %s\n" % user_note
+    if tech_note:
+        body += "  技术：%s\n" % tech_note
+    entry = "## v%s · %s\n\n%s" % (new, stamp, body)
     if MARKER in s:
         s = s.replace(MARKER, MARKER + "\n\n" + entry, 1)
     else:

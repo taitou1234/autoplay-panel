@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>挂机台</title>
-<link rel="stylesheet" href="/ui/app.css?v=1.33.15">
-<script>const VER = '1.33.15';</script>
-<script defer src="/ui/debug_overlay.js?v=1.33.15"></script>
-<script defer src="/ui/core.js?v=1.33.15"></script>
-<script defer src="/ui/quiz.js?v=1.33.15"></script>
-<script defer src="/ui/discuss.js?v=1.33.15"></script>
-<script defer src="/ui/grades.js?v=1.33.15"></script>
-<script defer src="/ui/hw.js?v=1.33.15"></script>
-<script defer src="/ui/overview.js?v=1.33.15"></script>
-<script defer src="/ui/boot.js?v=1.33.15"></script>
+<link rel="stylesheet" href="/ui/app.css?v=1.33.16">
+<script>const VER = '1.33.16';</script>
+<script defer src="/ui/debug_overlay.js?v=1.33.16"></script>
+<script defer src="/ui/core.js?v=1.33.16"></script>
+<script defer src="/ui/quiz.js?v=1.33.16"></script>
+<script defer src="/ui/discuss.js?v=1.33.16"></script>
+<script defer src="/ui/grades.js?v=1.33.16"></script>
+<script defer src="/ui/hw.js?v=1.33.16"></script>
+<script defer src="/ui/overview.js?v=1.33.16"></script>
+<script defer src="/ui/boot.js?v=1.33.16"></script>
 </head>
 <body data-boot>
 <div class="app">
@@ -27,7 +27,7 @@
         </span>
         <div class="brand-txt">
           <span class="brand">挂机台</span>
-          <span class="ver" id="verTag" title="点击检查更新与公告">v1.33.15</span>
+          <span class="ver" id="verTag" title="点击检查更新与公告">v1.33.16</span>
         </div>
       </div>
       <div class="nav-hd-acts">
@@ -908,7 +908,11 @@
       </button>
     </div>
     <p class="dlg-desc" id="wnSub"></p>
-    <ul id="wnList" style="margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:8px;max-height:260px;overflow-y:auto;font-size:13px;line-height:1.6;color:var(--fg1)"></ul>
+    <ul id="wnList" class="wn-list"></ul>
+    <details class="wn-more" id="wnMoreWrap" hidden>
+      <summary>看看更早的更新</summary>
+      <div id="wnMore" class="wn-more-body"></div>
+    </details>
     <div class="dlg-foot">
       <button class="btn-ghost" id="wnCheckUpd" type="button">检查线上更新</button>
       <button class="btn-main" id="wnOk" type="button">知道了</button>
