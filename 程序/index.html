@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>挂机台</title>
-<link rel="stylesheet" href="/ui/app.css?v=1.33.21">
-<script>const VER = '1.33.21';</script>
-<script defer src="/ui/debug_overlay.js?v=1.33.21"></script>
-<script defer src="/ui/core.js?v=1.33.21"></script>
-<script defer src="/ui/quiz.js?v=1.33.21"></script>
-<script defer src="/ui/discuss.js?v=1.33.21"></script>
-<script defer src="/ui/grades.js?v=1.33.21"></script>
-<script defer src="/ui/hw.js?v=1.33.21"></script>
-<script defer src="/ui/overview.js?v=1.33.21"></script>
-<script defer src="/ui/boot.js?v=1.33.21"></script>
+<link rel="stylesheet" href="/ui/app.css?v=1.33.22">
+<script>const VER = '1.33.22';</script>
+<script defer src="/ui/debug_overlay.js?v=1.33.22"></script>
+<script defer src="/ui/core.js?v=1.33.22"></script>
+<script defer src="/ui/quiz.js?v=1.33.22"></script>
+<script defer src="/ui/discuss.js?v=1.33.22"></script>
+<script defer src="/ui/grades.js?v=1.33.22"></script>
+<script defer src="/ui/hw.js?v=1.33.22"></script>
+<script defer src="/ui/overview.js?v=1.33.22"></script>
+<script defer src="/ui/boot.js?v=1.33.22"></script>
 </head>
 <body data-boot>
 <!-- 进度环渐变（图标视图用）：stop-color 走主题变量，亮/暗自动跟着变 -->
@@ -38,7 +38,7 @@
         </span>
         <div class="brand-txt">
           <span class="brand">挂机台</span>
-          <span class="ver" id="verTag" title="点击检查更新与公告">v1.33.21</span>
+          <span class="ver" id="verTag" title="点击检查更新与公告">v1.33.22</span>
         </div>
       </div>
       <div class="nav-hd-acts">
@@ -940,10 +940,11 @@
 <!-- 图标视图点卡片：弹出这门课的详情（后面的卡片墙还在，关掉就回原处） -->
 <div id="courseDlg" class="dlg" hidden>
   <div class="dlg-scrim" id="cdScrim"></div>
-  <div class="dlg-box cdlg-box" role="dialog" aria-modal="true" aria-labelledby="cdTitle">
+  <div class="dlg-box cdlg-box" role="dialog" aria-modal="true" aria-labelledby="cdTitle" tabindex="-1">
     <div class="dlg-head">
       <span class="cdlg-plat" id="cdPlat"><i></i><span id="cdPlatNm"></span></span>
       <b id="cdTitle">课程详情</b>
+      <span class="cdlg-gauge" id="cdGauge"></span>
       <button class="icon-btn" id="cdX" title="关掉" type="button">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>

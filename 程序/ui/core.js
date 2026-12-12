@@ -1747,8 +1747,14 @@ function renderDetail(){
       ptag.style.color = CP.planned ? 'var(--fg-3)' : CP.color;
       ptag.querySelector('i').style.background = CP.planned ? 'var(--fg-3)' : CP.color;
       ptag.querySelector('.nm').textContent = CP.name;
-      li.querySelector('.tval').textContent = (x.teacher && x.teacher!=='—' ? x.teacher+' · ' : '') + x.upd
-        + (x.absent ? ' · 缺勤 ' + x.absent + ' 次' : '');
+      const tvalEl = li.querySelector('.tval');
+      tvalEl.textContent = (x.teacher && x.teacher!=='—' ? x.teacher + ' · ' : '') + x.upd;
+      if (x.absent){
+        const ab = document.createElement('b');
+        ab.className = 'tabs';
+        ab.textContent = ' · 缺勤 ' + x.absent + ' 次';
+        tvalEl.appendChild(ab);
+      }
       /* 课程进度优先用学习通官方「任务点进度」；没有任务点的课直接说清楚，
          别拿"已刷 0 节"糊弄成 0%。 */
       const hasPt = x.ptCounted === true;
@@ -1761,7 +1767,7 @@ function renderDetail(){
       li.classList.toggle('noline', x.ptCounted === false);
       /* 同上：绿色进度条 = 真在跑。停了还留一条绿，跟右边的"已停止"打架 */
       li.querySelector('.mini .track').className = 'track' +
-        (isRunning && V && V.s && V.s.running && !liveDead() ? ' live'
+        (isRunning && V && V.s && V.s.running && !V.s.paused && !liveDead() ? ' live'
           : (x.st==='done' ? ' done' : ''));
       /* 剩余时间：按平台倍速折算，让人一眼看出先刷哪门 */
       const rem = Math.max(0, (x.total||0) - x.done);
@@ -1826,7 +1832,7 @@ function renderDetail(){
         const bar = document.createElement('li');
         bar.className = 'row crow-sub pick-bar';
         const pbtn = document.createElement('button');
-        pbtn.className = 'btn small primary';
+        pbtn.className = 'btn pick-btn';
         pbtn.textContent = '▶ 按章节刷这门';
         pbtn.title = '跳到这门课的目录，按章节顺序自动刷 PPT；测验/考试会标出来留给你手动做';
         pbtn.onclick = (ev)=>{
@@ -1913,7 +1919,7 @@ function renderDetail(){
                              && !V.s.paused && !V.s.needs_login && !liveDead());
           if (!liveNow && t.state === 'in_progress') w = ['未完成',''];
           const row = document.createElement('li');
-          row.className = 'row crow-sub';
+          row.className = 'row crow-sub s-' + String(t.state || 'pending').replace('_', '-');
           row.dataset.chap = chp.ch;
           /* 只标真正在刷的那一节；老失败记录别也亮成“当前”。
              雨课堂任务名带「（12/108页）」后缀而 current_section 是纯标题，
@@ -1931,12 +1937,18 @@ function renderDetail(){
           }
           /* 要人工的测验/作业，右侧给一个「打开」：点了直接在浏览器里点开那一节 */
           const canOpen = t.state === 'manual' && /测验|作业|考试/.test(t.name || '');
+          /* 雨课堂的任务名自带「（12/108页）」：拆出来单独成列，
+             名字不再又长又挤，右侧也有一列可读的数字（2026-12-12） */
+          const pgM = String(t.name || '').match(/（\s*(\d+)\s*\/\s*(\d+)\s*页?\s*）\s*$/);
+          const dispName = pgM ? String(t.name).replace(pgM[0], '').trim() : t.name;
           row.innerHTML =
             '<div class="ico">'+svgOf(t.state==='done'?'done':(t.state==='in_progress'?'prog':(t.state==='failed'?'x':'pend')))+'</div>' +
             '<div class="txt"><div class="t1"></div>' + (t.reason?'<div class="t2"><span class="tval"></span></div>':'') + '</div>' +
+            '<span class="pg">' + (pgM ? pgM[1] + ' / ' + pgM[2] + ' 页' : '') + '</span>' +
             '<div class="side">' + (canOpen?'<button class="topen" type="button">打开</button>':'') +
               '<span class="st"></span></div>';
-          row.querySelector('.t1').textContent = t.name;
+          row.querySelector('.t1').textContent = dispName;
+          row.querySelector('.t1').title = t.name;
           if (t.reason) row.querySelector('.tval').textContent = t.reason;
           row.querySelector('.st').textContent = w[0] || (t.state==='more'?'—':(t.state==='none'?'—':''));
           row.querySelector('.st').className = 'st ' + w[1];
@@ -2334,6 +2346,13 @@ function openCourseDlg(cid, fromEl){
   $('#cdTitle').textContent = x.name;
   $('#cdTitle').title = x.name;
 
+  /* 进度环放进标题行（右侧），下面正文从 meta 开始，不再有一段 70px 空心 */
+  const gauge = $('#cdGauge');
+  if (gauge){
+    const gb = courseBrief(x, stat, CP);
+    gauge.innerHTML = (gb.cleanDone ? '' : '<span class="cdlg-pv">' + gb.pct +
+      '<span class="pc">%</span></span>') + ringSvgHtml(56, 6, gb.pct, gb.ringStroke);
+  }
   const body = $('#cdBody');
   body.innerHTML = '';
   body.appendChild(courseDetailEl(x, stat, CP));
@@ -2342,8 +2361,7 @@ function openCourseDlg(cid, fromEl){
   dlg.hidden = false;
   const box = dlg.querySelector('.dlg-box');
   if (box) box.scrollTop = 0;
-  const xb = $('#cdX');
-  if (xb) xb.focus();
+  if (box && box.focus) box.focus({ preventScroll: true });
 
   /* 关掉后焦点回到原来那张卡，键盘用户不会掉进虚空 */
   dlg.dataset.from = fromEl ? (fromEl.dataset.cid || '') : '';
@@ -2368,13 +2386,7 @@ function courseDetailEl(x, stat, CP){
   const wrap = document.createElement('div');
   wrap.className = 'cdlg';
   wrap.innerHTML =
-    '<div class="cdlg-top">' +
-      '<div class="cdlg-meta"></div>' +
-      '<div class="cdlg-gauge">' +
-        (b.cleanDone ? '' : '<div class="cdlg-pv">' + b.pct + '<span class="pc">%</span></div>') +
-        ringSvgHtml(64, 6, b.pct, b.ringStroke) +
-      '</div>' +
-    '</div>' +
+    '<div class="cdlg-meta"></div>' +
     '<div class="drill-stats"></div>' +
     '<div class="drill-acts"></div>' +
     '<div class="cdlg-sec"><span>章节目录</span><span class="n"></span></div>' +
