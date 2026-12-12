@@ -1344,6 +1344,9 @@ try { if (localStorage.getItem('dview2') === 'list') dView = 'list'; } catch(e){
 let animOnce = false;
 /* 图标视图里正在原地展开的那门课（点卡=展开/收起，不跳列表） */
 let courseDlgCid = '';             // 图标视图弹出层正在看哪门课（'' = 没开）
+/* 下一次课程列表重绘要保住滚动锚点：筛选/排序把内容变短时，
+   不要整面墙「啪」地弹回顶部，而是让原先顶上看得到的那张卡留在原地 */
+let anchorNext = false;
 const cTouched = new Map();
 let focusCid = '';          // 左栏高亮的课 = 最近点过的那门
 let animOpenCid = '';       // 这一轮渲染要给哪门课播展开动画
@@ -1724,6 +1727,18 @@ function renderDetail(){
   }
   if (ul.dataset.sig === sig){ animOnce = false; return; }
   ul.dataset.sig = sig;
+  /* 抓滚动锚点（课程页）：缓存第一张露头的卡/行 + 它离容器顶的距离 */
+  let anchor = null;
+  if (dTab === 'courses' && anchorNext){
+    anchorNext = false;
+    const top = ul.getBoundingClientRect().top;
+    const first = [...ul.querySelectorAll('.ccard, .crow')]
+      .find(el=>el.getBoundingClientRect().bottom > top + 4);
+    if (first && first.dataset.cid){
+      anchor = { cid: first.dataset.cid,
+                 off: Math.round(first.getBoundingClientRect().top - top) };
+    }
+  }
   ul.innerHTML = '';
   /* 入场动画：交互触发的那一次才加，渲染完就摘掉（600ms 足够最长那条播完） */
   if (animOnce){
@@ -2081,9 +2096,20 @@ function renderDetail(){
       ul.innerHTML = '<li class="row ghost">暂无记录</li>';
     }
   }
+  /* 筛选/排序后：把原先顶上看得到的那张卡放回同样的屏幕位置（被筛掉就回顶部） */
+  if (anchor){
+    const hit = [...ul.querySelectorAll('.ccard, .crow')]
+      .find(el=>el.dataset.cid === anchor.cid);
+    if (hit){
+      const dy = hit.getBoundingClientRect().top - ul.getBoundingClientRect().top;
+      ul.scrollTop = Math.max(0, ul.scrollTop + dy - anchor.off);
+    } else {
+      ul.scrollTop = 0;
+    }
+  }
   /* 统一按“当前真正画出来的那一行”定位：
      不再依赖分组里有没有 current 字段，数据晚到、切页签都能补上。 */
-  if (dTab === 'courses') jumpListToNow();
+  if (dTab === 'courses' && !anchor) jumpListToNow();
   renderTF(S);
   requestAnimationFrame(()=>markScroll(ul));
 }
@@ -2164,8 +2190,8 @@ function renderTF(S){
       sel.onchange = ()=>{
         cSort = sel.value || 'default';
         detailJumped = '';
-        const dl = $('#dList'); if (dl) dl.scrollTop = 0;
         animOnce = true;
+        anchorNext = true;    /* 排序换了也保持原位 */
         renderDetail();
       };
     }
@@ -2232,6 +2258,7 @@ function renderTF(S){
     tFilter = task || 'all';
     detailJumped = '';
     animOnce = true;
+    anchorNext = true;      /* 筛选变化后保持滚动位置，不弹回顶部 */
     renderDetail();
   };
 
@@ -2357,7 +2384,11 @@ function renderCourseCards(ul, ctx){
     const stat = statOf.get(String(x.id || x.name)) ||
       { rows: [], done: 0, total: 0, manual: 0, failed: 0, ignored: 0 };
     const el = iconCardEl(x, stat);
-    if (stagger) el.style.animationDelay = Math.min(i, 14) * 16 + 'ms';
+    if (stagger){
+      const d = Math.min(i, 14) * 16;
+      el.style.animationDelay = d + 'ms';
+      paintRingIn(el, d);        // 环跟着卡片一起长出来
+    }
     ul.appendChild(el);
   });
 }
@@ -2414,6 +2445,29 @@ function ringSvgHtml(size, strokeW, pct, ringStroke){
       '" stroke-linecap="round" stroke-dasharray="' + C.toFixed(1) +
       '" stroke-dashoffset="' + off + '"/>' +
     '</svg>';
+}
+/* 环入场：先把 dashoffset 拉成整段长度（看起来 0%），下一帧放回目标值，
+   靠 .arc 自带的 0.55s transition 把弧"画"出来。
+   只在用户交互那一次调用——轮询重画不调，否则每 2 秒所有环都重长一遍。 */
+function paintRingIn(root, delay){
+  if (!root) return;
+  try { if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; } catch(e){}
+  const arcs = root.querySelectorAll('.cc-ring .arc, .cdlg-gauge .arc');
+  arcs.forEach(a=>{
+    const full = a.getAttribute('stroke-dasharray');
+    const target = a.getAttribute('stroke-dashoffset');
+    if (!full || target == null) return;
+    const d = delay || 0;
+    a.style.transitionDelay = d + 'ms';
+    a.style.strokeDashoffset = full;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      a.style.strokeDashoffset = target;
+      setTimeout(()=>{
+        a.style.transitionDelay = '';
+        a.style.strokeDashoffset = '';   // 回落属性值，跟内联同一个数，不会跳
+      }, 700 + d);
+    }));
+  });
 }
 function iconCardEl(x, stat){
   const CP = PLATS[x.plat] || { name: x.plat || '—', color: '#94a3b8', rate: 1 };
@@ -2496,6 +2550,7 @@ function openCourseDlg(cid, fromEl){
     const gb = courseBrief(x, stat, CP);
     gauge.innerHTML = (gb.cleanDone ? '' : '<span class="cdlg-pv">' + gb.pct +
       '<span class="pc">%</span></span>') + ringSvgHtml(56, 6, gb.pct, gb.ringStroke);
+    paintRingIn(gauge, 60);      // 详情环从 0 画到进度，跟弹窗上浮错开一点
   }
   const body = $('#cdBody');
   body.innerHTML = '';
