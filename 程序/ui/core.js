@@ -1848,11 +1848,11 @@ function renderDetail(){
         }
         chp.rows.forEach(t=>{
           let w = SEC_W[t.state] || ['待执行',''];
-          /* 「执行中」必须真的在跑。isRunning 只说明「这门是当前课」——
-             RUNNING_COURSE 在驱动停下后并不会清空（3785 行只要不是 standby 就写入），
-             所以停了以后 in_progress 还会一直挂着蓝色「执行中」，
-             跟侧栏「已停止」自相矛盾（2026-12-12 截图复核）。 */
-          const liveNow = !!(isRunning && V && V.s && V.s.running && !liveDead());
+          /* 「执行中」必须真的在刷：进程活着但被暂停（等你登录/手动暂停）时，
+             标成执行中会让人以为还在推进（2026-12-12 真机：登录过期后
+             列表整排挂着「执行中」，hero 却写着「等你登录」）。 */
+          const liveNow = !!(isRunning && V && V.s && V.s.running
+                             && !V.s.paused && !V.s.needs_login && !liveDead());
           if (!liveNow && t.state === 'in_progress') w = ['未完成',''];
           const row = document.createElement('li');
           row.className = 'row crow-sub';

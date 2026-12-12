@@ -80,6 +80,14 @@ def test_login_and_scroll_js():
     ck("scrollTop = 0" in sc or "scrollTop=0" in sc, "SCROLL_PDF_JS 点击前把容器 scrollTop 归零")
     ck(".pptThumbsSwiper" in sc and "swiper" in sc, "SCROLL_PDF_JS 显式取 swiper 实例")
 
+    # 登录页不能采小节名：那一刻 h1/h2 是「手机找回密码」这类文案。
+    # 曾经把三个数据文件（status/tasks/progress）全写脏（2026-12-12 真机）。
+    for name in ("PROGRESS_JS", "MEMORY_JS"):
+        src = getattr(adp, name, "")
+        ck("找回密码" in src, "%s 识别登录页文案（找回密码）" % name)
+        ck("input[type=password]" in src, "%s 识别密码框" % name)
+        ck("return null" in src, "%s 登录页返回 null 而不是给假数据" % name)
+
     # 语法闸门：注入脚本必须是合法 JS（Python 侧看不出语法错，线上会静默 ppt:err）
     import subprocess
     for name in ("LOGIN_JS", "SCROLL_PDF_JS", "NEXT_JS", "MEMORY_JS", "PROGRESS_JS"):

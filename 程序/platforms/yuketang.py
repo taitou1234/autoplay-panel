@@ -272,6 +272,16 @@ PROGRESS_JS = r"""(function(){
     var doneCnt = total > 0 ? Math.max(0, total - unread) : 0;
     var pct = total > 0 ? Math.round((doneCnt / total) * 100) : 0;
     var curSec = st.title || '';
+    // 登录页上绝不能采小节名：那一刻 h1/h2 是「手机找回密码」这类登录文案，
+    // 采进去会污染 status.json / tasks.json / progress.json 三个文件
+    // （2026-12-12 真机：会话过期后看板列表第一行冒出「手机找回密码」并标成执行中）。
+    // 返回 null 让上层保留上一次的数据，比给一条假数据好。
+    try {
+      var _lb = (document.body && document.body.innerText) || '';
+      if (document.querySelector('input[type=password]')) return null;
+      if (_lb.length > 0 && _lb.length < 500
+          && /扫码登录|账号登录|找回密码|微信快捷登录|验证码登录/.test(_lb)) return null;
+    } catch (e) {}
     if (!curSec) {
       var sels = ['.layout-header .title', '.ppt_main .title', '.lesson-title',
                   '.content-box .title', '.studentCard .title', 'h1', 'h2'];
@@ -309,6 +319,14 @@ MEMORY_JS = r"""(function(){
     var u = (location.href || '').toLowerCase();
     // 课程目录页（studentLog）不做单节完成判定，交给 CLICK_FIRST_SECTION_JS 自动点进下一章
     if (/studentlog|studycontent/.test(u) && !document.querySelector('.pptThumbsSwiper')) return null;
+    // 登录页同样不做判定：那一刻 h1/h2 是登录文案，采进 memory.current 会污染
+    // status.json / tasks.json（2026-12-12 真机：列表首行变成「手机找回密码」）。
+    try {
+      var _lb = (document.body && document.body.innerText) || '';
+      if (document.querySelector('input[type=password]')) return null;
+      if (_lb.length > 0 && _lb.length < 500
+          && /扫码登录|账号登录|找回密码|微信快捷登录|验证码登录/.test(_lb)) return null;
+    } catch (e) {}
     var st = window.__YKT_PPT_STATE || {};
     var slides = document.querySelectorAll('.pptThumbsSwiper .swiper-slide');
     var unread = slides.length ? document.querySelectorAll('.pptThumbsSwiper .swiper-slide .flag.noRead').length : null;
