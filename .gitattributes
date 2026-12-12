@@ -4,6 +4,9 @@
 # Windows 脚本必须使用 CRLF (回车+换行)
 *.bat text eol=crlf
 *.cmd text eol=crlf
+# VBS 也必须是 CRLF：wscript 对纯 LF 的 .vbs 兼容性差（老系统直接语法错）。
+# 文件用 GBK 存中文（wscript 默认按 ANSI 解析，UTF-8 会乱码），git 只做换行转换、不碰编码。
+*.vbs text eol=crlf
 
 # Mac / Linux 脚本与代码统一使用 LF (换行)
 *.command text eol=lf
