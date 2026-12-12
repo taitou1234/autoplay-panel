@@ -6,6 +6,7 @@
 import http.server
 import json
 import os
+import re
 import socket
 import socketserver
 import sys
@@ -2338,6 +2339,53 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     spawn_driver(resume_key=plat)
                 return self._json({"ok": ok, "msg": opened_msg or ("已切换到 " + plat),
                                    "platform": plat, "target": target_id})
+            if cmd == "pick_course":
+                # 选定一门雨课堂课程开刷：先把标签导航到该课的目录页，
+                # 再让驱动接管。NEXT_DOC_JS 按 URL 里的 cid 挑课件，天然锁定这门课。
+                cid = (qs.get("target", [""])[0] or "").strip()
+                if not cid or not cid.isdigit():
+                    return self._json({"ok": False, "msg": "缺 target 课程号"}, 400)
+                opened_ok, opened_msg, target_id = _ensure_platform_tab("yuketang")
+                if not opened_ok:
+                    return self._json({"ok": False, "msg": opened_msg or "雨课堂标签页没打开"})
+                # origin 跟着现有雨课堂标签走（各校子域不同：www/pro/changjiang…）
+                origin = "https://www.yuketang.cn"
+                nav_ok = False
+                try:
+                    import cdp
+                    for t in (cdp.list_targets(_cdp_port()) or []):
+                        if (t.get("type") or "").lower() != "page":
+                            continue
+                        u = str(t.get("url") or "")
+                        if "yuketang." not in u:
+                            continue
+                        m = re.match(r"(https?://[^/]+)", u)
+                        if m:
+                            origin = m.group(1)
+                        ws = t.get("webSocketDebuggerUrl")
+                        if ws and t.get("id") == target_id:
+                            cc = cdp.connect(ws)
+                            try:
+                                cc.call("Page.navigate", {
+                                    "url": "%s/v2/web/studentLog/%s?cid=%s" % (origin, cid, cid)
+                                }, timeout=15)
+                                nav_ok = True
+                            finally:
+                                try:
+                                    cc.ws.close()
+                                except Exception:
+                                    pass
+                except Exception as e:
+                    return self._json({"ok": False, "msg": "跳转课程页失败：%s" % str(e)[:80]})
+                if not nav_ok:
+                    return self._json({"ok": False, "msg": "没找到雨课堂标签页，请先登录雨课堂"})
+                STOPPED["v"] = False
+                STANDBY["v"] = False
+                if not driver_alive():
+                    spawn_driver()
+                    time.sleep(0.6)
+                write_control("select:" + target_id)
+                return self._json({"ok": True, "msg": "开始刷这门课（按章节顺序）", "target": target_id})
             return self._json({"ok": False, "msg": "未知命令"}, 400)
         if p == "/clipboard":
             # 答题助手：读系统剪贴板（「粘贴剪贴板」按钮用）。剪贴板是敏感数据，

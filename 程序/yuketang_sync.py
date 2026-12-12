@@ -30,6 +30,37 @@ QUIZ_RE = re.compile(r"测验|测试|小测|quiz", re.I)
 # 雨课堂常见活动类型：4/5=试卷/作业，17/19=线上作业/练习（type=2 为 PPT 课件，type=14 为课堂考勤）
 TODO_TYPES = {4, 5, 17, 19}
 
+# 整份课件都是题目的（「第十三章测试题(2)」这种），翻页刷它没有意义，标人工
+CH_QUIZ_TITLE_RE = re.compile(r"测试题|测验|习题|作业|考试|试卷|小测", re.I)
+
+_CN_NUM = {
+    "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+    "十": 10, "十一": 11, "十二": 12, "十三": 13, "十四": 14, "十五": 15, "十六": 16,
+    "十七": 17, "十八": 18, "十九": 19, "二十": 20, "二十一": 21, "二十二": 22,
+    "二十三": 23, "二十四": 24, "二十五": 25, "二十六": 26, "二十七": 27,
+    "二十八": 28, "二十九": 29, "三十": 30,
+}
+
+
+def parse_chapter(title):
+    """从课件标题里抠章号（支持中文数字「第十二章」和阿拉伯数字「第3讲」）。
+
+    雨课堂目录是平铺流水，接口 activities 也没有 chapter 字段（2026-12-12 实测
+    38 条只有 type/id/courseware_id/title/create_time/view 等键），章号只能
+    从标题解析。返回 int（0 = 解析不出）。
+    """
+    s = str(title or "")
+    m = re.search(r"第\s*([一二三四五六七八九十百\d]{1,4})\s*[章讲]", s)
+    if not m:
+        return 0
+    tok = m.group(1)
+    if tok.isdigit():
+        try:
+            return int(tok)
+        except ValueError:
+            return 0
+    return _CN_NUM.get(tok, 0)
+
 
 def norm_ts(val):
     """将毫秒/秒时间戳或日期字符串统一转为 YYYY-MM-DDTHH:MM（本地时间）。"""
@@ -291,6 +322,7 @@ def build_grade_rows(courses, grade_payloads=None, activities_by_cid=None):
                     atype = int(act.get("type")) if act.get("type") is not None else -1
                 except (TypeError, ValueError):
                     atype = -1
+                title = str(act.get("title") or act.get("name") or "").strip()
                 info = classify_activity(act)
                 if info:
                     hw_total += 1
@@ -302,13 +334,21 @@ def build_grade_rows(courses, grade_payloads=None, activities_by_cid=None):
                         except ValueError:
                             pass
                 elif atype == 2:
+                    # 测试题类课件（整份是题、翻页刷不动）不算完成率分母，
+                    # 否则分数永远到不了 100%（与 build_progress_items 口径一致）
+                    if CH_QUIZ_TITLE_RE.search(title or ""):
+                        continue
                     cw_total += 1
                     view = act.get("view") if isinstance(act.get("view"), dict) else {}
                     if view.get("done") or act.get("is_finished"):
                         cw_done += 1
                 elif atype == 14:
                     att_total += 1
-                    if act.get("attend_status") or act.get("is_finished"):
+                    # 同 build_progress_items：缺勤行 is_finished 也是 true，
+                    # 有 attend_status 字段时只认它
+                    if "attend_status" in act:
+                        att_done += 1 if act.get("attend_status") else 0
+                    elif act.get("is_finished"):
                         att_done += 1
 
             if graded_scores:
@@ -350,8 +390,9 @@ def build_grade_rows(courses, grade_payloads=None, activities_by_cid=None):
                 })
             if att_total > 0:
                 att_pct = round(att_done * 100.0 / att_total, 2)
+                absent_n = att_total - att_done
                 items.append({
-                    "name": "课堂出勤率",
+                    "name": "课堂出勤率" + ("（缺勤 %d 次）" % absent_n if absent_n else "（全勤）"),
                     "weight": "—",
                     "weight_v": 0.0,
                     "score": "%.2f" % att_pct,
@@ -359,6 +400,8 @@ def build_grade_rows(courses, grade_payloads=None, activities_by_cid=None):
                     "done": att_done,
                     "weighted": "0.00",
                     "weighted_v": 0.0,
+                    "absent": absent_n,
+                    "attend": att_total,
                 })
 
         if total is None:
@@ -534,7 +577,11 @@ def fetch_grades(port=9222):
 
 
 def build_progress_items(courses, activities_by_cid):
-    """把雨课堂课程与活动列表转为看板课程板块与任务树结构。"""
+    """把雨课堂课程与活动列表转为看板课程板块与任务树结构。
+
+    任务带 chapter 字段（parse_chapter 从标题抠的章号，0=未知）；
+    type=14 考勤行进 tasks 并统计 absent（缺勤次数），看板/成绩页要用。
+    """
     items = []
     for c in courses or []:
         cid, cname = _course_id_name(c)
@@ -547,6 +594,8 @@ def build_progress_items(courses, activities_by_cid):
         ppt_done = 0
         ppt_total = 0
         manual_cnt = 0
+        absent_cnt = 0
+        attend_cnt = 0
         for act in acts:
             if not isinstance(act, dict):
                 continue
@@ -557,21 +606,56 @@ def build_progress_items(courses, activities_by_cid):
                 atype = int(act.get("type")) if act.get("type") is not None else -1
             except (TypeError, ValueError):
                 atype = -1
+            chapter = parse_chapter(title)
             if atype == 2:
-                ppt_total += 1
                 view = act.get("view") if isinstance(act.get("view"), dict) else {}
                 cnt = _safe_int(act.get("count"), 0)
                 depth = _safe_int(view.get("depth"), 0)
                 done = bool(view.get("done") or act.get("is_finished") or (cnt > 0 and depth >= cnt))
+                label = "%s（%d/%d页）" % (title, depth, cnt) if cnt > 0 else title
+                # 整份是题目的课件（测试题/习题/作业…）翻页刷没有意义，标人工别卡进度
+                if CH_QUIZ_TITLE_RE.search(title):
+                    if not done:
+                        manual_cnt += 1
+                    tasks.append({
+                        "name": label,
+                        "state": "done" if done else "manual",
+                        "reason": "测验类课件，需人工完成",
+                        "kind": "测验",
+                        "done": done,
+                        "chapter": chapter,
+                    })
+                    continue
+                ppt_total += 1
                 if done:
                     ppt_done += 1
                 state = "done" if done else ("in_progress" if depth > 0 else "pending")
-                label = "%s（%d/%d页）" % (title, depth, cnt) if cnt > 0 else title
                 tasks.append({
                     "name": label,
                     "state": state,
                     "kind": "ppt",
                     "done": done,
+                    "chapter": chapter,
+                })
+                continue
+            if atype == 14:
+                # 课堂考勤：attend_status=True 已签到 / False 缺勤。
+                # 别用 is_finished 兜底——实测缺勤行 is_finished 也是 true（2026-12-12），
+                # 只有 attend_status 字段真实反映签到与否。
+                attend_cnt += 1
+                if "attend_status" in act:
+                    attended = bool(act.get("attend_status"))
+                else:
+                    attended = bool(act.get("is_finished"))
+                if not attended:
+                    absent_cnt += 1
+                tasks.append({
+                    "name": "[考勤] %s" % title,
+                    "state": "done" if attended else "absent",
+                    "reason": "" if attended else "课堂缺勤",
+                    "kind": "考勤",
+                    "done": attended,
+                    "chapter": chapter,
                 })
                 continue
             info = classify_activity(act)
@@ -585,6 +669,7 @@ def build_progress_items(courses, activities_by_cid):
                     "reason": "雨课堂%s，需人工完成" % info["kind"],
                     "kind": info["kind"],
                     "done": done_hw,
+                    "chapter": chapter,
                 })
         pct = round(ppt_done * 100 / ppt_total) if ppt_total > 0 else 0
         items.append({
@@ -595,6 +680,8 @@ def build_progress_items(courses, activities_by_cid):
             "total": ppt_total,
             "pct": pct,
             "manual": manual_cnt,
+            "absent": absent_cnt,
+            "attend": attend_cnt,
             "tasks": tasks,
         })
     return items

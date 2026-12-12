@@ -47,7 +47,7 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     } else if (noCount){
       status = 'nocount';
     }
-    const meta = (typeof navMeta === 'function') ? navMeta(x) : { stats: [], failed: x.failed || 0, manual: x.manual || 0, fresh: '' };
+    const meta = (typeof navMeta === 'function') ? navMeta(x) : { stats: [], failed: x.failed || 0, manual: x.manual || 0, absent: x.absent || 0, fresh: '' };
     return { raw: x, isRun, counted, showSec, noCount, hasPct, pct, status, meta };
   }
 
@@ -212,6 +212,10 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     }
     if (b && b.meta && b.meta.failed) bits.push('<span class="gc-err">' + b.meta.failed + ' 失败</span>');
     if (b && b.meta && b.meta.manual) bits.push('<span class="gc-warn">' + b.meta.manual + ' 需人工</span>');
+    /* 雨课堂考勤缺勤是已发生的学业异常，卡片上要直接看见（2026-12-12 用户需求） */
+    const absIt = g && Array.isArray(g.items) ? g.items.find(it => it && +it.absent > 0) : null;
+    if (absIt) bits.push('<span class="gc-err">缺勤 ' + (+absIt.absent) + ' 次</span>');
+    else if (b && b.meta && +b.meta.absent > 0) bits.push('<span class="gc-err">缺勤 ' + (+b.meta.absent) + ' 次</span>');
 
     return '<div class="gc' + (isSel ? ' on' : '') + '" data-k="' + esc(r.key) + '"'
       + ' title="' + esc(r.name) + '">'
@@ -290,10 +294,11 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
         });
         h += '</div>';
       }
-      if (b.meta && (b.meta.failed || b.meta.manual)){
+      if (b.meta && (b.meta.failed || b.meta.manual || b.meta.absent)){
         const warns = [];
         if (b.meta.failed) warns.push('<span class="gc-err">失败 ' + b.meta.failed + ' 节</span>');
         if (b.meta.manual) warns.push('<span class="gc-warn">需人工 ' + b.meta.manual + ' 项</span>');
+        if (b.meta.absent) warns.push('<span class="gc-err">缺勤 ' + b.meta.absent + ' 次</span>');
         h += '<div class="gd-warns">' + warns.join(' · ') + '</div>';
       }
     } else {

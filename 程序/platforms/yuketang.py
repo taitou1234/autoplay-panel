@@ -299,11 +299,25 @@ PROGRESS_JS = r"""(function(){
       var um = u.match(/studentcards\/\d+\/(\d+)/);
       curSec = um ? ('雨课堂课件-' + um[1]) : '雨课堂课件';
     }
+    // 章号从课件标题解析（目录/接口都没有 chapter 字段，2026-12-12 实测）。
+    // NEXT_DOC_JS 挑课件时会把整门的章节数写进 __YKT_CH，这里优先用它。
+    var chM = curSec.match(/第\s*([一二三四五六七八九十百\d]{1,4})\s*[章讲]/);
+    var CN_NUM = {'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,
+      '十':10,'十一':11,'十二':12,'十三':13,'十四':14,'十五':15,'十六':16,
+      '十七':17,'十八':18,'十九':19,'二十':20,'二十一':21,'二十二':22,
+      '二十三':23,'二十四':24,'二十五':25,'二十六':26,'二十七':27,
+      '二十八':28,'二十九':29,'三十':30};
+    var chNo = 0;
+    if (chM) {
+      var tok = chM[1];
+      chNo = /^\d+$/.test(tok) ? (parseInt(tok, 10) || 0) : (CN_NUM[tok] || 0);
+    }
+    var chInfo = window.__YKT_CH || {};
     return JSON.stringify({
-      chapters_total: 1,
-      current_chapter: 1,
-      current_chapter_title: '雨课堂课件',
-      chapters_left: 0,
+      chapters_total: chInfo.total || 0,
+      current_chapter: chNo,
+      current_chapter_title: chNo ? ('第' + (chM ? chM[1] : chNo) + '章') : '',
+      chapters_left: (chInfo.total && chNo) ? Math.max(0, chInfo.total - chNo) : 0,
       sections_total: total,
       sections_done: doneCnt,
       current_section: curSec,
@@ -540,7 +554,22 @@ NEXT_DOC_JS = r"""(async function(){
     // 「第十三章测试题(2)」这类整份都是题目的课件，翻页刷它没有意义，用户也明确
     // 说过那是作业不是课件。挑下一份时直接跳过，留给人工。
     var QUIZ_TITLE = /测试题|测验|习题|作业|考试|试卷|小测/;
+    // 章号解析（中文数字 + 阿拉伯数字），按章节顺序推进用。
+    var CN_NUM = {'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,
+      '十':10,'十一':11,'十二':12,'十三':13,'十四':14,'十五':15,'十六':16,
+      '十七':17,'十八':18,'十九':19,'二十':20,'二十一':21,'二十二':22,
+      '二十三':23,'二十四':24,'二十五':25,'二十六':26,'二十七':27,
+      '二十八':28,'二十九':29,'三十':30};
+    function chapterOf(t) {
+      var m = String(t || '').match(/第\s*([一二三四五六七八九十百\d]{1,4})\s*[章讲]/);
+      if (!m) return 0;
+      var tok = m[1];
+      return /^\d+$/.test(tok) ? (parseInt(tok, 10) || 0) : (CN_NUM[tok] || 0);
+    }
+    // 未完成的课件按「章号升序 → 接口原序」排队，章号未知（0）的排最后。
+    // 接口返回是时间倒序（sort=-1），直接拿第一份会从最后一章倒着刷。
     var pending = 0;
+    var cands = [];
     for (var i = 0; i < acts.length; i++) {
       var a = acts[i];
       if (Number(a.type) !== 2) continue;
@@ -552,7 +581,21 @@ NEXT_DOC_JS = r"""(async function(){
       if (!a.courseware_id || !a.id) continue;
       // 跳过自己：当前这份如果是因为随堂题点不动而卡住，跳自己会变成死循环
       if (String(a.id) === String(cur)) continue;
-      return location.origin + '/v2/web/studentCards/' + cid + '/' + a.courseware_id + '/' + a.id
+      cands.push({ ch: chapterOf(a.title || ''), i: i, a: a });
+    }
+    cands.sort(function (x, y) { return (x.ch - y.ch) || (x.i - y.i); });
+    // 整门章节数（去重）供 PROGRESS_JS 报「第 X / Y 章」
+    try {
+      var chSet = {};
+      for (var ci = 0; ci < acts.length; ci++) {
+        var chv = chapterOf(acts[ci].title || '');
+        if (chv) chSet[chv] = 1;
+      }
+      window.__YKT_CH = { total: Object.keys(chSet).length, ts: Date.now() };
+    } catch (e) {}
+    if (cands.length > 0) {
+      var a2 = cands[0].a;
+      return location.origin + '/v2/web/studentCards/' + cid + '/' + a2.courseware_id + '/' + a2.id
              + '/ppt?cid=' + cid;
     }
     // 一份未完成的都没有 = 这门课刷完了；只剩自己 = 自己卡住了，交给上层处理

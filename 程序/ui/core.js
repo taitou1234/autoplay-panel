@@ -551,8 +551,9 @@ function currentTask(S){
       what = ppt.done ? 'PPT 已读完' : '刷 PPT 中';
       tone = 'ok';
       pct = Math.min(100, Math.round((pptDoneCnt / ppt.total) * 100));
-      countText = ppt.cur + '/' + ppt.total + ' 页';
-      detail = (ppt.title ? ppt.title + ' · ' : '') + '第 ' + ppt.cur + '/' + ppt.total + ' 页';
+      /* 与 hero 同口径：「已读 X / Y 页」（ppt.cur 会因跳过表往回跳，别拿它） */
+      countText = '已读 ' + pptDoneCnt + '/' + ppt.total + ' 页';
+      detail = (ppt.title ? ppt.title + ' · ' : '') + '已读 ' + pptDoneCnt + '/' + ppt.total + ' 页';
     } else {
       what = playWord(S); tone = (s.play_state === 'playing') ? 'ok' : 'off';
       if (v.exists && v.d > 0) pct = Math.min(100, Math.round(v.t / v.d * 100));
@@ -996,7 +997,7 @@ function navMeta(x){
   } else {
     stats = [{v: '—', k: '已完成'}, {v: '—', k: '剩余节'}, {v: '—', k: '预计'}];
   }
-  return {stats, failed: x.failed || 0, manual: x.manual || 0, fresh: x.fresh || ''};
+  return {stats, failed: x.failed || 0, manual: x.manual || 0, absent: x.absent || 0, fresh: x.fresh || ''};
 }
 /* 平台课名后面常挂一长串备注：
      「计算机网络 (2026秋季-湖工公选课) (业余学习，不提供学分)」
@@ -1487,6 +1488,11 @@ function courseStat(c){
    414 节全平铺太长；按名字前缀分章，章节头可点开/收起。
    用户点过的章节记在 chapTouched，轮询重画不会把展开状态冲掉。 */
 const chapTouched = new Map();
+const CN_NUM = {'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,
+  '十':10,'十一':11,'十二':12,'十三':13,'十四':14,'十五':15,'十六':16,
+  '十七':17,'十八':18,'十九':19,'二十':20,'二十一':21,'二十二':22,
+  '二十三':23,'二十四':24,'二十五':25,'二十六':26,'二十七':27,
+  '二十八':28,'二十九':29,'三十':30};
 function chapOf(name){
   const s = String(name || '');
   let m = s.match(/^\s*(\d+)\s*[.．、]/);
@@ -1495,7 +1501,12 @@ function chapOf(name){
   m = s.match(/^\s*(\d+)\b/);
   if (m) return m[1];
   m = s.match(/^\s*第\s*(\d+)\s*[讲章节]/);
-  return m ? m[1] : '';
+  if (m) return String(parseInt(m[1], 10) || m[1]);
+  /* 雨课堂课件名是「第十二章 生物膜法」「第十三章测试题(2)」——中文数字章号。
+     以前这里只认阿拉伯数字，整门课全掉进「其他」一组（2026-12-12）。 */
+  m = s.match(/第\s*([一二三四五六七八九十]{1,3})\s*[讲章节]/);
+  if (m && CN_NUM[m[1]]) return String(CN_NUM[m[1]]);
+  return '';
 }
 function chapOpen(ownerKey, ch, defOpen){
   const k = ownerKey + '|' + ch;
@@ -1724,7 +1735,8 @@ function renderDetail(){
       ptag.style.color = CP.planned ? 'var(--fg-3)' : CP.color;
       ptag.querySelector('i').style.background = CP.planned ? 'var(--fg-3)' : CP.color;
       ptag.querySelector('.nm').textContent = CP.name;
-      li.querySelector('.tval').textContent = (x.teacher && x.teacher!=='—' ? x.teacher+' · ' : '') + x.upd;
+      li.querySelector('.tval').textContent = (x.teacher && x.teacher!=='—' ? x.teacher+' · ' : '') + x.upd
+        + (x.absent ? ' · 缺勤 ' + x.absent + ' 次' : '');
       /* 课程进度优先用学习通官方「任务点进度」；没有任务点的课直接说清楚，
          别拿"已刷 0 节"糊弄成 0%。 */
       const hasPt = x.ptCounted === true;
@@ -1746,10 +1758,10 @@ function renderDetail(){
         : (x.ptCounted === false ? '无任务点 · 不计进度'
           : (!x.total
               ? (MODE==='live'
-                  ? (x.done ? '已刷完 ' + x.done + ' 节' : '还没开始刷')
+                  ? (x.done ? '已刷完 ' + x.done + (x.plat==='yuketang' ? ' 份' : ' 节') : '还没开始刷')
                   : '未接入')
-              : (rem>0 ? '剩 '+rem+' 节 · '+fmtLeft(rem*AVG_SECTION_MIN/CP.rate)
-                       : (x.done+'/'+x.total+' 节 · 齐了'))));
+              : (rem>0 ? '剩 '+rem+(x.plat==='yuketang'?' 份':' 节')+' · '+fmtLeft(rem*AVG_SECTION_MIN/CP.rate)
+                       : (x.done+'/'+x.total+(x.plat==='yuketang'?' 份':' 节')+' · 齐了'))));
       const stEl = li.querySelector('.st');
       /* 当前课的灯跟主状态走：驱动停了就不能给绿色"已停止" */
       const runningNow = isRunning && V && V.s && V.s.running && !liveDead();
@@ -1797,6 +1809,38 @@ function renderDetail(){
       const inner = document.createElement('ul');
       inner.className = 'crow-body';
       wrapEl.appendChild(inner);
+      /* 雨课堂：一键选定这门课按章节刷（把标签跳到该课目录并交给驱动接管） */
+      if (x.plat === 'yuketang' && MODE === 'live'){
+        const bar = document.createElement('li');
+        bar.className = 'row crow-sub pick-bar';
+        const pbtn = document.createElement('button');
+        pbtn.className = 'btn small primary';
+        pbtn.textContent = '▶ 按章节刷这门';
+        pbtn.title = '跳到这门课的目录，按章节顺序自动刷 PPT；测验/考试会标出来留给你手动做';
+        pbtn.onclick = (ev)=>{
+          ev.stopPropagation();
+          pbtn.disabled = true;
+          pbtn.textContent = '正在切换…';
+          fetch('/control?cmd=pick_course&target=' + encodeURIComponent(cid))
+            .then(r=>r.json()).then(j=>{
+              toast((j && j.msg) || (j && j.ok) ? '已开始刷这门课' : '切换失败');
+              if (!(j && j.ok)){ pbtn.disabled = false; pbtn.textContent = '▶ 按章节刷这门'; }
+            }).catch(()=>{
+              toast('切换失败：看板服务没响应');
+              pbtn.disabled = false;
+              pbtn.textContent = '▶ 按章节刷这门';
+            });
+        };
+        bar.appendChild(pbtn);
+        if (x.absent){
+          const ab = document.createElement('span');
+          ab.className = 'st fail';
+          ab.textContent = '缺勤 ' + x.absent + ' 次 / 考勤 ' + (x.attend || '?');
+          ab.title = '课堂考勤有缺勤，去成绩页看明细';
+          bar.appendChild(ab);
+        }
+        inner.appendChild(bar);
+      }
       ul.appendChild(wrapEl);
       const secs = stat.rows.filter(r=>!want || r.state===want);
       const curSecName = isRunning && MODE==='live'
@@ -1839,8 +1883,10 @@ function renderDetail(){
           : (chapters.length <= 1 ? true
             : (chp.ch === curCh || hasFail || chp.ch === undoneCh));
         if (chapters.length > 1){
+          /* 雨课堂的粒度是「份课件」不是「节」，单位跟着平台走 */
+          const unit = x.plat === 'yuketang' ? '份' : '节';
           const h = chapHeadEl(ownerKey, chp.ch, doneN, chp.rows.length, defOpen,
-            chp.ch === curCh ? '现在这里' : '', '节',
+            chp.ch === curCh ? '现在这里' : '', unit,
             {allDone, manual: manualN, failed: failN});
           h.li.classList.add('crow-sub');
           inner.appendChild(h.li);
@@ -1857,8 +1903,13 @@ function renderDetail(){
           const row = document.createElement('li');
           row.className = 'row crow-sub';
           row.dataset.chap = chp.ch;
-          /* 只标真正在刷的那一节；老失败记录别也亮成“当前” */
-          const nowRow = liveNow && ((curSecName && t.name === curSecName)
+          /* 只标真正在刷的那一节；老失败记录别也亮成“当前”。
+             雨课堂任务名带「（12/108页）」后缀而 current_section 是纯标题，
+             精确相等永远匹配不上（2026-12-12 前端调研）——比对前先剥页码后缀 */
+          const stripPages = n => String(n || '').replace(/（\s*\d+\s*\/\s*\d+\s*页?\s*）\s*$/, '').trim();
+          const nowRow = liveNow && ((curSecName && (t.name === curSecName
+              || stripPages(t.name) === stripPages(curSecName)
+              || stripPages(t.name).startsWith(stripPages(curSecName))))
             || (!curSecName && t.state === 'in_progress'));
           if (nowRow){
             row.classList.add('now-row');
@@ -3692,6 +3743,8 @@ function liveCourses(st){
       current: (st.ppt && st.ppt.active && isCur && st.ppt.title) ? st.ppt.title : '',
       failed: 0,
       manual,
+      absent: Number(x.absent) || 0,
+      attend: Number(x.attend) || 0,
       ...ptFields(null),
       st: total && done >= total ? 'done' : (manual ? 'manual' : 'pending'),
       upd: yktUpd ? yktUpd.slice(5, 16) : '',

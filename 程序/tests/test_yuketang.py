@@ -117,6 +117,11 @@ def test_yuketang_sync_parsers():
     ck(ys.norm_ts("2026/12/05") == "2026-12-05T23:59", "纯日期补 23:59")
     ts_str = ys.norm_ts(1797782340000)
     ck(len(ts_str) == 16 and ts_str[10] == "T", "毫秒时间戳归一化: %s" % ts_str)
+    ck(ys.parse_chapter("第十二章活性污泥法 第七节 二次沉淀池") == 12, "中文数字章号：第十二章 → 12")
+    ck(ys.parse_chapter("第十三章  生物膜法（2）") == 13, "中文数字章号：第十三章 → 13")
+    ck(ys.parse_chapter("第1章 绪论 PPT") == 1, "阿拉伯数字章号：第1章 → 1")
+    ck(ys.parse_chapter("第3讲 病毒") == 3, "「第N讲」也算章号")
+    ck(ys.parse_chapter("绪论") == 0, "无章号标题 → 0")
 
     now = 1796000000.0
     courses = [{"classroom_id": 10001, "name": "0253014942", "course": {"name": "人工智能导论"}}]
@@ -137,17 +142,39 @@ def test_yuketang_sync_parsers():
 
     fallback_rows = ys.build_grade_rows(courses, grade_payloads={}, activities_by_cid=acts)
     fb_names = {it["name"]: it for it in fallback_rows[0]["items"]}
-    ck("PPT 课件完成率" in fb_names and fb_names["PPT 课件完成率"]["score_v"] == 50.0, "无总评接口时正确统计 PPT 完成率 (1/2=50%)")
-    ck("课堂出勤率" in fb_names and fb_names["课堂出勤率"]["score_v"] == 100.0, "无总评接口时正确统计课堂出勤率 (1/1=100%)")
+    ck("PPT 课件完成率" in fb_names and fb_names["PPT 课件完成率"]["score_v"] == 100.0,
+       "无总评接口时 PPT 完成率排除测试题类课件 (1/1=100%)")
+    ck(any(n.startswith("课堂出勤率") and it["score_v"] == 100.0 for n, it in fb_names.items()),
+       "无总评接口时正确统计课堂出勤率 (1/1=100%)")
 
     prog_items = ys.build_progress_items(courses, acts)
-    ck(len(prog_items) == 1 and prog_items[0]["done"] == 1 and prog_items[0]["total"] == 2,
-       "build_progress_items 正确统计 PPT 份数 (1/2)")
+    ck(len(prog_items) == 1 and prog_items[0]["done"] == 1 and prog_items[0]["total"] == 1,
+       "build_progress_items 测试题课件不计 PPT 份数 (1/1)")
+    ck(prog_items[0].get("absent") == 0 and prog_items[0].get("attend") == 1,
+       "build_progress_items 统计考勤：全勤 absent=0")
     p_tasks = prog_items[0]["tasks"]
-    ck(any("第十三章测试题(2)（1/10页）" in t["name"] and t["state"] == "in_progress" for t in p_tasks),
-       "build_progress_items 保留具体 PPT 页码与进行中状态")
+    ck(any("第十三章测试题(2)（1/10页）" in t["name"] and t["state"] == "manual" for t in p_tasks),
+       "测试题类课件标 manual 需人工，不再卡 in_progress")
+    ck(any(t.get("chapter") == 13 for t in p_tasks if "第十三章" in t["name"]),
+       "build_progress_items 任务带解析出的章号")
     ck(any(t["name"] == "[作业] 第一次课后作业" and t["state"] == "manual" for t in p_tasks),
        "build_progress_items 正确标注需人工处理的作业")
+    # 缺勤统计：type=14 + attend_status=false → absent
+    abs_prog = ys.build_progress_items(
+        courses,
+        {"10001": [{"type": 14, "title": "第十五章 污水处理（2）", "attend_status": False, "is_finished": True},
+                   {"type": 14, "title": "第十五章 污水处理", "attend_status": True, "is_finished": True}]},
+    )
+    ck(abs_prog[0]["absent"] == 1 and abs_prog[0]["attend"] == 2,
+       "缺勤统计：2 次考勤 1 次缺勤")
+    ck(any(t["state"] == "absent" and "缺勤" in t.get("reason", "") for t in abs_prog[0]["tasks"]),
+       "缺勤行 state=absent + reason")
+    abs_gr = ys.build_grade_rows(courses, {}, {"10001": [
+        {"type": 14, "title": "A", "attend_status": False, "is_finished": True},
+        {"type": 14, "title": "B", "attend_status": True, "is_finished": True}]})
+    att_row = next((it for it in abs_gr[0]["items"] if it["name"].startswith("课堂出勤率")), None)
+    ck(att_row is not None and "缺勤 1 次" in att_row["name"] and att_row.get("absent") == 1,
+       "成绩行「课堂出勤率」带缺勤次数")
     by_name = {t["name"]: t for t in todos}
     ck(by_name["第一次课后作业"]["status"] == "未提交" and by_name["第一次课后作业"]["kind"] == "作业", "未提交作业识别")
     ck(by_name["期中在线考试"]["status"] == "已截止" and by_name["期中在线考试"]["kind"] == "考试", "已截止考试识别")

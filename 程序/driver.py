@@ -3463,8 +3463,16 @@ def _run_driver_loop(target, panel_guard):
                             except Exception as _e:
                                 log("[PPT] 打开下一份课件失败:", _e)
                         elif _nu == "__ALL_DONE__":
-                            emit("这门课的课件都刷完了")
-                            log("[PPT] 这门课的课件都刷完了")
+                            # 整门课件收尾：与视频平台 finished_all 对齐——
+                            # 标完成 + 手机推送 + 停止推进，不再空转刷接口。
+                            if not _LOOP.get("finished_all"):
+                                _LOOP["finished_all"] = True
+                                emit("这门课的课件都刷完了")
+                                log("[PPT] 这门课的课件都刷完了")
+                                _ykt_title = str(_LOOP.get("course_name") or "").strip()
+                                push("雨课堂刷完了",
+                                     "「%s」的课件都刷完了，测验/作业还需要你手动做。" % (_ykt_title or "这门课"),
+                                     level="info")
                     if not _adv:
                         # 接口没给（限频期内 / 平台没这个能力）时，退回点目录条目兜底。
                         # doc_next_js 为空串 = 老平台，行为与改动前一模一样。
