@@ -2959,12 +2959,18 @@ def _run_driver_loop(target, panel_guard):
                     lg = cdp.call("Runtime.evaluate", {"expression": LOGIN_JS, "returnByValue": True})
                     need = bool(lg and lg.get("result", {}).get("value"))
                     _LOOP["needs_login"] = need
-                    if need and not _LOOP.get("_login_alerted"):
-                        _LOOP["_login_alerted"] = True
+                    if need:
+                        # 要登录就必须一直保持暂停。原来暂停只写在「首次告警」那个分支里，
+                        # 用户点一次「继续」（以为什么都好了）之后 _login_alerted 已经是 True，
+                        # 这里就不再暂停，驱动会在登录页上空转，看板显示 running 却半天没进度
+                        # （2026-12-12 真机：17:26 两次手动继续后 paused=False / needs_login=True 悬空）。
+                        # 告警和手机推送仍然只发一次。
                         _CTL["paused"] = True
                         _CTL["reason"] = "登录已失效,请重新登录"
-                        emit("⚠️ 登录失效,已自动暂停")
-                        push("登录失效了", "请在刷课浏览器窗口重新登录，登录后会自动继续。", level="alert")
+                        if not _LOOP.get("_login_alerted"):
+                            _LOOP["_login_alerted"] = True
+                            emit("⚠️ 登录失效,已自动暂停")
+                            push("登录失效了", "请在刷课浏览器窗口重新登录，登录后会自动继续。", level="alert")
                 except Exception:
                     pass
             else:
