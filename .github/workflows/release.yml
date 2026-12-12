@@ -77,7 +77,20 @@ jobs:
           ln -s /Applications dmg_stage/Applications
           cp "scripts/mac_unlock.command" "dmg_stage/首次打不开点我.command"
           chmod +x "dmg_stage/首次打不开点我.command"
-          hdiutil create -volname "挂机助手 v${VER}" -srcfolder dmg_stage -ov -format UDZO "AutoPlay-v${VER}-mac-${{ matrix.arch }}.dmg"
+          # hdiutil 在 GitHub macOS runner 上偶发 "create failed - Resource busy"
+          # （v1.33.11 的 x64 job 就因此失败、连带 publish-release 被跳过，
+          #  用户拿不到更新）。这是 runner 侧资源争用，重试一次基本就好。
+          OUT="AutoPlay-v${VER}-mac-${{ matrix.arch }}.dmg"
+          for attempt in 1 2 3; do
+            if hdiutil create -volname "挂机助手 v${VER}" -srcfolder dmg_stage -ov -format UDZO "$OUT"; then
+              echo "dmg 第 ${attempt} 次尝试成功"
+              exit 0
+            fi
+            echo "dmg 第 ${attempt} 次失败，等待后重试…"
+            sleep $((attempt * 10))
+          done
+          echo "dmg 三次都失败，请检查 runner" >&2
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: autoplay-mac-${{ matrix.arch }}
