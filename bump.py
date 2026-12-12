@@ -8,6 +8,9 @@
     python3 bump.py major "改成多平台同时跑"
     python3 bump.py patch "改了样式" --no-commit     # 只改文件，不提交 git
 
+    公告两层写法："人话 :: 技术细节"——弹窗只显示人话，细节点开才看。
+    人话站在用的人这边写（对你刷课有什么影响），别写改了什么代码。
+
 会做五件事：
     1. 程序/version.py 里的 VERSION +1（低位归零）、BUILD 写今天
     2. 根目录 VERSION 文件同步
