@@ -1339,6 +1339,9 @@ let cPlat = '';
    键名用 dview2：老版本存过 dview=list，不能让它把新默认顶掉。 */
 let dView = 'icon';
 try { if (localStorage.getItem('dview2') === 'list') dView = 'list'; } catch(e){}
+/* 用户主动切视图/筛/排序后，下一次重画播一遍入场动画。
+   只在这个标志为真时播——2 秒轮询也会重画，不加区分的话整面墙会一直闪。 */
+let animOnce = false;
 /* 图标视图里正在原地展开的那门课（点卡=展开/收起，不跳列表） */
 let courseDlgCid = '';             // 图标视图弹出层正在看哪门课（'' = 没开）
 const cTouched = new Map();
@@ -1719,9 +1722,16 @@ function renderDetail(){
       '|' + discEvs.map(e=>(e.t||'')+(e.msg||'')).join('¦') +
       '|' + JSON.stringify(S.s.risk || {});
   }
-  if (ul.dataset.sig === sig) return;
+  if (ul.dataset.sig === sig){ animOnce = false; return; }
   ul.dataset.sig = sig;
   ul.innerHTML = '';
+  /* 入场动画：交互触发的那一次才加，渲染完就摘掉（600ms 足够最长那条播完） */
+  if (animOnce){
+    animOnce = false;
+    ul.classList.add('anim-in');
+    clearTimeout(ul._animT);
+    ul._animT = setTimeout(()=>ul.classList.remove('anim-in'), 600);
+  }
   /* 日志页走时间轴样式（.log .row），别的页签恢复普通列表行 */
   ul.classList.toggle('log', dTab === 'logs');
 
@@ -2155,6 +2165,7 @@ function renderTF(S){
         cSort = sel.value || 'default';
         detailJumped = '';
         const dl = $('#dList'); if (dl) dl.scrollTop = 0;
+        animOnce = true;
         renderDetail();
       };
     }
@@ -2181,6 +2192,8 @@ function renderTF(S){
     .map(c=>({ c, st: stats.get(String(c.id || c.name)) || {} }));
   const sum = k => inPlat.reduce((n, o)=>n + (o.st[k] || 0), 0);
   const cAll = sum('total'), cMan = sum('manual'), cFail = sum('failed'), cJunk = sum('ignored');
+  /* 「全部」是清空所有筛选，它的数字永远看全局，不跟着平台筛选缩小 */
+  const gAll = [...stats.values()].reduce((n, st)=>n + (st.total || 0), 0);
   const cAbsent = inPlat.filter(o=>o.c.absent).length;
   const platKeys = PLAT_ORDER.filter(p=>PLATS[p]).slice().sort((a, b)=>{
     if (a === cur) return -1;
@@ -2218,12 +2231,13 @@ function renderTF(S){
     cPlat = plat || '';
     tFilter = task || 'all';
     detailJumped = '';
+    animOnce = true;
     renderDetail();
   };
 
   /* 状态组：全部 / 要人工 / 失败 / 已忽略 / 有缺勤（点亮的再点一次 = 取消） */
   const gs = group('状态');
-  gs.appendChild(chip('全部', cAll, !cPlat && tFilter === 'all', ()=>pick('', 'all')));
+  gs.appendChild(chip('全部', gAll, !cPlat && tFilter === 'all', ()=>pick('', 'all')));
   if (cMan) gs.appendChild(chip('要人工', cMan, tFilter === 'manual',
     ()=>pick(cPlat, tFilter === 'manual' ? 'all' : 'manual')));
   if (cFail) gs.appendChild(chip('失败', cFail, tFilter === 'fail',
@@ -2253,8 +2267,11 @@ function renderTF(S){
     bar.appendChild(chip('清除筛选', null, false, ()=>pick('', 'all'), 'tf-clear'));
   }
 
-  /* 展开/收起全部：图标视图没有展开概念，直接不出 */
-  if (dView !== 'icon'){
+  /* 展开/收起全部：挂在第一行（和排序/视图一排），筛选行保持干净。
+     图标视图没有展开概念，直接不出 */
+  const wb = bar.parentElement;
+  if (wb) wb.querySelectorAll('.tf-acts').forEach(n=>n.remove());
+  if (dView !== 'icon' && wb){
     const acts = document.createElement('span');
     acts.className = 'tf-acts';
     const exp = document.createElement('button');
@@ -2274,7 +2291,7 @@ function renderTF(S){
       renderDetail();
     };
     acts.appendChild(exp); acts.appendChild(col);
-    bar.appendChild(acts);
+    wb.appendChild(acts);
   }
 }
 /* 视图切换（列表 / 图标）：只在课程页出现。
@@ -2300,6 +2317,7 @@ function renderViewSeg(){
       detailJumped = '';
       const dl = $('#dList');
       if (dl) dl.scrollTop = 0;
+      animOnce = true;
       renderDetail();
     });
   }
@@ -2332,10 +2350,15 @@ function renderCourseCards(ul, ctx){
     ul.appendChild(g);
     return;
   }
-  list.forEach(x=>{
+  /* 入场时逐张错开 16ms（最多 15 张），像"铺开"而不是一次性弹出来；
+     轮询重画的那些次没有 anim-in，不设 delay，不会迟滞 */
+  const stagger = ul.classList.contains('anim-in');
+  list.forEach((x, i)=>{
     const stat = statOf.get(String(x.id || x.name)) ||
       { rows: [], done: 0, total: 0, manual: 0, failed: 0, ignored: 0 };
-    ul.appendChild(iconCardEl(x, stat));
+    const el = iconCardEl(x, stat);
+    if (stagger) el.style.animationDelay = Math.min(i, 14) * 16 + 'ms';
+    ul.appendChild(el);
   });
 }
 /* 一门课在图标视图里的口径（卡片和二级页共用，避免两边各说各话） */

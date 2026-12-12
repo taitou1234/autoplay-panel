@@ -678,9 +678,16 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
    5. 刷课任务树工作区
    ═══════════════════════════════════════════════════════════════════════ */
 .work-bar{
-  flex:none;display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  flex:none;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
   padding:2px 2px 10px;
 }
+/* 两行结构：第一行「汇总 + 排序 + 视图」，第二行整行给筛选条。
+   之前挤一行时，1024 宽度下筛选条会被拆成竖排字 */
+#dLead{order:1}
+.work-bar .csort{order:2;margin-left:auto}
+.work-bar .tf-acts{order:3;margin-left:0;display:flex;gap:6px}
+.work-bar .dview{order:4}
+#tFilters{order:5;flex:1 0 100%}
 .dlead{
   flex:none;font-size:12.5px;font-weight:600;color:var(--fg2);
   padding:5px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);
@@ -691,6 +698,7 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
   height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--line);
   background:var(--card);font-size:12px;color:var(--fg2);
   display:inline-flex;align-items:center;gap:5px;transition:all var(--t-1) var(--e-out);
+  flex:none;white-space:nowrap;
 }
 .tfbar button .n{font-size:11.5px;color:var(--fg3);font-variant-numeric:tabular-nums}
 .tfbar button:hover{border-color:var(--line-hover);color:var(--fg);background:var(--card2)}
@@ -736,8 +744,9 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
 .csort select:focus-visible{outline:2px solid var(--blue-hi);outline-offset:1px}
 
 /* ── 筛选条分组：状态 / 平台 + 清除 ── */
-.tf-group{display:inline-flex;align-items:center;gap:6px;min-width:0}
-.tf-lab{font-size:11px;font-weight:600;color:var(--fg3);letter-spacing:.02em;margin-right:1px}
+.tf-group{display:inline-flex;align-items:center;gap:6px;min-width:0;flex-wrap:nowrap}
+.tf-lab{font-size:11px;font-weight:600;color:var(--fg3);letter-spacing:.02em;margin-right:1px;
+  flex:none;white-space:nowrap}
 .tf-group + .tf-group{position:relative;margin-left:8px;padding-left:12px}
 .tf-group + .tf-group::before{
   content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);
@@ -755,6 +764,17 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
   border-style:dashed;color:var(--fg3);background:transparent;padding:0 10px;
 }
 .tfbar .tf-clear:hover{color:var(--fg);border-color:var(--line-hover);background:var(--card2)}
+
+/* ── 入场：只在用户主动切视图 / 点筛选 / 改排序时播一次 ──
+   2 秒轮询也会重画同一块，所以不能无条件加在 .ccard 上，否则整面墙一直闪。 */
+@keyframes ccIn{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes rowIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.drows.anim-in.gridmode .ccard{animation:ccIn .3s var(--e-out) both}
+.drows.anim-in:not(.gridmode){animation:rowIn .2s var(--e-out) both}
+@media (prefers-reduced-motion: reduce){
+  .drows.anim-in.gridmode .ccard,
+  .drows.anim-in:not(.gridmode){animation:none}
+}
 
 /* ── 图标视图：课程卡网格 ──
    一屏多看，只做总览；点卡切回列表并展开那门课（逐节/章节/开刷入口都在列表里）。 */
