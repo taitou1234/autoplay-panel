@@ -251,7 +251,8 @@ ALERT_JS = r"""
   try {
     var u = location.href || '';
     var b = '';
-    try { b = ((document.body && document.body.innerText) || '').slice(0, 3000); } catch(e) {}
+    // textContent 免布局计算，中文提示语匹配结果与 innerText 一致（P1-5）
+    try { b = ((document.body && document.body.textContent) || '').slice(0, 3000); } catch(e) {}
     if (/操作异常|操作过于频繁|访问过于频繁|异常行为|请稍后再试/.test(b) && !/登录|密码/.test(b)) {
       return {kind:'verify', code:'', text:'平台提示操作异常，可能需要人工验证', url:u.slice(0,140)};
     }

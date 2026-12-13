@@ -52,7 +52,7 @@ QUIZ_RE = re.compile(r"测验|作业|考试|测试")
 MEDIA_FRAME_RE = driver_frames.MEDIA_FRAME_RE
 WORK_FRAME_RE = driver_frames.WORK_FRAME_RE
 DOC_FRAME_RE = driver_frames.DOC_FRAME_RE
-_CTL = {"paused": False, "reason": "", "seen": 0}
+_CTL = {"paused": False, "reason": "", "seen": 0, "_ctl_cache": None}
 EVENTS = collections.deque(maxlen=12)
 STARTED_AT = time.time()
 _LOOP = {"n": 0, "vid_ctx": None}
@@ -683,10 +683,36 @@ def write_status(extra=None, force=False):
         return False
 
 
-def read_control():
+def _read_control_raw():
+    """control.json 的 mtime 缓存读取，read_control / _peek_stop_control 共用。
+
+    文件没变就直接吃缓存，主循环每轮都调也不再白 open。
+    文件不存在时缓存哨兵 "__missing__"——建出来的那一拍 stat 会变，立刻重读（P0-2）。
+    """
     try:
-        with open(CONTROL_PATH, "r", encoding="utf-8") as f:
-            d = json.load(f)
+        st = os.stat(CONTROL_PATH)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = "__missing__"
+    c = _CTL.get("_ctl_cache")
+    if c and c.get("key") == key:
+        return c.get("data")
+    data = None
+    if key != "__missing__":
+        try:
+            with open(CONTROL_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            data = None
+    _CTL["_ctl_cache"] = {"key": key, "data": data}
+    return data
+
+
+def read_control():
+    d = _read_control_raw()
+    if not isinstance(d, dict):
+        return None
+    try:
         ts = float(d.get("ts", 0))
         if ts > _CTL["seen"]:
             _CTL["seen"] = ts
@@ -830,11 +856,11 @@ REST_COURSE = driver_advance.REST_COURSE
 REST_EVERY = driver_advance.REST_EVERY
 
 SETT_PATH = os.path.join(HERE, "settings.json")
-_SETT_CACHE = {"key": None, "data": {}}
+_SETT_CACHE = {"key": object(), "data": {}}
 
 RISK_PATH = os.path.join(HERE, "risk.json")
 RISK_MAX_KEEP = driver_risk.RISK_MAX_KEEP
-_RISK_CACHE = {"key": None, "data": {"records": []}}
+_RISK_CACHE = {"key": object(), "data": {"records": []}}
 
 
 def risk_state():
@@ -875,8 +901,11 @@ def load_settings():
         st0 = os.stat(SETT_PATH)
         key = (st0.st_mtime, st0.st_size)
     except OSError:
-        key = None      # 还没人设过：照常走一遍清洗，回一套合法默认
-    if key is not None and _SETT_CACHE["key"] == key:
+        # 文件不存在也要能命中缓存。以前这里写 None，而下面判断是
+        # `key is not None and cache["key"]==key` —— 文件缺失时缓存 100% 失效，
+        # 每轮 tick 都 open() 抛异常再洗一遍默认值（2026-12-13 效率审查 P0-2）。
+        key = "__missing__"
+    if _SETT_CACHE["key"] == key:
         return _SETT_CACHE["data"]
     d = {}
     try:
@@ -2025,9 +2054,10 @@ def _cmd_looks_panel(cmd):
 
 def _peek_stop_control():
     """不消费 _CTL['seen']，只检查是否出现比已读时间戳更新的 stop 指令。"""
+    d = _read_control_raw()
+    if not isinstance(d, dict):
+        return False
     try:
-        with open(CONTROL_PATH, "r", encoding="utf-8") as f:
-            d = json.load(f)
         ts = float(d.get("ts", 0) or 0)
         if ts > _CTL["seen"] and (d.get("cmd") or "").strip() == "stop":
             return True
@@ -2059,6 +2089,13 @@ def _check_self_guard(guard, now=None):
     if _STOP_REQ.get("v"):
         return "signal", _STOP_REQ.get("why") or "收到终止信号"
     now = time.time() if now is None else float(now)
+    # pid 文件/进程存活最多每 3s 查一轮（P0-2）。_STOP_REQ 上面每轮都直查，
+    # 孤儿宽限期 15s、被取代退出延迟 3s 都不敏感，但能省掉每 tick 两次 open
+    # + 可能的 ps/powershell 子进程。
+    if now - float((guard or {}).get("_last_chk") or 0) < 3.0:
+        return None, ""
+    if isinstance(guard, dict):
+        guard["_last_chk"] = now
     me = os.getpid()
 
     # 1) 被新驱动取代：driver.pid 已被更新为另一个存活的驱动进程
@@ -2750,7 +2787,22 @@ def _run_driver_loop(target, panel_guard):
             # 「未结束 > 当前显示 > 有总时长 > 有进度 > 时长更长」挑一个。
             _cands = []
             _stale_n = 0
-            for cid in list(contexts.keys()):
+            # P0-3：单页平台（优课/雨课堂，needs_iframe=False）媒体只在顶层文档
+            # （vid_ctx 也强制为 None）。扫 contexts 纯浪费——所有 context 共享同一
+            # 份 DOM，扫完没有还要在下面再测一遍顶层。直接跳到顶层探测。
+            # 多 iframe 平台（超星）：文档/作业子帧里不可能有 video，跳过；
+            # 媒体帧和未归类帧照扫，保证 MULTI_MEDIA_HOLD 不漏按。
+            _scan_cids = ()
+            if not (ADP and not ADP.needs_iframe):
+                _fr_map = dict(_frs or ())
+                _scan_cids = []
+                for cid in list(contexts.keys()):
+                    _fid = (contexts.get(cid) or {}).get("auxData", {}).get("frameId")
+                    _u2 = _fr_map.get(_fid, "") if _fid is not None else ""
+                    if _u2 and (DOC_FRAME_RE.search(_u2) or WORK_FRAME_RE.search(_u2)):
+                        continue
+                    _scan_cids.append(cid)
+            for cid in _scan_cids:
                 try:
                     r = cdp.call("Runtime.evaluate", {"expression": STATUS_JS, "contextId": cid,
                              "returnByValue": True})
@@ -3277,7 +3329,11 @@ def _run_driver_loop(target, panel_guard):
                     if time.time() - _LOOP.get("_last_dw_log", 0) > 25:
                         _LOOP["_last_dw_log"] = time.time()
                         log("[阅读] 挂阅读时长 (%ds, %s)" % (time.time() - _LOOP["reading_since"], _name_now))
-                    time.sleep(0.4)
+                    # 1.5s 而不是 0.4s：翻页节奏由 _doc_gap（雨课堂 3s / 超星 12s）控制，
+                    # 这里只是"没事干等下一拍"。0.4s 会让整条主循环每 0.4s 全套重跑
+                    # （读 3 个状态文件 + 全 contexts STATUS_JS + 目录 DOM），阅读/PPT 页
+                    # 每秒白做 30~80 次 CDP 往返（2026-12-13 效率审查 P0-1）。
+                    time.sleep(1.5)
                     continue
                 # 分诊没认出来时，再看一眼本节任务点清单兜底（只收真正的任务点）。
                 if not _kind:
@@ -3311,7 +3367,8 @@ def _run_driver_loop(target, panel_guard):
                         except Exception:
                             pass
                     last_video_click_ts = time.time()
-                    time.sleep(0.4)
+                    # 同上：非视频页 90s 才尝试点下一节，0.4s 空转纯浪费（P0-1）
+                    time.sleep(1.5)
                     continue
                 # —— 卡点检测：页面 90 秒纹丝不动 + 还有下一节可点 + 当前节没做完 →
                 #    大概率是优课闯关锁（做完这节才解锁下一节）或弹窗挡路。转"等待人工"，

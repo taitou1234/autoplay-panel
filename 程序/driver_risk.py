@@ -111,22 +111,27 @@ def grab_shot(cdp, save_dir, tag="alert", log_fn=None):
 
 
 def risk_state(risk_path, cache):
-    """risk.json 的内存视图：mtime 变了才重读。"""
+    """risk.json 的内存视图：mtime 变了才重读。
+
+    文件缺失时 key 用哨兵 "__missing__"（不是 None）——否则缓存永不命中，
+    每轮 tick 都白 open 一次（2026-12-13 效率审查 P0-2）。
+    """
     try:
         st0 = os.stat(risk_path)
         key = (st0.st_mtime, st0.st_size)
     except OSError:
-        key = None
-    if key is not None and cache.get("key") == key:
+        key = "__missing__"
+    if cache.get("key") == key:
         return cache.get("data") or {"records": []}
     d = {"records": []}
-    try:
-        with open(risk_path, "r", encoding="utf-8") as f:
-            raw = json.load(f) or {}
-        if isinstance(raw, dict) and isinstance(raw.get("records"), list):
-            d["records"] = raw["records"]
-    except Exception:
-        pass
+    if key != "__missing__":
+        try:
+            with open(risk_path, "r", encoding="utf-8") as f:
+                raw = json.load(f) or {}
+            if isinstance(raw, dict) and isinstance(raw.get("records"), list):
+                d["records"] = raw["records"]
+        except Exception:
+            pass
     cache["data"] = d
     cache["key"] = key
     return d
@@ -141,6 +146,12 @@ def risk_write(risk_path, cache, replace_fn):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False)
         replace_fn(tmp, risk_path)
+        # 写完立刻刷新缓存 key，否则下次 risk_state 必多读一次盘
+        try:
+            st0 = os.stat(risk_path)
+            cache["key"] = (st0.st_mtime, st0.st_size)
+        except OSError:
+            cache["key"] = "__missing__"
     except Exception:
         pass
 

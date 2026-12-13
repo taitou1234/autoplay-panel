@@ -361,7 +361,9 @@ ALERT_JS = r"""
       return {kind:'verify', code:'9010', text:'操作异常，需要输入图片验证码', url:u.slice(0,140)};
     }
     var b = '';
-    try { b = ((document.body && document.body.innerText) || '').slice(0, 3000); } catch(e) {}
+    // textContent 不触发样式/布局计算（innerText 会把整页排版算完再拼字符串），
+    // 风控关键词匹配结果完全一致（2026-12-13 效率审查 P1-5）。
+    try { b = ((document.body && document.body.textContent) || '').slice(0, 3000); } catch(e) {}
     if (/操作异常|操作过于频繁|访问过于频繁/.test(b) && /验证码/.test(b)) {
       return {kind:'verify', code:'9010', text:'操作异常，需要输入图片验证码', url:u.slice(0,140)};
     }

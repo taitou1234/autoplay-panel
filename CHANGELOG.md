@@ -21,6 +21,12 @@ python3 bump.py patch "修好了讨论记录看不到的问题 :: renderHead 里
 
 <!-- versions -->
 
+## v1.33.31 · 2026-12-13
+
+- 刷课主循环空转少了：阅读/挂时长页不再每 0.4 秒全套重查一遍，卡住的设置/风控文件缓存也修好了
+  技术：阅读与非视频分支 sleep 0.4→1.5s（翻页节奏仍由 _doc_gap 控制）；load_settings/risk_state 文件缺失时 key=None 导致缓存 100% 失效改用 __missing__ 哨兵；control.json 加 mtime 缓存供 read_control/_peek_stop_control 共用；_check_self_guard pid 检查 3s 节流；单页平台跳过 contexts 盲扫 STATUS_JS、超星跳过文档/作业子帧；frs_walk 去掉重复 Page.enable、isolated 命中缓存不再探活（失效时重建一次）；inject_chx MutationObserver 500ms 节流、弹窗点击先文本粗筛再查 offsetParent；ALERT_JS innerText→textContent
+
+
 ## v1.33.30 · 2026-12-13
 
 - 矮窗口不再藏进度条和验证码提示、切课失败不再误报成功、课程弹窗的正在刷/缺勤不再标成待刷

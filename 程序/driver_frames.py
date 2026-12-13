@@ -76,9 +76,12 @@ def all_frames(cdp):
 
 
 def frs_walk(cdp, world_cache=None):
-    """整棵 frame 树的 [(frameId, url)]，顺手清理已销毁 frame 的隔离环境缓存。"""
+    """整棵 frame 树的 [(frameId, url)]，顺手清理已销毁 frame 的隔离环境缓存。
+
+    不再每趟调 Page.enable——setup() 里已经开过，这里白发一次同步 CDP 往返
+    （2026-12-13 效率审查 P1-4）。
+    """
     cache = _WORLD_CACHE if world_cache is None else world_cache
-    cdp.call("Page.enable")
     tre = cdp.call("Page.getFrameTree")
     frs = []
 
@@ -97,17 +100,18 @@ def frs_walk(cdp, world_cache=None):
 
 
 def isolated(cdp, fid, grant=False, world_cache=None):
-    """给 frame 取一个隔离执行环境：有登记且还活着就复用，没有就新建。"""
+    """给 frame 取一个隔离执行环境：有登记且还活着就复用，没有就新建。
+
+    命中缓存时直接用，不再先发一次 `Runtime.evaluate("0")` 探活——那会让
+    eval_first_frame 遍历 K 个 frame 的 CDP 往返翻倍（P1-4）。
+    真失效时由调用方 evaluate 抛错，这里兜底剔缓存重建一次。
+    """
     cache = _WORLD_CACHE if world_cache is None else world_cache
     hit = cache.get(fid)
     if hit:
         ctx, made_grant = hit
         if made_grant == grant:
-            try:
-                cdp.call("Runtime.evaluate", {"expression": "0", "contextId": ctx, "returnByValue": True})
-                return ctx
-            except Exception:
-                cache.pop(fid, None)
+            return ctx
     args = {"frameId": fid}
     if grant:
         args["grantUniversalAccess"] = True
@@ -126,13 +130,19 @@ def eval_reader(cdp, expr, world_cache=None):
     try:
         for fid, u in frs_walk(cdp, world_cache=world_cache):
             if u and "pan-yz" in u:
-                ctx = isolated(cdp, fid, grant=True, world_cache=world_cache)
-                if ctx is None:
-                    return None
-                return cdp.call(
-                    "Runtime.evaluate",
-                    {"expression": expr, "contextId": ctx, "returnByValue": True},
-                )
+                for _try in (0, 1):
+                    ctx = isolated(cdp, fid, grant=True, world_cache=world_cache)
+                    if ctx is None:
+                        break
+                    try:
+                        return cdp.call(
+                            "Runtime.evaluate",
+                            {"expression": expr, "contextId": ctx, "returnByValue": True},
+                        )
+                    except Exception:
+                        # 世界失效：剔缓存重建一次（isolated 不再探活，靠这里兜底）
+                        (_WORLD_CACHE if world_cache is None else world_cache).pop(fid, None)
+                return None
     except Exception:
         pass
     return None
@@ -143,13 +153,18 @@ def eval_pdf_module(cdp, expr, world_cache=None):
     try:
         for fid, u in frs_walk(cdp, world_cache=world_cache):
             if u and ("ananas/modules/pdf" in u or "ananas/modules/doc" in u):
-                ctx = isolated(cdp, fid, world_cache=world_cache)
-                if ctx is None:
-                    return None
-                return cdp.call(
-                    "Runtime.evaluate",
-                    {"expression": expr, "contextId": ctx, "returnByValue": True},
-                )
+                for _try in (0, 1):
+                    ctx = isolated(cdp, fid, world_cache=world_cache)
+                    if ctx is None:
+                        break
+                    try:
+                        return cdp.call(
+                            "Runtime.evaluate",
+                            {"expression": expr, "contextId": ctx, "returnByValue": True},
+                        )
+                    except Exception:
+                        (_WORLD_CACHE if world_cache is None else world_cache).pop(fid, None)
+                return None
     except Exception:
         pass
     return None
@@ -159,19 +174,21 @@ def eval_first_frame(cdp, expr, world_cache=None):
     """整棵 frame 树每个 frame 依次求值，返回第一个非空结果。"""
     try:
         for fid, _u in frs_walk(cdp, world_cache=world_cache):
-            ctx = isolated(cdp, fid, world_cache=world_cache)
-            if ctx is None:
-                continue
-            try:
-                r = cdp.call(
-                    "Runtime.evaluate",
-                    {"expression": expr, "contextId": ctx, "returnByValue": True},
-                )
-                v = (r or {}).get("result", {}).get("value")
-                if v:
-                    return v
-            except Exception:
-                continue
+            for _try in (0, 1):
+                ctx = isolated(cdp, fid, world_cache=world_cache)
+                if ctx is None:
+                    break
+                try:
+                    r = cdp.call(
+                        "Runtime.evaluate",
+                        {"expression": expr, "contextId": ctx, "returnByValue": True},
+                    )
+                    v = (r or {}).get("result", {}).get("value")
+                    if v:
+                        return v
+                    break   # 求值成功只是没值，不用重建世界
+                except Exception:
+                    (_WORLD_CACHE if world_cache is None else world_cache).pop(fid, None)
     except Exception:
         pass
     return None
@@ -181,20 +198,22 @@ def eval_await_first_frame(cdp, expr, timeout=20, world_cache=None):
     """同 eval_first_frame，但等待 Promise 返回非空结果。"""
     try:
         for fid, _u in frs_walk(cdp, world_cache=world_cache):
-            ctx = isolated(cdp, fid, world_cache=world_cache)
-            if ctx is None:
-                continue
-            try:
-                r = cdp.call(
-                    "Runtime.evaluate",
-                    {"expression": expr, "contextId": ctx, "returnByValue": True, "awaitPromise": True},
-                    timeout=timeout,
-                )
-                v = (r or {}).get("result", {}).get("value")
-                if v:
-                    return v
-            except Exception:
-                continue
+            for _try in (0, 1):
+                ctx = isolated(cdp, fid, world_cache=world_cache)
+                if ctx is None:
+                    break
+                try:
+                    r = cdp.call(
+                        "Runtime.evaluate",
+                        {"expression": expr, "contextId": ctx, "returnByValue": True, "awaitPromise": True},
+                        timeout=timeout,
+                    )
+                    v = (r or {}).get("result", {}).get("value")
+                    if v:
+                        return v
+                    break
+                except Exception:
+                    (_WORLD_CACHE if world_cache is None else world_cache).pop(fid, None)
     except Exception:
         pass
     return None

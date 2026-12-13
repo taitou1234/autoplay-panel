@@ -117,7 +117,13 @@
   try {
     // 注意回调签名：MutationObserver 喂进来的是变更记录数组；scanMedia 要的是布尔。
     // 以前直接把记录数组当 force 用——页面一动就批量剥 CORS，正当的 CDN 取流也被搅。
-    new MutationObserver(function () { scanMedia(false); }).observe(document.documentElement || document, {
+    // 500ms 节流：播放器进度条每秒都在改 DOM，不设门闩会跟着狂跑 scanMedia
+    // （2026-12-13 效率审查 P1-5）。
+    var _moTimer = 0;
+    new MutationObserver(function () {
+      if (_moTimer) return;
+      _moTimer = setTimeout(function () { _moTimer = 0; scanMedia(false); }, 500);
+    }).observe(document.documentElement || document, {
       childList: true, subtree: true, attributes: true, attributeFilter: ["crossorigin"]
     });
     scanMedia();
@@ -211,16 +217,22 @@
   }, 1500);
 
   // ---------- 4) 学习通自己的静音/挂机弹窗：能点就点掉 ----------
+  // 先用零布局开销的 childElementCount / textContent 粗筛，只有文本命中弹窗
+  // 按钮的那 0~1 个元素才读 offsetParent（会强制同步 Layout）。以前一上来就对
+  // 几千个节点读 offsetParent + innerText，每 8 秒全页抖一次（P1-5）。
   setInterval(function () {
     try {
       var keys = ["继续学习", "继续观看", "我知道了", "知道了"];
-      var els = [].slice.call(document.querySelectorAll("a,button,span,div")).filter(function (e) {
-        return e.offsetParent !== null;
-      });
+      var els = document.querySelectorAll("a,button,span,div");
       for (var i = 0; i < els.length; i++) {
-        if (els[i].querySelector && els[i].querySelector("a,button")) continue;
-        var t = (els[i].innerText || "").trim();
-        if (t && t.length <= 6 && keys.indexOf(t) >= 0) { els[i].click(); break; }
+        var e = els[i];
+        if (e.childElementCount > 2) continue;
+        if (e.querySelector && e.querySelector("a,button")) continue;
+        var t = (e.textContent || "").trim();
+        if (!t || t.length > 6 || keys.indexOf(t) < 0) continue;
+        if (e.offsetParent === null) continue;
+        e.click();
+        break;
       }
     } catch (e) {}
   }, 8000);
