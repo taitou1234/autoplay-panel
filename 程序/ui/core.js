@@ -1492,9 +1492,9 @@ function sortCourses(arr){
     return String(a.name || '').localeCompare(String(b.name || ''), 'zh');
   });
 }
-/* 向上找真正在滚的容器（overflowY 可滚且内容确实溢出）；找不到就是页面本身 */
+/* 向上找真正在滚的容器（先看自己，再往上找 overflowY 可滚且内容确实溢出的）；找不到就是页面本身 */
 function scrollBoxFor(el){
-  let p = el && el.parentElement;
+  let p = el;
   while (p && p !== document.body && p !== document.documentElement){
     const cs = getComputedStyle(p);
     if (/auto|scroll/.test(cs.overflowY) && p.scrollHeight > p.clientHeight + 2) return p;
@@ -1944,7 +1944,7 @@ function renderDetail(){
           pbtn.textContent = '正在切换…';
           fetch('/control?cmd=pick_course&target=' + encodeURIComponent(cid))
             .then(r=>r.json()).then(j=>{
-              toast((j && j.msg) || (j && j.ok) ? '已开始刷这门课' : '切换失败');
+              toast((j && j.msg) || ((j && j.ok) ? '已开始刷这门课' : '切换失败'));
               if (!(j && j.ok)){ pbtn.disabled = false; pbtn.textContent = '▶ 按章节刷这门'; }
             }).catch(()=>{
               toast('切换失败：看板服务没响应');
@@ -2404,7 +2404,8 @@ function renderCourseCards(ul, ctx){
   if (!list.length){
     const g = document.createElement('li');
     g.className = 'row ghost';
-    g.textContent = want ? '这个筛选下没有课' : '还没读到课程数据 · 开一轮刷课就会列出来';
+    const filtered = !!(want || cPlat || tFilter !== 'all');
+    g.textContent = filtered ? '这个筛选下没有课' : '还没读到课程数据 · 开一轮刷课就会列出来';
     ul.appendChild(g);
     return;
   }
@@ -2605,7 +2606,13 @@ function closeCourseDlg(){
   courseDlgCid = '';
   const back = courseDlgReturn;
   courseDlgReturn = null;
-  if (back && back.isConnected && back.focus) back.focus();
+  if (back && back.isConnected && back.focus){
+    back.focus();
+  } else if (dlg.dataset.from){
+    const hit = [...document.querySelectorAll('#dList .ccard')]
+      .find(n=>n.dataset.cid === dlg.dataset.from);
+    if (hit && hit.focus) hit.focus();
+  }
 }
 
 /* 详情内容：标题区（百分比+环）/ 数字带 / 操作 / 章节目录 */
@@ -2660,7 +2667,7 @@ function courseDetailEl(x, stat, CP){
       p.textContent = '正在切换…';
       fetch('/control?cmd=pick_course&target=' + encodeURIComponent(cid))
         .then(r=>r.json()).then(j=>{
-          toast((j && j.msg) || (j && j.ok) ? '已开始刷这门课' : '切换失败');
+          toast((j && j.msg) || ((j && j.ok) ? '已开始刷这门课' : '切换失败'));
           if (!(j && j.ok)){ p.disabled = false; p.textContent = '▶ 按章节刷这门'; }
         }).catch(()=>{
           toast('切换失败：看板服务没响应');
@@ -2691,7 +2698,11 @@ function courseDetailEl(x, stat, CP){
 
   const listEl = wrap.querySelector('.drill-list');
   const secN = wrap.querySelector('.cdlg-sec .n');
-  if (secN) secN.textContent = '共 ' + Math.max(1, new Set(rows.map(r=>chapOf(r.name))).size) + ' 章';
+  if (secN){
+    secN.textContent = rows.length
+      ? ('共 ' + Math.max(1, new Set(rows.map(r=>chapOf(r.name))).size) + ' 章')
+      : '暂无章节';
+  }
   if (!rows.length){
     const e = document.createElement('div');
     e.className = 'drill-empty';
@@ -2713,8 +2724,15 @@ function courseDetailEl(x, stat, CP){
     return String(a2).localeCompare(String(b2));
   });
   const firstUndone = keys.find(k=>map.get(k).some(r=>r.state !== 'done')) || keys[0];
-  const WORDS = { done: ['ok', '已刷完'], manual: ['warn', '要人工'],
-                  failed: ['err', '失败'], pending: ['off', '待刷'], paused: ['warn', '已暂停'] };
+  const WORDS = {
+    done: ['ok', '已刷完'],
+    in_progress: ['info', '正在刷'],
+    manual: ['warn', '要人工'],
+    absent: ['warn', '缺勤'],
+    failed: ['err', '失败'],
+    pending: ['off', '待刷'],
+    paused: ['warn', '已暂停']
+  };
 
   keys.forEach(ch=>{
     const grp = map.get(ch);

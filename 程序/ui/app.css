@@ -721,8 +721,15 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
 }
 .tfbar button.on .n{color:var(--info)}
 .tfbar .tf-acts{margin-left:auto;display:flex;gap:6px}
-.tfbar .tf-allbtn{height:28px;padding:0 9px;font-size:11.5px;color:var(--fg3)}
-.tfbar .tf-allbtn:hover{color:var(--fg)}
+.work-bar .tf-allbtn,.tfbar .tf-allbtn{
+  height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--line);
+  background:var(--card);font-size:11.5px;color:var(--fg3);
+  display:inline-flex;align-items:center;white-space:nowrap;
+  transition:all var(--t-1) var(--e-out);
+}
+.work-bar .tf-allbtn:hover,.tfbar .tf-allbtn:hover{
+  border-color:var(--line-hover);color:var(--fg);background:var(--card2);
+}
 
 /* ── 视图切换：列表 / 图标（只切课程列表区，实时刷课区不动） ── */
 .dview{
@@ -863,10 +870,7 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
 /* ── 课程详情弹窗：栅格化（标题/数字带/操作/章节目录），Primer 口径 ── */
 #courseDlg .cdlg-box{
   width:min(760px,94vw);max-height:84dvh;overflow-y:auto;overscroll-behavior:contain;
-  padding:20px 22px 14px;outline:none;
-  /* 底部 18px 渐隐：还有内容时读作「往下还有」，不是被硬切一半 */
-  -webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 18px),transparent 100%);
-  mask-image:linear-gradient(180deg,#000 calc(100% - 18px),transparent 100%);
+  padding:20px 22px 20px;outline:none;
 }
 #courseDlg .dlg-head{
   align-items:center;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--line);
@@ -975,10 +979,10 @@ html[data-theme="light"] .col-hd{background:rgba(15,23,42,.015)}
 }
 .drow:hover{background:var(--row)}
 .drow i{width:6px;height:6px;border-radius:50%;flex:none;background:var(--fg3)}
-.drow.ok i{background:var(--ok)} .drow.warn i{background:var(--warn)} .drow.err i{background:var(--err)}
+.drow.ok i{background:var(--ok)} .drow.info i{background:var(--info)} .drow.warn i{background:var(--warn)} .drow.err i{background:var(--err)}
 .drow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg1)}
 .drow .w{flex:none;font-size:11px;font-weight:500;color:var(--fg3)}
-.drow.warn .w{color:var(--warn)} .drow.err .w{color:var(--err)}
+.drow.info .w{color:var(--info)} .drow.warn .w{color:var(--warn)} .drow.err .w{color:var(--err)}
 .drow.is-done .nm{color:var(--fg3)}
 .drow.is-done .w{display:none}
 .drill-empty{font-size:12.5px;color:var(--fg3);padding:16px 6px}
@@ -2170,24 +2174,20 @@ body[data-boot] .focus,body[data-boot] .col,body[data-boot] .panelview{animation
   transition:height var(--t-2) var(--e-out),margin var(--t-2) var(--e-out),
              padding var(--t-2) var(--e-out),font-size var(--t-2) var(--e-out);
 }
-#p-work.compact .main-hd{min-height:42px;height:42px}
+/* 矮窗口温和收紧间距，但保留进度条、倍速、待机引导、验证码提示与平台按钮，绝不藏掉核心状态 */
+#p-work.compact .main-hd{min-height:40px;height:40px}
 #p-work.compact .main-hd h1{font-size:15px}
 #p-work.compact .main-hd .sub{display:none}
-#p-work.compact .focus.hero{padding:9px 16px;margin:8px 0 9px;column-gap:12px;row-gap:6px;
-  grid-template-columns:minmax(0,1fr) auto}
-#p-work.compact .focus.hero .focus-t{font-size:15px;line-height:var(--lh-1)}
-#p-work.compact .focus.hero .focus-t .big{font-size:17px;line-height:var(--lh-1)}
-#p-work.compact .focus.hero .focus-s,
-#p-work.compact .focus.hero .hero-row,
-#p-work.compact .focus.hero .focus-meta,
-#p-work.compact .focus.hero .standby-guide,
-#p-work.compact .focus.hero .prow,
-#p-work.compact .focus.hero .alert-help{display:none !important}
-#p-work.compact .focus.hero.has-help{grid-template-columns:minmax(0,1fr) auto}
-#p-work.compact .focus.hero > .focus-acts{grid-column:2}
+#p-work.compact .focus.hero{padding:11px 16px;margin:6px 0 8px;column-gap:12px;row-gap:6px}
+#p-work.compact .focus.hero .focus-t{font-size:16px;line-height:var(--lh-1)}
+#p-work.compact .focus.hero .focus-t .big{font-size:18px;line-height:var(--lh-1)}
 #p-work.compact .focus.hero .cta{height:32px;padding:0 15px;font-size:12.5px}
-#p-work.compact .focus.hero .chips{display:none}
-#p-work.compact .dlead{display:none}
+#p-work.compact .work-bar{padding:2px 2px 6px;gap:6px}
+@media (max-height:540px){
+  /* 视口极端矮时退回整页滚动，避免顶部固定后把下面列表压成 0 高度 */
+  #p-work{overflow-y:auto}
+  #p-work #dList{flex:none;overflow-y:visible}
+}
 
 /* ═══════════════════════════════════════════════════════════════════════
    12. 右下角前端调试浮标（低调不扰民，仅真报错亮红点）

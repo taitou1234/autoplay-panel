@@ -108,11 +108,18 @@ def main():
               ev("(document.querySelector('#hState')||{}).textContent"))
         check("课程表有数据", (ev("COURSES.length") or 0) > 0, ev("COURSES.length"))
 
-        # 默认课程视图是图标网格（v1.33.23 起）：首屏就该是课程卡，不是逐行任务树
-        ev("dTab='courses'; tFilter='all'; dView='icon'; renderDetail(); 1")
-        time.sleep(0.4)
-        nc = ev("document.querySelectorAll('#dList .ccard').length")
-        check("默认课程视图是图标网格", (nc or 0) > 0, nc)
+        # 默认课程视图是图标网格（v1.33.23 起）：未手工切过列表时，首屏就该是课程卡
+        saved_v = ev("(function(){try{return localStorage.getItem('dview2')||''}catch(e){return ''}})()")
+        if saved_v != "list":
+            cur_v = ev("dView")
+            nc = ev("document.querySelectorAll('#dList .ccard').length")
+            check("默认课程视图是图标网格", cur_v == "icon" and (nc or 0) > 0,
+                  {"dView": cur_v, "ccard": nc})
+        else:
+            ev("dTab='courses'; tFilter='all'; dView='icon'; renderDetail(); 1")
+            time.sleep(0.4)
+            nc = ev("document.querySelectorAll('#dList .ccard').length")
+            check("图标网格视图可渲染课程卡", (nc or 0) > 0, nc)
         # 下面几条断言针对列表视图（列表才有 .crow / .crow-sub 结构）
         ev("dView='list'; renderDetail(); 1")
         time.sleep(0.4)
