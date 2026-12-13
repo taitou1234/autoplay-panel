@@ -466,6 +466,58 @@ def _fetch_json(c, url):
     return data, ""
 
 
+def _fetch_json_many(c, urls, concurrency=3, timeout=60):
+    """浏览器内并发 fetch 多个接口，一次 CDP 往返取回全部结果（P1-7）。
+
+    以前逐课串行 `await fetch`：10 门课 = 21 次 HTTP + 21 次 CDP RTT（3~8 秒）。
+    并发度 3：温和不触发雨课堂限流，又吃掉串行空闲等待。
+    返回 list，与 urls 一一对应，每项是 (data, err)。
+    """
+    if not urls:
+        return []
+    expr = (
+        "(async function(){"
+        "var urls=%s;"
+        "var conc=%d;"
+        "var out=new Array(urls.length);"
+        "var i=0;"
+        "async function one(k){"
+        "try{"
+        "var r=await fetch(urls[k],{credentials:'include',headers:{'xtbz':'ykt'}});"
+        "if(!r.ok){out[k]={__err:'HTTP '+r.status};return;}"
+        "out[k]=await r.json();"
+        "}catch(e){out[k]={__err:String(e)};}"
+        "}"
+        "async function worker(){while(true){var k=i++;if(k>=urls.length)return;await one(k);}}"
+        "var ws=[];for(var w=0;w<conc&&w<urls.length;w++)ws.push(worker());"
+        "await Promise.all(ws);"
+        "return JSON.stringify(out.map(function(x){return (x==null)?{__err:'空响应'}:x;}));"
+        "})()"
+    ) % (json.dumps(urls), max(1, int(concurrency)))
+    res = c.call("Runtime.evaluate",
+                 {"expression": expr, "returnByValue": True, "awaitPromise": True},
+                 timeout=timeout)
+    val = ((res or {}).get("result") or {}).get("value")
+    if not isinstance(val, str) or not val:
+        return [(None, "接口无响应")] * len(urls)
+    try:
+        arr = json.loads(val)
+    except Exception:
+        return [(None, "返回不是有效 JSON")] * len(urls)
+    if not isinstance(arr, list):
+        return [(None, "返回不是列表")] * len(urls)
+    out = []
+    for i in range(len(urls)):
+        data = arr[i] if i < len(arr) else None
+        if isinstance(data, dict) and data.get("__err"):
+            out.append((None, str(data.get("__err"))))
+        elif data is None:
+            out.append((None, "空响应"))
+        else:
+            out.append((data, ""))
+    return out
+
+
 def _parse_courses_resp(data):
     if not isinstance(data, dict):
         return []
@@ -517,21 +569,28 @@ def _collect_from_browser(port=9222, with_grades=False):
         courses = _parse_courses_resp(cdata)
         out["courses"] = courses
         out["courses_all"] = len(courses)
+        # P1-7：学习日志/成绩从逐课串行 fetch 改成浏览器内并发 3 批量取，
+        # 2 次 CDP 往返拉完（以前 2N+1 次，10 门课要 3~8 秒）。
+        need = []
         for cs in courses:
             cid, cname = _course_id_name(cs)
             if not cid:
                 continue
-            adata, aerr = _fetch_json(
-                c,
-                "%s/v2/api/web/logs/learn/%s?actype=-1&page=0&offset=200&sort=-1" % (origin, cid),
-            )
+            need.append((cid, cname,
+                         "%s/v2/api/web/logs/learn/%s?actype=-1&page=0&offset=200&sort=-1" % (origin, cid)))
+        aresults = _fetch_json_many(c, [u for _cid, _nm, u in need])
+        grade_cids = []
+        for (cid, cname, _u), (adata, aerr) in zip(need, aresults):
             if aerr or not adata:
                 out["errors"].append({"course": cname, "msg": aerr or "学习日志读取失败"})
                 continue
             out["courses_ok"] += 1
             out["activities"][cid] = _parse_acts_resp(adata)
-            if with_grades:
-                gdata, _ = _fetch_json(c, "%s/v2/api/web/grades/student/%s" % (origin, cid))
+            grade_cids.append(cid)
+        if with_grades and grade_cids:
+            gresults = _fetch_json_many(
+                c, ["%s/v2/api/web/grades/student/%s" % (origin, cid) for cid in grade_cids])
+            for cid, (gdata, _gerr) in zip(grade_cids, gresults):
                 if isinstance(gdata, dict) and isinstance(gdata.get("data"), dict):
                     out["grade_payloads"][cid] = gdata.get("data")
         out["ok"] = True

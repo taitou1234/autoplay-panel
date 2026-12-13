@@ -21,6 +21,8 @@ _DIR = os.path.dirname(os.path.abspath(__file__))
 MAP_FILE = os.path.join(_DIR, "cxsecret_map.json")
 
 _cache = {"mtime": -1, "db": {}}
+_PARSE_CACHE = {}          # md5(字体字节) -> {码位: 哈希}，容量上限 16（P3-10）
+_PARSE_CACHE_MAX = 16
 
 
 def _u16(d, o):
@@ -96,21 +98,25 @@ def _glyph_hash(data, glyf, loca_off, gid, long_loca):
 
 
 def parse(data):
-    """字体字节 → {码位: 轮廓哈希}。非 TrueType 轮廓字体抛 ValueError。"""
+    """字体字节 → {码位: 轮廓哈希}。非 TrueType 轮廓字体抛 ValueError。
+
+    2026-12-13 效率审查 P3-10：
+    - 结果按 md5(字体) 缓存——同一道题反复抓题时不再重跑整套解包+MD5；
+    - 先解 cmap 收集真正用到的 gid，只对这些 gid 算轮廓哈希
+      （以前对 range(num_glyphs) 全量算完再查 cmap，未映射字形全是白算）。
+    """
     if not data or len(data) < 12:
         raise ValueError("字体数据太短")
+    key = hashlib.md5(data).hexdigest()
+    hit = _PARSE_CACHE.get(key)
+    if hit is not None:
+        return hit
     tables = _tables(data)
     for need in ("glyf", "loca", "head", "maxp", "cmap"):
         if need not in tables:
             raise ValueError("缺少 %s 表（不是 TrueType 轮廓字体）" % need)
     long_loca = _s16(data, tables["head"] + 50) == 1
     num_glyphs = _u16(data, tables["maxp"] + 4)
-
-    hashes = {}
-    for gid in range(num_glyphs):
-        h = _glyph_hash(data, tables["glyf"], tables["loca"], gid, long_loca)
-        if h:
-            hashes[gid] = h
 
     # cmap：取第一个 format 4 / 12 子表
     cm = tables["cmap"]
@@ -126,7 +132,8 @@ def parse(data):
     if not sub:
         raise ValueError("cmap 没有 format 4/12 子表")
     base, fmt = sub
-    out = {}
+    pairs = []   # (码位, gid)，保持遍历顺序
+    used = set()
     if fmt == 4:
         seg2 = _u16(data, base + 6)
         segs = seg2 // 2
@@ -149,8 +156,9 @@ def parse(data):
                     gid = _u16(data, addr)
                     if gid:
                         gid = (gid + delta) & 0xFFFF
-                if gid and gid in hashes:
-                    out[c] = hashes[gid]
+                if gid:
+                    pairs.append((c, gid))
+                    used.add(gid)
     else:
         groups = _u32(data, base + 12)
         for k in range(groups):
@@ -158,8 +166,25 @@ def parse(data):
             start, end, gid0 = _u32(data, o), _u32(data, o + 4), _u32(data, o + 8)
             for c in range(start, end + 1):
                 gid = gid0 + (c - start)
-                if gid in hashes:
-                    out[c] = hashes[gid]
+                pairs.append((c, gid))
+                used.add(gid)
+
+    hashes = {}
+    for gid in used:
+        if gid >= num_glyphs:
+            continue
+        h = _glyph_hash(data, tables["glyf"], tables["loca"], gid, long_loca)
+        if h:
+            hashes[gid] = h
+
+    out = {}
+    for c, gid in pairs:
+        if gid and gid in hashes:
+            out[c] = hashes[gid]
+
+    if len(_PARSE_CACHE) >= _PARSE_CACHE_MAX:
+        _PARSE_CACHE.clear()
+    _PARSE_CACHE[key] = out
     return out
 
 

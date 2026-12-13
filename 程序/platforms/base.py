@@ -6,6 +6,8 @@ driver.py 只依赖这里的接口，具体平台差异（选择器 / 页面 JS 
 """
 import re
 
+_INJECT_TEXT_CACHE = {}   # inject 文件 mtime 缓存（P2-9）
+
 
 class Adapter:
     # --- 基础信息 ---------------------------------------------------------
@@ -114,7 +116,18 @@ class Adapter:
             return "1"
         p = os.path.join(here, cls.inject_file)
         try:
+            st0 = os.stat(p)
+            key = (p, st0.st_mtime_ns, st0.st_size)
+        except OSError:
+            return "1"
+        # attach/切标签都会调这里：按 mtime 缓存，别每次重读磁盘（P2-9）
+        hit = _INJECT_TEXT_CACHE.get(cls.inject_file)
+        if hit and hit[0] == key:
+            return hit[1]
+        try:
             with open(p, "r", encoding="utf-8") as f:
-                return f.read()
+                s = f.read()
         except Exception:
             return "1"
+        _INJECT_TEXT_CACHE[cls.inject_file] = (key, s)
+        return s

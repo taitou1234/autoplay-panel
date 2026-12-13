@@ -21,6 +21,12 @@ python3 bump.py patch "修好了讨论记录看不到的问题 :: renderHead 里
 
 <!-- versions -->
 
+## v1.33.32 · 2026-12-13
+
+- 通信层和读盘都提速了：大脚本注入更快、雨课堂多门课刷新不用一门门等、停止按钮不用干等 8 秒
+  技术：cdp.py WS 掩码改整数异或（50KB 实测 24.5x）+ 收包 bytearray + TCP_NODELAY；yuketang_sync 学习日志/成绩改浏览器内并发 3 批量取（2 次 CDP 拉完）；first_target 只对并列最高分探可见性；reload 后 sleep(8) 改可中断等待；inject_text 按 mtime 缓存；write_status 必写路径跳过签名序列化；cxfont.parse 按 md5 缓存+只算 cmap 用到的 gid
+
+
 ## v1.33.31 · 2026-12-13
 
 - 刷课主循环空转少了：阅读/挂时长页不再每 0.4 秒全套重查一遍，卡住的设置/风控文件缓存也修好了

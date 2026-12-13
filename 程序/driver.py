@@ -660,23 +660,32 @@ def write_status(extra=None, force=False):
     }
     if extra:
         st.update(extra)
-    _sig_obj = dict(st)
-    for _k in ("ts", "ts_str", "loop"):
-        _sig_obj.pop(_k, None)
-    if isinstance(_sig_obj.get("session"), dict):
-        _sess = dict(_sig_obj["session"])
-        _sess.pop("elapsed_sec", None)
-        _sig_obj["session"] = _sess
-    _sig = json.dumps(_sig_obj, ensure_ascii=False, sort_keys=True, default=str)
-    if (not force) and (not extra) and st.get("running", True) and os.path.isfile(STATUS_PATH):
-        if _LOOP.get("_status_sig") == _sig and (now - (_LOOP.get("_status_write_ts") or 0.0) < STATUS_HEARTBEAT_SEC):
+    # 签名只在「可能跳过写盘」或「还没存过签名」时才算。
+    # force / extra / 超过心跳期且已有签名 → 必写路径，跳过这遍 json.dumps（P2-9）。
+    _skipable = (
+        (not force) and (not extra) and st.get("running", True)
+        and os.path.isfile(STATUS_PATH)
+        and (now - (_LOOP.get("_status_write_ts") or 0.0) < STATUS_HEARTBEAT_SEC)
+    )
+    _sig = None
+    if _skipable or _LOOP.get("_status_sig") is None:
+        _sig_obj = dict(st)
+        for _k in ("ts", "ts_str", "loop"):
+            _sig_obj.pop(_k, None)
+        if isinstance(_sig_obj.get("session"), dict):
+            _sess = dict(_sig_obj["session"])
+            _sess.pop("elapsed_sec", None)
+            _sig_obj["session"] = _sess
+        _sig = json.dumps(_sig_obj, ensure_ascii=False, sort_keys=True, default=str)
+        if _skipable and _LOOP.get("_status_sig") == _sig:
             return False
     try:
         tmp = STATUS_PATH + ".%d.tmp" % os.getpid()
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(st, f, ensure_ascii=False)
         sysplat.replace_retry(tmp, STATUS_PATH)
-        _LOOP["_status_sig"] = _sig
+        if _sig is not None:
+            _LOOP["_status_sig"] = _sig
         _LOOP["_status_write_ts"] = now
         return True
     except Exception:
@@ -720,6 +729,41 @@ def read_control():
     except Exception:
         pass
     return None
+
+
+def _wait_reload_or_cmd(cdp, max_sec=8.0):
+    """reload / navigate 之后的等待：能被停止指令打断，页面就绪就提前继续。
+
+    以前是整段 `time.sleep(8)`，用户点停止也要干等满 8 秒（P2-8）。
+    只 peek 不消费 control.json —— 指令留给主循环去执行。
+    """
+    t0 = time.time()
+    while time.time() - t0 < float(max_sec):
+        if _STOP_REQ.get("v"):
+            return False
+        d = _read_control_raw()
+        if isinstance(d, dict):
+            try:
+                if float(d.get("ts", 0) or 0) > _CTL["seen"] and (d.get("cmd") or "").strip():
+                    return False
+            except Exception:
+                pass
+        if time.time() - t0 >= 2.0:
+            try:
+                r = cdp.call("Runtime.evaluate", {
+                    "expression": (
+                        "document.readyState==='complete'&&"
+                        "!!(document.querySelector('video,audio')||"
+                        "document.querySelector('.activity__wrap,.studentCard,"
+                        "[class*=\"activity-item\"],.pptThumbsSwiper,#catalog'))"
+                    ),
+                    "returnByValue": True}, timeout=6)
+                if ((r or {}).get("result") or {}).get("value"):
+                    return True
+            except Exception:
+                pass
+        time.sleep(0.8)
+    return True
 
 
 def prime_control():
@@ -1949,9 +1993,18 @@ def first_target():
             s += 3
             why += "·上次刷它"
         # 第一关键字是“是不是真课页”，第二才是加分。门户页分数再高也不接。
-        scored.append((1 if brush else 0, s, tab_visible(t), why, k, t))
-    # 档位降序、分数降序、可见性降序；同分保持列表原顺序（stable sort）
-    scored.sort(key=lambda x: (-x[0], -x[1], -x[2]))
+        # 可见性探针（tab_visible 每次新建 WebSocket）先不算——只对并列最高分决胜（P2-8）
+        scored.append([1 if brush else 0, s, 0, why, k, t])
+    # 档位降序、分数降序；同分保持列表原顺序（stable sort）
+    scored.sort(key=lambda x: (-x[0], -x[1]))
+    # 只有最高分并列时才逐个 tab_visible 决胜：多开标签时逐个建 WS 要多花数百毫秒
+    if len(scored) > 1 and scored[0][:2] == scored[1][:2]:
+        n_tie = 1
+        while n_tie < len(scored) and scored[n_tie][:2] == scored[0][:2]:
+            n_tie += 1
+        for x in scored[:n_tie]:
+            x[2] = tab_visible(x[5])
+        scored[:n_tie] = sorted(scored[:n_tie], key=lambda x: -x[2])
     parts = []
     for _b, s, _vis, why, k, t in scored:
         nm = getattr(get_by_key(k), "name", k)
@@ -2644,7 +2697,7 @@ def _run_driver_loop(target, panel_guard):
                     except Exception as e:
                         log("[恢复] 重载失败:", e)
                     write_status()
-                    time.sleep(8)      # 给页面把字目录和播放器重新拉回来
+                    _wait_reload_or_cmd(cdp, 8.0)   # 可被打断，页面就绪提前走
                     continue
                 # 重载几次依旧坏 → 停手，别再空转
                 _shot = grab_shot(cdp, "alert")
@@ -2691,7 +2744,7 @@ def _run_driver_loop(target, panel_guard):
                     except Exception as e:
                         log("[恢复] 回课程入口失败:", e)
                     write_status()
-                    time.sleep(8)
+                    _wait_reload_or_cmd(cdp, 8.0)
                     continue
                 if _gn > RELOAD_MAX and not _LOOP.get("alert"):
                     _LOOP["alert"] = {
@@ -3236,7 +3289,7 @@ def _run_driver_loop(target, panel_guard):
                                 except Exception as _e:
                                     log("[卡住] 重载失败:", _e)
                                 write_status()
-                                time.sleep(8)
+                                _wait_reload_or_cmd(cdp, 8.0)
                                 last_video_click_ts = time.time()
                                 continue
                             if not _LOOP.get("_spin_alerted"):
@@ -3606,7 +3659,7 @@ def _run_driver_loop(target, panel_guard):
                             except Exception as _e:
                                 log("[异常] 重载失败:", _e)
                             write_status()
-                            time.sleep(8)
+                            _wait_reload_or_cmd(cdp, 8.0)
                             continue
                         _LOOP["_novid_reloads"] = 0
                         _CTL["paused"] = True
