@@ -81,6 +81,14 @@ try:
       window.fetch = function(u,o){
         u = String(u);
         window.__calls.push({u:u, body:(o&&o.body)?String(o.body):''});
+        if(u.indexOf('/discuss/progress')===0){
+          /* 进度接口也要 stub：不拦的话会读到本机 discuss_progress.json 里的真实课程，
+             列表就多出一行，「12 门」的断言跟着挂（测试隔离问题，不是页面 bug）。 */
+          return J({ok:true, progress:{total:{},courses:[],scanned_at:''}});
+        }
+        if(u.indexOf('/discuss/state')===0){
+          return J({ok:true, phase:'idle', progress:{total:{},courses:[]}});
+        }
         if(u.indexOf('/discuss/runs')===0){
           var m = u.match(/course_id=(\\d+)/), cid = m?m[1]:'';
           var rs = window.__RUNS.filter(function(r){return !cid || r.course_id===cid;});

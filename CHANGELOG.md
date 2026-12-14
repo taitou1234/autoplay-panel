@@ -21,6 +21,12 @@ python3 bump.py patch "修好了讨论记录看不到的问题 :: renderHead 里
 
 <!-- versions -->
 
+## v1.33.33 · 2026-12-14
+
+- 修好 v1.33.31 留下的回归：优课/雨课堂的 vid_list 不再永远是空；全部作业过期时会明说「已过期」而不是继续当正常待办
+  技术：STATUS_JS 扫描范围收口成 _scan_context_ids（单页平台只扫顶层默认上下文，不再直接返回空；多 iframe 平台仍跳过文档/作业子帧）+ 4 项回归断言；write_tasks/save_memory 的签名改成写盘成功后才记（Windows 文件被占用写失败时同内容仍会重试，和 write_progress 一致）+ 写失败重试探针；hw_map 接受注入的 now，全部过期时取最近过期那条并置 overdue、总览显示「已过期」橙色；test_course_pick 补 /discuss/progress、/discuss/state 的 stub（不再读本机真实课程），test_academic 新增全过期用例
+
+
 ## v1.33.32 · 2026-12-13
 
 - 通信层和读盘都提速了：大脚本注入更快、雨课堂多门课刷新不用一门门等、停止按钮不用干等 8 秒

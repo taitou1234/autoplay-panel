@@ -93,7 +93,8 @@
       groups[k].forEach(c=>{
         const g = c.grade || {}, d = c.deadline || {}, iss = c.issues || [];
         const gt = g.value != null ? (g.value + ' 分') : (g.state === 'unsupported' ? '平台没接成绩页' : '没成绩');
-        const dt = d.value ? String(d.value).replace('T',' ') : '没截止时间';
+        const dt = d.value ? (String(d.value).replace('T',' ') + (d.overdue ? ' · 已过期' : ''))
+          : '没截止时间';
         const cls = (g.value == null && !d.value) ? 'miss'
           : iss.some(i=>i.level==='err') ? 'bad' : (iss.length ? 'warn' : '');
         const tag = g.state === 'stale' ? '<i class="hw-tag warn">数据旧</i>'
@@ -125,7 +126,7 @@
     const kv = (k, v, cls) => '<div class="ac-kv"><span class="k">' + esc(k)
       + '</span><span class="v ' + (cls||'') + '">' + v + '</span></div>';
     const gcls = g.value != null ? (g.state === 'stale' ? 'warn' : 'ok') : 'warn';
-    const dcls = d.value ? (d.src === 'mail' ? 'warn' : 'ok') : 'warn';
+    const dcls = d.value ? (d.overdue ? 'warn' : (d.src === 'mail' ? 'warn' : 'ok')) : 'warn';
     let h = '<div class="hw-dt-hd"><b>' + esc(c.name) + '</b><span>'
       + esc(c.platform_name) + ' · ' + esc(c.platform_src || '')
       + (c.course_id ? ' · 课程号 ' + esc(c.course_id) : ' · 只有邮件记录') + '</span></div>';

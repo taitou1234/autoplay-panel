@@ -140,6 +140,30 @@ def main():
     p3 = os.stat(driver.PERSIST_PATH).st_mtime_ns
     check("进度文件换小节会重写", p3 != p2, "%s/%s" % (p3, p2))
 
+    # ---- 6.2) 写盘失败时不能记签名：否则同内容永远不再重试 ----
+    # 现场：Windows 杀软/索引短暂占用目标文件 → replace 失败 → 进度停在旧内容。
+    _real_replace = driver.sysplat.replace_retry
+    def _boom(src, dst):
+        raise OSError("目标文件被占用(测试模拟)")
+    driver.sysplat.replace_retry = _boom
+    try:
+        mem3 = json.loads(json.dumps(mem))
+        mem3["sections"][1]["done"] = not mem3["sections"][1]["done"]
+        driver.write_tasks(mem3, {}, "123456", "学习通")      # 这次写盘会失败
+        driver.save_memory("123456", "#/123456/3", "1.3 小节名称测试", mem3, {})
+    finally:
+        driver.sysplat.replace_retry = _real_replace
+    t_fail = os.stat(driver.TASKS_PATH).st_mtime_ns
+    time.sleep(0.02)
+    driver.write_tasks(mem3, {}, "123456", "学习通")          # 同样的内容，必须再写一次
+    t_retry = os.stat(driver.TASKS_PATH).st_mtime_ns
+    check("任务表写盘失败后同内容仍会重试", t_retry != t_fail, "%s/%s" % (t_retry, t_fail))
+    p_fail = os.stat(driver.PERSIST_PATH).st_mtime_ns
+    time.sleep(0.02)
+    driver.save_memory("123456", "#/123456/3", "1.3 小节名称测试", mem3, {})
+    p_retry = os.stat(driver.PERSIST_PATH).st_mtime_ns
+    check("进度文件写盘失败后同内容仍会重试", p_retry != p_fail, "%s/%s" % (p_retry, p_fail))
+
     # ---- 6.5) 开场自动续接：只做一次、看页面目录、你一动就收手 ----
     class ResumeCDP(object):
         def __init__(self, act_age=1e9, coord=None):
@@ -668,6 +692,29 @@ def main():
     expr = driver_advance.next_expr("return 1;", adv_loop)
     check("driver_advance 跳过名单与 next_expr 正常",
           names == ["3.2 坏节"] and "__cxSkipNames" in expr and "3.2 坏节" in expr, expr)
+
+    # ---- 11) STATUS_JS 扫描范围（单页平台必须扫默认上下文，不能返回空）----
+    # v1.33.31 的回归：单页平台直接跳过 contexts 遍历，_cands 永远为空，
+    # vid_list 拿不到多任务点快照，推进判定退回只看 ended。
+    ctxs = {
+        1: {"auxData": {"isDefault": True, "frameId": "MAIN", "type": "default"}},
+        2: {"auxData": {"isDefault": False, "frameId": "F-VIDEO", "type": "default"}},
+    }
+    check("单页平台只扫顶层默认上下文",
+          driver._scan_context_ids(ctxs, [], False) == [1],
+          driver._scan_context_ids(ctxs, [], False))
+    check("单页平台没有默认上下文时返回空(交给顶层兜底)",
+          driver._scan_context_ids({2: ctxs[2]}, [], False) == [])
+    ids = driver._scan_context_ids(ctxs, [("MAIN", "https://mooc1.chaoxing.com/course"),
+                                          ("F-VIDEO", "https://mooc1.chaoxing.com/ananas/modules/video/index.html")],
+                                   True)
+    check("多 iframe 平台跳过文档帧、保留媒体帧", ids == [1, 2], ids)
+    ids2 = driver._scan_context_ids(
+        {1: {"auxData": {"frameId": "MAIN"}},
+         3: {"auxData": {"frameId": "F-DOC"}}},
+        [("MAIN", "https://mooc1.chaoxing.com/course"),
+         ("F-DOC", "https://mooc1.chaoxing.com/ananas/modules/pdf/index.html")], True)
+    check("多 iframe 平台跳开 pdf/doc 子帧", ids2 == [1], ids2)
 
     import shutil
     shutil.rmtree(tmp, ignore_errors=True)

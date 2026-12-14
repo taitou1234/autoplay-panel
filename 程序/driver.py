@@ -163,6 +163,35 @@ def _video_score(v):
     return driver_frames.video_score(v)
 
 
+def _scan_context_ids(contexts, frames, needs_iframe):
+    """本轮 STATUS_JS 要扫哪些 context。
+
+    - 单页平台（优课/雨课堂，needs_iframe=False）：媒体只在顶层默认上下文里，
+      只扫那一个。原来把 contexts 全扫一遍、没命中还要在下面再测一次顶层，
+      两次求值说的是同一份 DOM（2026-12-13 效率审查 P0-3）。
+      **不能直接返回空**：空列表会让 _cands 永远为空、vid_list 拿不到多任务点
+      快照，推进判定退回只看 ended（v1.33.31 的回归，v1.33.33 修）。
+    - 多 iframe 平台（超星）：文档/作业子帧不可能有 video，跳过它们，
+      媒体帧和未归类帧照扫，保证多任务点按住不漏。
+    - 找不到默认上下文时返回 []，调用方会退回「不带 contextId 再测一次顶层」。
+    """
+    cs = contexts or {}
+    if not needs_iframe:
+        for cid, ctx in cs.items():
+            if ((ctx or {}).get("auxData") or {}).get("isDefault"):
+                return [cid]
+        return []
+    fr = dict(frames or ())
+    out = []
+    for cid, ctx in cs.items():
+        fid = ((ctx or {}).get("auxData") or {}).get("frameId")
+        u = fr.get(fid, "") if fid is not None else ""
+        if u and (DOC_FRAME_RE.search(u) or WORK_FRAME_RE.search(u)):
+            continue
+        out.append(cid)
+    return out
+
+
 def _frs_walk(cdp):
     """转发到 driver_frames.frs_walk。"""
     return driver_frames.frs_walk(cdp, world_cache=_WORLD_CACHE)
@@ -1319,7 +1348,8 @@ def write_tasks(mem, failures, sig=None, platform=None):
                 tuple(sorted(names.items())))
         if _LOOP.get("_tasks_sig") == _key and os.path.isfile(TASKS_PATH):
             return
-        _LOOP["_tasks_sig"] = _key
+        # 签名在写盘成功之后才记（和 write_progress 一致）：提前记的话，Windows 上
+        # 杀软/索引短暂占用导致 replace 失败时，同内容会一直被跳过，任务表永远停在旧版本。
         ckey = str(sig or "") or "default"
         cgroup = {
             "key": ckey,
@@ -1437,6 +1467,7 @@ def write_tasks(mem, failures, sig=None, platform=None):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
         sysplat.replace_retry(tmp, TASKS_PATH)
+        _LOOP["_tasks_sig"] = _key
         _LOOP["tasks"] = flat
         _LOOP["task_groups"] = groups
     except Exception:
@@ -1456,7 +1487,6 @@ def save_memory(sig, href, section, mem, failures):
                 tuple(s.get("n", "") for s in _secs))
         if _LOOP.get("_mem_sig") == _sig and os.path.isfile(PERSIST_PATH):
             return
-        _LOOP["_mem_sig"] = _sig
         data = {}
         try:
             with open(PERSIST_PATH, "r", encoding="utf-8") as f:
@@ -1483,6 +1513,9 @@ def save_memory(sig, href, section, mem, failures):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
         sysplat.replace_retry(tmp, PERSIST_PATH)
+        # 写成功才记签名：写失败（Windows 文件被占用等）时下一轮还要重试，
+        # 提前记会让「已完成的小节」永远落不了盘。
+        _LOOP["_mem_sig"] = _sig
     except Exception:
         pass
 
@@ -2840,21 +2873,13 @@ def _run_driver_loop(target, panel_guard):
             # 「未结束 > 当前显示 > 有总时长 > 有进度 > 时长更长」挑一个。
             _cands = []
             _stale_n = 0
-            # P0-3：单页平台（优课/雨课堂，needs_iframe=False）媒体只在顶层文档
-            # （vid_ctx 也强制为 None）。扫 contexts 纯浪费——所有 context 共享同一
-            # 份 DOM，扫完没有还要在下面再测一遍顶层。直接跳到顶层探测。
-            # 多 iframe 平台（超星）：文档/作业子帧里不可能有 video，跳过；
-            # 媒体帧和未归类帧照扫，保证 MULTI_MEDIA_HOLD 不漏按。
-            _scan_cids = ()
-            if not (ADP and not ADP.needs_iframe):
-                _fr_map = dict(_frs or ())
-                _scan_cids = []
-                for cid in list(contexts.keys()):
-                    _fid = (contexts.get(cid) or {}).get("auxData", {}).get("frameId")
-                    _u2 = _fr_map.get(_fid, "") if _fid is not None else ""
-                    if _u2 and (DOC_FRAME_RE.search(_u2) or WORK_FRAME_RE.search(_u2)):
-                        continue
-                    _scan_cids.append(cid)
+            # 扫描范围收口在 _scan_context_ids：
+            #   单页平台（优课/雨课堂）只扫顶层默认上下文，其它 context 共享同一份
+            #   DOM，扫了也是重复求值；
+            #   多 iframe 平台（超星）跳过文档/作业子帧，媒体帧与未归类帧照扫，
+            #   保证 MULTI_MEDIA_HOLD 不漏按。
+            _scan_cids = _scan_context_ids(
+                contexts, _frs, True if ADP is None else bool(ADP.needs_iframe))
             for cid in _scan_cids:
                 try:
                     r = cdp.call("Runtime.evaluate", {"expression": STATUS_JS, "contextId": cid,

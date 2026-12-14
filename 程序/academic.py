@@ -147,11 +147,15 @@ def grade_map(snapshot):
     return out
 
 
-def hw_map(hw):
-    """course_id -> {最近未过期的截止项, 全部条数, 抓取时间}"""
+def hw_map(hw, now=None):
+    """course_id -> {最近未过期的截止项, 全部条数, 抓取时间}
+
+    now 可注入：build(now=...) 用它算「今天」，不然传入的历史时刻和这里读的
+    系统时钟会对不上（离线回归里表现为一到日期就红）。
+    """
     out = {}
     items = (hw or {}).get("items") or {}
-    today = time.strftime("%Y-%m-%d")
+    today = time.strftime("%Y-%m-%d", time.localtime(now if now is not None else time.time()))
     for it in items.values():
         cid = str(it.get("course_id") or "").strip()
         if not cid:
@@ -161,8 +165,12 @@ def hw_map(hw):
     for cid, e in out.items():
         due = [x for x in e["items"] if x.get("due")]
         future = [x for x in due if str(x.get("due"))[:10] >= today]
-        pick = sorted(future or due, key=lambda x: str(x.get("due")))[:1]
+        # 全都过期时取「最近过的那条」（sorted 末尾），不是最早那条：
+        # 过期一个月和过期三天的作业，显然后者对用户更有用。
+        pick = sorted(future or due, key=lambda x: str(x.get("due")))[:1] if future \
+            else sorted(due, key=lambda x: str(x.get("due")))[-1:]
         e["next"] = pick[0] if pick else {}
+        e["overdue"] = bool(pick) and not future
         e["count"] = len(due)
         e["no_due"] = len(e["items"]) - len(due)
         e["at"] = e["at"] or (pick[0].get("fetched_at") if pick else "")
@@ -196,7 +204,7 @@ def build(tasks=None, grades_snapshot=None, hw=None, mail_fields=None,
     bcourses = list(platform_courses or [])
     cs = courses_from_tasks(tasks)
     gmap = grade_map(grades_snapshot)
-    hmap = hw_map(hw)
+    hmap = hw_map(hw, now=now)
     mails = list(mail_fields or [])
     pending = list(mail_pending or [])
     berrs = list(browser_errors or [])
@@ -335,6 +343,15 @@ def build(tasks=None, grades_snapshot=None, hw=None, mail_fields=None,
                               count=he.get("count") or 0, precision="minute")
             sources.append({"src": src, "name": SRC_NAME[src],
                             "at": he.get("at") or "", "verified": src == "hw"})
+            # 所有作业都过期了：仍然报最近那条，但必须说清楚是过期，别再让人当成
+            # 「还来得及」。以前这里状态一律 ok，列表是绿的、文案写「最近一个待办」。
+            if he.get("overdue"):
+                deadline["overdue"] = True
+                deadline["msg"] = "最近一条已过期：%s（%s）" % (
+                    nxt.get("name") or "作业", str(nxt.get("due")).replace("T", " "))
+                issues.append(_issue("warn", "hw_overdue",
+                                     "%s 的作业都已经过了截止时间" % c["name"],
+                                     "到「作业」板块确认是否还能补交；不能就手动标记完成"))
             if he.get("no_due"):
                 deadline["no_due"] = he["no_due"]
                 issues.append(_issue("warn", "hw_no_due",

@@ -85,6 +85,16 @@ class TestPriority(unittest.TestCase):
         # h1(12-05 auto) 与 h2(11-01 manual) 都在，取最近一条（已过期的 manual 排后）
         self.assertEqual(d["value"], "2026-12-05T12:00")
 
+    def test_all_overdue_reports_latest_and_flags(self):
+        """全都过期时：报「最近过的那条」并明确标过期，不能当成还来得及。"""
+        later = time.mktime(time.strptime("2027-01-10 12:00:00", "%Y-%m-%d %H:%M:%S"))
+        r = base(now=later)
+        c = course(r, "826159103")
+        d = c["deadline"]
+        self.assertTrue(d.get("overdue"), d)
+        self.assertEqual(d["value"], "2026-12-05T12:00", "应取最近过期的一条，不是最早那条")
+        self.assertTrue(any(i["code"] == "hw_overdue" for i in c["issues"]), c["issues"])
+
     def test_override_beats_everything(self):
         r = base(overrides={"826159103:grade": "99", "826159103:due": "2026-12-31T20:00"})
         c = course(r, "826159103")
