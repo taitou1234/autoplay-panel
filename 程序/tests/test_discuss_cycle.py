@@ -523,6 +523,47 @@ def main():
         except Exception:
             pass
 
+    # ---- 10. 返回契约：点了发表但被拦下时 ok=True / submit_ok=False ----
+    # 这是刻意保留的语义（批量/循环靠 stage+submit_ok 止损，改了会让它们走成"环境故障"）。
+    # 新调用方只看 ok 就会把"没发出去"记成成功，所以在这里锁死。
+    _conf = dict(discuss.load_conf())
+    _conf.update({"auto_submit": True, "min_answer": 5, "dup_window": 7200})
+    _stub = {
+        "cdp_port": lambda: 9222,
+        "uooc_check": lambda port: None,
+        "uooc_topic": lambda port: {"title": "测试话题标题够长", "body": "正文也够长了吧"},
+        "wait_cooldown": lambda port, conf: 0,
+        "rate_gate": lambda conf: 0,
+        "check_stop": lambda: None,
+        "ds_ask": lambda port, prompt, conf, **kw: "这是一个足够长的回答内容，用来过最短字数限制。",
+        "uooc_fill": lambda port, ans: {"method": "test", "back_len": len(ans), "ok": True},
+        "uooc_submit": lambda port: {"text": "发表", "ok": True},
+        "_composer_len": lambda port: 12,           # 输入框没清空 = 被页面拦下
+        "uooc_notice": lambda port: "内容包含敏感词",
+        "history_add": lambda *a, **k: None,
+        "write_step": lambda *a, **k: None,
+        "write_state": lambda **k: None,
+        "run_log": lambda **k: None,
+        "begin_run": lambda: None,
+        "dup_check": lambda q, w=None: None,
+    }
+    _saved = {k: getattr(discuss, k, None) for k in _stub}
+    for k, v in _stub.items():
+        setattr(discuss, k, v)
+    try:
+        _r = discuss.run_once(_conf, submit=True, dry=False, force=True, manage_driver=False)
+    finally:
+        for k, v in _saved.items():
+            setattr(discuss, k, v)
+    ck("提交被拦时 ok=True 但 submit_ok=False（只看 ok 会误判）",
+       _r.get("ok") is True and _r.get("stage") == "submitted"
+       and _r.get("submit_ok") is False,
+       (_r.get("ok"), _r.get("stage"), _r.get("submit_ok")))
+    ck("提交被拦时 reason 带输入框残留字数与页面提示",
+       "还剩 12 字" in (_r.get("submit_reason") or "")
+       and "敏感词" in (_r.get("page_notice") or ""),
+       _r.get("submit_reason"))
+
     print("\n".join(LINES))
     print("\n结果：%s（%d 项）" % ("全部通过" if FAILS[0] == 0 else
                                 "有 %d 项失败" % FAILS[0], len(LINES)))

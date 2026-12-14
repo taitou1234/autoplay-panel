@@ -58,7 +58,23 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # 进了多线程版面板后，看护线程和请求线程都会动这个队列，加把锁。
 DRIVER_POPEN = []
 _DRIVER_LOCK = threading.Lock()
+_LEASE_BEATS = {}
 _NOTIFY_LOCK = threading.Lock()     # notify.json 的保存与“测试成功记时间戳”可能在两个请求线程同时写
+
+
+def _lease_beat_start(owner, alive_fn=None):
+    """给异步 worker 的租约加心跳（同步路径用 LEASE.hold 自带的那份）。"""
+    _lease_beat_stop(owner)
+    _LEASE_BEATS[owner] = LEASE.start_heartbeat(owner, alive_fn=alive_fn)
+
+
+def _lease_beat_stop(owner):
+    f = _LEASE_BEATS.pop(owner, None)
+    if f:
+        try:
+            f()
+        except Exception:
+            pass
 
 
 def read(name, default=""):
@@ -1921,6 +1937,7 @@ def _discuss_worker(submit, dry, force=False, mode="once", courses=None,
         except Exception:
             pass
     finally:
+        _lease_beat_stop("discuss_run")
         LEASE.release("discuss_run")
         with _DISCUSS_LOCK:
             _DISCUSS["busy"] = False
@@ -1947,12 +1964,16 @@ def discuss_run(submit=False, dry=False, force=False, mode="once", courses=None,
         _DISCUSS["round"] += 1
         _DISCUSS["last"] = {}
         _DISCUSS["loop"] = bool(loop) if mode == "cycle" else False
-    threading.Thread(target=_discuss_worker,
-                     args=(bool(submit), bool(dry), bool(force), mode, courses,
-                           order, direction, reuse_sec, bool(loop), targets,
-                           str(course_id or ""), str(global_hint or ""),
-                           bool(ignore_dup)),
-                     daemon=True).start()
+    _th = threading.Thread(target=_discuss_worker,
+                           args=(bool(submit), bool(dry), bool(force), mode, courses,
+                                 order, direction, reuse_sec, bool(loop), targets,
+                                 str(course_id or ""), str(global_hint or ""),
+                                 bool(ignore_dup)),
+                           daemon=True)
+    _th.start()
+    # 心跳带「线程还活着吗」：worker 死在没走 finally 的路径上时，
+    # 租约 120 秒内会被回收，看板不会永久卡在「浏览器被占用」。
+    _lease_beat_start("discuss_run", _th.is_alive)
     if mode == "cycle":
         return {"ok": True, "msg": "已开始（按进度顺序自动发表）"}
     if mode == "to_full":
@@ -1995,6 +2016,7 @@ def discuss_topics_response(course_id, board="com", max_pages=15):
         _DISCUSS["started"] = time.time()
         _DISCUSS["last"] = {"stage": "fetching", "msg": "拉取话题中"}
     import discuss_targeted
+    _lease_beat_start("discuss_topics")
     try:
         data = discuss_targeted.fetch_course_topics(str(course_id or ""),
                                                     board or "com", max_pages)
@@ -2002,6 +2024,7 @@ def discuss_topics_response(course_id, board="com", max_pages=15):
     except Exception as e:
         return 200, {"ok": False, "msg": str(e)[:200]}
     finally:
+        _lease_beat_stop("discuss_topics")
         LEASE.release("discuss_topics")
         with _DISCUSS_LOCK:
             _DISCUSS["busy"] = False

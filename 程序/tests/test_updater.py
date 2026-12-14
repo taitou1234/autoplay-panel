@@ -559,6 +559,40 @@ def main():
             os.environ["AUTOPLAY_TRASH_DIR"] = old_trash_env
         shutil.rmtree(tmp, ignore_errors=True)
 
+    # ---- 更新包 SHA256 校验（P1：镜像被投毒时唯一的拦网）----
+    import hashlib as _hashlib
+    h64 = "a" * 64
+    parsed = updater.parse_sha256sums(
+        "# 注释\n%s  pkg-v1.zip\n%s *mac.dmg\nbad line\n\n%s\n" % (h64, "b" * 64, "c" * 64))
+    check("SHA256SUMS 解析：普通/二进制模式/坏行", parsed == {
+        "pkg-v1.zip": h64, "mac.dmg": "b" * 64}, parsed)
+
+    real_bytes = b"hello-autoplay-package"
+    _hash_tmp = tempfile.mkdtemp(prefix="updhash-")
+    pkg = os.path.join(_hash_tmp, "pkg.zip")
+    with open(pkg, "wb") as f:
+        f.write(real_bytes)
+    good = _hashlib.sha256(real_bytes).hexdigest()
+    st, _m = updater.verify_file_sha256(pkg, {"pkg.zip": good}, "pkg.zip")
+    check("SHA256 一致 → ok", st == "ok", st)
+    st2, m2 = updater.verify_file_sha256(pkg, {"pkg.zip": "0" * 64}, "pkg.zip")
+    check("SHA256 不一致 → mismatch（拒绝升级）", st2 == "mismatch" and "期望" in m2, (st2, m2))
+    st3, _m3 = updater.verify_file_sha256(pkg, {"别的.zip": good}, "pkg.zip")
+    check("校验表里没这个文件 → absent（不阻断）", st3 == "absent", st3)
+
+    nm, u = updater._find_sums_asset([
+        {"name": "挂机助手-v1.zip", "browser_download_url": "https://x/a.zip"},
+        {"name": "SHA256SUMS.txt", "browser_download_url": "https://x/SHA256SUMS.txt"}])
+    check("从 release 资产里认出校验和文件", nm == "SHA256SUMS.txt" and u.endswith(".txt"), (nm, u))
+    check("没有校验和资产时返回空", updater._find_sums_asset(
+        [{"name": "a.zip", "browser_download_url": "u"}]) == ("", ""))
+
+    sums, note = updater.fetch_sha256sums(repo="no-such-user-xyz/no-such-repo-xyz",
+                                          tag="9.9.9", timeout=2)
+    check("取不到校验文件时降级为空表 + 说明（不抛、不阻断）",
+          sums == {} and "没取到" in note, note)
+    shutil.rmtree(_hash_tmp, ignore_errors=True)
+
     print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL
                          else "失败 %d 项: %s" % (len(FAIL), ", ".join(FAIL))))
     return 0 if not FAIL else 1

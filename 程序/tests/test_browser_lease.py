@@ -3,6 +3,7 @@
 """BrowserLease 统一浏览器租约锁与 serve.py 跨路由互斥单测（纯 mock，不碰真浏览器）。"""
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -155,10 +156,54 @@ def test_serve_cross_conflict():
        "成绩刷新" in (uo.get("note") or "") and (not uo.get("scanning")), uo)
 
 
+def test_stale_lease_reclaim():
+    """租约不能永久占着：持有者死了/卡死要能被回收，活着的长任务不能被抢。"""
+    # 1) 没心跳 + 超过 stale → 下一位可以拿到
+    lease = browser_lease.BrowserLease(heartbeat_sec=0.05, stale_sec=0.2)
+    lease.try_acquire("grades")
+    time.sleep(0.3)
+    got = False
+    try:
+        got = lease.try_acquire("hw")
+    except browser_lease.LeaseBusyError:
+        got = False
+    ck("持有者没心跳且超时 → 租约被回收，别人能拿到", got and lease.status()["holder"] == "hw",
+       lease.status())
+
+    # 2) 有心跳 → 超过 stale 也不抢（正常长任务：12 门课读成绩/连轮发表）
+    lease2 = browser_lease.BrowserLease(heartbeat_sec=0.05, stale_sec=0.2)
+    lease2.try_acquire("grades")
+    stop = lease2.start_heartbeat("grades")
+    try:
+        time.sleep(0.6)
+        blocked = False
+        try:
+            lease2.try_acquire("hw")
+        except browser_lease.LeaseBusyError:
+            blocked = True
+        ck("有心跳的长任务不会被误抢", blocked and lease2.status()["holder"] == "grades",
+           lease2.status())
+    finally:
+        stop()
+        lease2.release("grades")
+
+    # 3) 持有线程已死（alive_fn=False）→ 心跳线程自己把租约释放掉
+    lease3 = browser_lease.BrowserLease(heartbeat_sec=0.05, stale_sec=60)
+    lease3.try_acquire("discuss_run")
+    stop3 = lease3.start_heartbeat("discuss_run", alive_fn=lambda: False)
+    try:
+        time.sleep(0.3)
+        ck("worker 线程已死 → 心跳线程自动释放租约（不用等 120 秒）",
+           not lease3.is_busy(), lease3.status())
+    finally:
+        stop3()
+
+
 def main():
     test_hold_pause_resume()
     test_cross_route_exclusivity()
     test_serve_cross_conflict()
+    test_stale_lease_reclaim()
     print("\n".join(LINES))
     print("TOTAL %d  FAIL %d" % (len(LINES), FAILS))
     return 1 if FAILS else 0

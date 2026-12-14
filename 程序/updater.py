@@ -10,6 +10,7 @@
   3. 30 分钟内存缓存，避免看板反复打开频繁请求外部接口；原地升级采用独立脚本，旧版移入回收站。
 """
 import json
+import hashlib
 import os
 import platform
 import re
@@ -296,6 +297,103 @@ def _http_get_json(url, timeout=8):
     with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
         raw = resp.read().decode("utf-8", "replace")
     return json.loads(raw or "{}")
+
+
+SUMS_ASSET_PREFIXES = ("sha256sums", "sha256-sums", "checksums", "checksum")
+
+
+def _find_sums_asset(assets):
+    """从 release 资产里找校验和文件，返回 (name, url)；没有就 ('', '')。"""
+    for a in (assets or []):
+        if not isinstance(a, dict):
+            continue
+        name = str(a.get("name") or "")
+        low = name.lower()
+        if any(low.startswith(p) for p in SUMS_ASSET_PREFIXES):
+            u = str(a.get("browser_download_url") or a.get("url") or "")
+            if u:
+                return name, u
+    return "", ""
+
+
+def parse_sha256sums(text):
+    """SHA256SUMS 文本 → {小写文件名: 小写 hash}。
+
+    兼容 `hash  name`、`hash *name`（sha256sum 二进制模式）、`hash name` 三种写法，
+    忽略注释/空行/非 64 位的行。
+    """
+    out = {}
+    for line in str(text or "").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        parts = s.split(None, 1)
+        if len(parts) < 2:
+            continue
+        h, name = parts[0].strip().lower(), parts[1].strip()
+        if len(h) != 64 or not re.fullmatch(r"[0-9a-f]{64}", h):
+            continue
+        if name.startswith("*"):
+            name = name[1:]
+        name = name.split("/")[-1].strip()
+        if name:
+            out[name.lower()] = h
+    return out
+
+
+def fetch_sha256sums(repo="", tag="", sums_url="", timeout=8):
+    """取发布页的 SHA256SUMS，返回 ({文件名: hash}, 说明)。
+
+    **一律走 GitHub 原始域名，不经加速镜像** —— 校验和本身要是也走第三方代理，
+    这道校验就形同虚设（代理把包和校验和一起换掉即可）。
+    找不到不算错误：返回空表 + 一句说明，升级继续但标注"未提供校验文件"。
+    """
+    cands = []
+    if sums_url:
+        cands.append(sums_url)
+    if repo:
+        tags = []
+        t = str(tag or "").strip()
+        if t:
+            tags.append(t if t.startswith(("v", "V")) else "v" + t)
+            if not t.startswith(("v", "V")):
+                tags.append(t)
+        for tg in tags:
+            for nm in ("SHA256SUMS", "SHA256SUMS.txt", "sha256sums.txt"):
+                cands.append("https://raw.githubusercontent.com/%s/%s/%s" % (repo, tg, nm))
+    last_err = ""
+    for u in cands:
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": "autoplay-panel/%s" % CURRENT_VERSION})
+            with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+            sums = parse_sha256sums(raw)
+            if sums:
+                return sums, "已取到校验文件（%d 个文件）" % len(sums)
+        except Exception as e:
+            last_err = str(e)[:120]
+    return {}, ("没取到校验文件" + ("（%s）" % last_err if last_err else ""))
+
+
+def verify_file_sha256(path, sums, asset_name):
+    """按 SHA256SUMS 校验下载包。返回 (状态, 说明)。
+
+    状态：ok=命中且一致 / mismatch=不一致（必须拒绝）/ absent=校验表里没有这个文件
+    """
+    try:
+        want = (sums or {}).get(os.path.basename(str(asset_name or "")).lower(), "")
+    except Exception:
+        want = ""
+    if not want:
+        return "absent", "校验表里没有 %s 的哈希" % (asset_name or os.path.basename(path))
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    got = h.hexdigest()
+    if got == want:
+        return "ok", "SHA256 一致"
+    return "mismatch", "期望 %s…，实际 %s…" % (want[:12], got[:12])
 
 
 def _strip_mirror(url, mirror=""):
@@ -667,6 +765,15 @@ _UPGRADE_STATE = {
 def _set_upgrade_state(**kw):
     with _UPGRADE_LOCK:
         _UPGRADE_STATE.update(kw)
+
+
+def _repo_of_conf():
+    """校验和文件要用的仓库名：配置里的 repo，没有就用默认仓库。"""
+    try:
+        r = str(load_conf().get("repo") or "").strip()
+    except Exception:
+        r = ""
+    return r or DEFAULT_REPO
 
 
 def detect_install_info(install_root=None):
@@ -1795,7 +1902,30 @@ def start_inplace_upgrade(download_url="", asset_name="", target_version="",
                         pass
             if last_dl_err is not None:
                 raise last_dl_err
-            _set_upgrade_state(phase="verifying", progress=75, msg="正在校验安装包完整性与内容…")
+
+            # 下载包哈希校验（走 GitHub 原始域名，不经加速镜像）。
+            # 没有校验文件不阻断升级，但要标出来，面板上能看到"未校验"。
+            hash_state, hash_msg = "absent", ""
+            try:
+                sums, sums_note = fetch_sha256sums(repo=_repo_of_conf(), tag=tver)
+                if sums:
+                    hash_state, hash_msg = verify_file_sha256(
+                        pkg_path, sums, aname or os.path.basename(pkg_path))
+                    if hash_state == "mismatch":
+                        raise ValueError(
+                            "安装包 SHA256 与发布页不一致（%s），可能被中间代理篡改，已停止升级"
+                            % hash_msg)
+                    _set_upgrade_state(msg="安装包 SHA256 校验通过")
+                else:
+                    hash_msg = sums_note
+            except ValueError:
+                raise
+            except Exception as e:
+                hash_state, hash_msg = "absent", str(e)[:120]
+
+            _set_upgrade_state(phase="verifying", progress=75,
+                               msg="正在校验安装包完整性与内容…",
+                               hash_state=hash_state, hash_msg=hash_msg)
 
             if is_dmg:
                 verify_dmg_package(pkg_path)
@@ -1830,7 +1960,8 @@ def start_inplace_upgrade(download_url="", asset_name="", target_version="",
             if on_before_exit:
                 time.sleep(0.35)
                 on_before_exit()
-            return {"ok": True, "script_path": script_path, "launch_cmd": launch_cmd}
+            return {"ok": True, "script_path": script_path, "launch_cmd": launch_cmd,
+                    "hash_state": hash_state, "hash_msg": hash_msg}
         except Exception as e:
             err = str(e)[:200]
             _set_upgrade_state(phase="error", msg="升级未执行：%s" % err, error=err)

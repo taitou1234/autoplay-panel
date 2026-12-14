@@ -21,6 +21,12 @@ python3 bump.py patch "修好了讨论记录看不到的问题 :: renderHead 里
 
 <!-- versions -->
 
+## v1.33.34 · 2026-12-14
+
+- 六项体检待办全清：抓成绩从每门课硬等 14 秒改成轮询到表出现、租约卡死 120 秒自动回收、更新包开始校验 SHA256
+  技术：grades 新增 _wait_rows 轮询（实测 0.7s 返回，read_until_changed 补 force_reload 防读到旧分）；browser_lease 加心跳线程与 120 秒回收、worker 存活回调，serve 的 discuss_run/discuss_topics 配对起停；grades/discuss 的用户数据改 tmp+replace 原子写；driver_risk 告警扫描先剔文档/作业帧再截断（帧树一轮只取一次）；updater 加 SHA256SUMS 校验（只走 raw 域名、mismatch 中止、缺文件不阻断）+ 结果写进升级状态；discuss.run_once 返回值约定写进 docstring 并加契约测试（提交被拦时 ok=True/submit_ok=False 是刻意语义，改动会破坏三条止损逻辑）
+
+
 ## v1.33.33 · 2026-12-14
 
 - 修好 v1.33.31 留下的回归：优课/雨课堂的 vid_list 不再永远是空；全部作业过期时会明说「已过期」而不是继续当正常待办

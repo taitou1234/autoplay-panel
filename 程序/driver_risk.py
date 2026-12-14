@@ -31,13 +31,35 @@ def run_alert_js(cdp, alert_js, ctx_id=None):
         return None
 
 
+def _alert_context_ids(contexts, frames, limit=8):
+    """告警文案要扫哪些执行上下文。
+
+    以前是 `list(contexts.keys())[:8]` 盲取：iframe 一多（超星一节课能挂
+    五六个文档/作业帧），真正出告警的那个上下文可能排在 8 名开外，等于没扫。
+    现在先按 frame URL 剔掉文档/作业子帧（平台不会把"学习状态异常"写在那儿），
+    再按 limit 截断。
+    """
+    fr = dict(frames or ())
+    ids = []
+    for cid, ctx in (contexts or {}).items():
+        fid = ((ctx or {}).get("auxData") or {}).get("frameId")
+        u = fr.get(fid, "") if fid is not None else ""
+        if u and (driver_frames.DOC_FRAME_RE.search(u)
+                  or driver_frames.WORK_FRAME_RE.search(u)):
+            continue
+        ids.append(cid)
+    return ids[:limit]
+
+
 def check_alert(cdp, alert_js, contexts=None, frames=None, all_frames_fn=None):
     """平台有没有把我们拦下来（超星 9010 验证页 / 学习状态异常）。"""
     if not alert_js or alert_js == "null":
         return None
 
     get_frames = all_frames_fn or driver_frames.all_frames
-    for _fid, _u in (frames if frames is not None else get_frames(cdp)):
+    # 帧树一轮只取一次：URL 判据和下面的上下文筛选共用，别为同一件事拉两遍
+    _frames = frames if frames is not None else get_frames(cdp)
+    for _fid, _u in _frames:
         if _u and FRAME_ALERT_RE.search(_u):
             return {
                 "kind": "verify",
@@ -52,7 +74,7 @@ def check_alert(cdp, alert_js, contexts=None, frames=None, all_frames_fn=None):
 
     _ALERT_SCAN["n"] = (_ALERT_SCAN.get("n") or 0) + 1
     if contexts and _ALERT_SCAN["n"] % 3 == 0:
-        for cid in list(contexts.keys())[:8]:
+        for cid in _alert_context_ids(contexts, _frames):
             v = run_alert_js(cdp, alert_js, cid)
             if v:
                 v.setdefault("frame", True)

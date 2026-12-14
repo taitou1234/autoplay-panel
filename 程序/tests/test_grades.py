@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -149,6 +150,53 @@ def main():
     ck("_recalc_plan 仍保持 0 权重课程不计分",
        p0_re["need_posts"] == 0 and p0_re["target_posts"] == 0 and p0_re["full"] is True,
        p0_re)
+
+    # ---- 7. 抓成绩不再硬睡 14 秒：轮询到表出来就走 ----
+    # 现场：navigate→sleep(6)→reload→sleep(8)，每门课 14 秒起；12 门课 3~9 分钟。
+    real_ev = discuss._ev
+    table = ["考核项 权重 任务数 完成数 平均分数 完成进度 加权得分",
+             "讨论 10 5 4 4.00 80% 0.40",
+             "当前得分 4.00"]
+    script = {"calls": [], "rows": [table[0], table]}   # 第 1 次只读到表头
+    def fake_ev(port, expr, timeout=20, wait=0.0):
+        script["calls"].append(expr)
+        if expr == grades.ROWS_JS:
+            got = script["rows"].pop(0) if script["rows"] else table
+            return json.dumps(got)
+        return ""
+    discuss._ev = fake_ev
+    try:
+        t0 = time.time()
+        rows = grades.read_rows(9222, "826159103")
+        cost = time.time() - t0
+        ck("read_rows 轮询到成绩表就返回（不再硬等 14 秒）", cost < 3.0, "%.1fs" % cost)
+        ck("read_rows 读到的是真成绩表", len(grades.parse(rows)["items"]) == 1, rows)
+        reloads = [c for c in script["calls"] if "reload" in str(c)]
+        ck("首轮就成功时不额外 reload", reloads == [], reloads)
+
+        # 首屏一直空 → 刷新一次再等，仍空则返回空列表（read_empty 交给上层）
+        script["rows"] = [[], []]
+        empty = []
+        def fake_empty(port, expr, timeout=20, wait=0.0):
+            if expr == grades.ROWS_JS:
+                return json.dumps([])
+            if "reload" in str(expr):
+                empty.append(1)
+            return ""
+        discuss._ev = fake_empty
+        rows = grades.read_rows(9222, "826159103")
+        ck("首屏空时会 reload 一次补抓", len(empty) == 1 and rows == [], (len(empty), rows))
+
+        # 发完帖回读分数：URL 不变，必须强制 reload 才拿得到新值
+        script["calls"] = []
+        script["rows"] = [table, table, table]
+        discuss._ev = fake_ev
+        grades.read_rows(9222, "826159103", force_reload=True)
+        ck("force_reload=True 即使在成绩页也刷新一次（否则回读永远是旧分）",
+           any("reload" in str(c) for c in script["calls"]),
+           [c[:22] for c in script["calls"]])
+    finally:
+        discuss._ev = real_ev
 
     print("\n".join(LINES))
     print("\n结果：%s" % ("全部通过（%d 项）" % len(LINES) if not FAILS[0]

@@ -716,6 +716,22 @@ def main():
          ("F-DOC", "https://mooc1.chaoxing.com/ananas/modules/pdf/index.html")], True)
     check("多 iframe 平台跳开 pdf/doc 子帧", ids2 == [1], ids2)
 
+    # ---- 12) 告警扫描范围：先剔文档/作业帧，再截断 ----
+    # 旧实现是 list(contexts)[:8] 盲取：文档帧够多时，真正挂告警的媒体帧被挤出去。
+    actx = {1: {"auxData": {"frameId": "MAIN"}}}
+    afr = [("MAIN", "https://mooc1.chaoxing.com/course/studentstudy")]
+    for i in range(2, 9):                                  # 2..8 全文档帧
+        actx[i] = {"auxData": {"frameId": "D%d" % i}}
+        afr.append(("D%d" % i, "https://mooc1.chaoxing.com/ananas/modules/pdf/index.html"))
+    actx[9] = {"auxData": {"frameId": "V9"}}
+    afr.append(("V9", "https://mooc1.chaoxing.com/ananas/modules/video/index.html"))
+    picked = driver_risk._alert_context_ids(actx, afr)
+    check("告警扫描跳过文档帧、不再被前 8 个挤掉媒体帧", picked == [1, 9], picked)
+    check("告警扫描上限仍生效",
+          len(driver_risk._alert_context_ids(
+              {i: {"auxData": {"frameId": "M%d" % i}} for i in range(20)},
+              [("M%d" % i, "https://x/y") for i in range(20)], limit=3)) == 3)
+
     import shutil
     shutil.rmtree(tmp, ignore_errors=True)
 

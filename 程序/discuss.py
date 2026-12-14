@@ -214,11 +214,19 @@ def load_conf():
 
 
 def save_conf(conf):
+    """原子写：偏好文件写成半截，读侧会静默回默认值（=用户的选择没了）。"""
+    tmp = CONF_PATH + ".%d.tmp" % os.getpid()
     try:
-        with open(CONF_PATH, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(conf, f, ensure_ascii=False, indent=2)
+        _replace_atomic(tmp, CONF_PATH)
         return True
     except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
         return False
 
 
@@ -1544,6 +1552,13 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
              pace=False, extra_hint: str = "", expected_course_id: str = ""):
     """跑一轮：查重 → 抓题 → 问 → 填 →（可选）提交。返回结果字典，不抛异常。
 
+    返回值约定（新调用方必读）：
+      ok        流程有没有走完。**不代表帖子发出去了** —— 点了发表但输入框没清空时
+                ok 仍为 True、submit_ok 为 False（见 1720 行附近说明）。
+      submit_ok True=确认发出；False=点了但被页面拦下；None=发了但读不回输入框。
+      stage     extract / ask / fill / submitted / dup / login / stopped …
+      只判"到底发没发出去"，用 `r.get("submit_ok") is not False`，别只看 ok。
+    
     manage_driver=False 用于批量模式（run_all）：外层整批只暂停/恢复一次，
     不然每轮都写 control.json，驱动会在轮与轮之间翻身把讨论页切走。
     reset_stop=False 用于批量模式：整批只在开头清一次停止标记，否则每发一条
@@ -1713,6 +1728,12 @@ def run_once(conf, submit=None, dry=False, verbose=True, force=False, manage_dri
                 nxt = now + natural_gap(conf)
                 _NEXT_POST_AT[0] = nxt
             history_add(fp_of(qtext), topic.get("title") or qtext[:40], True)
+        # ok=True ≠ 发出去了：ok 只代表"流程走完了"。点了发表但输入框没清空时
+        # ok 仍为 True、submit_ok 为 False —— 这是刻意保留的语义：
+        #   · discuss_cycle / run_all_to_full 用 stage+submit_ok 判"提交被拦"并止损，
+        #     改成 ok=False 会让它们走"环境故障"分支，失去连续 N 次止损的保护；
+        #   · discuss_targeted 的 status 也是 ok && !submit_failed 两个条件与。
+        # 新调用方要判"真的发出去了"，必须看 `submit_ok is not False`，别只看 ok。
         out.update(ok=True, stage="submitted", submit=s, submit_ok=sent,
                    submit_reason=submit_reason, page_notice=notice, msg=msg2)
         write_step("idle", "submitted", msg2, submit_ok=sent,

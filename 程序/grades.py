@@ -32,6 +32,10 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdp                                                      # noqa: E402
 import discuss                                                  # noqa: E402
+try:
+    import sysplat                                             # noqa: E402
+except Exception:                                               # 单文件拷出去跑也能用
+    sysplat = None
 
 # ---- 成绩缓存（2026-11-12）-------------------------------------------------
 # 以前看板点「只读成绩」读一遍、点「开始自动发表」再逐课读一遍，
@@ -256,9 +260,30 @@ def load_conf():
     return {"courses": {}, "default": dict(DEFAULT_CONF)}
 
 
+def _write_json_atomic(path, data, indent=2):
+    """先写同目录临时文件再原子替换。
+
+    以前直接 open(目标,"w")：写到一半断电/崩溃就留下半截 JSON，读回来
+    `except → 默认值`，用户手设的单条分值和历史成绩会静默变回「没配过」。
+    """
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=indent)
+        if sysplat is not None:
+            sysplat.replace_retry(tmp, path)
+        else:
+            os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+
+
 def save_conf(d):
-    with open(CONF_PATH, "w", encoding="utf-8") as f:
-        json.dump(d, f, ensure_ascii=False, indent=2)
+    _write_json_atomic(CONF_PATH, d, indent=2)
 
 
 def course_rule(conf, course_id):
@@ -280,8 +305,7 @@ def hist_read():
 
 def hist_write(d):
     try:
-        with open(HIST_PATH, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, indent=2)
+        _write_json_atomic(HIST_PATH, d, indent=2)
     except Exception:
         pass
 
@@ -452,33 +476,77 @@ def plan_discuss(course_id, item, conf, hist=None):
     }
 
 
-def read_rows(port, course_id):
-    discuss._ev(port, "location.href=%s" % json.dumps(RESULT_URL % course_id))
-    import time as _t
-    _t.sleep(6)
-    discuss._ev(port, "location.reload()")
-    _t.sleep(8)
-    raw = discuss._ev(port, ROWS_JS) or "[]"
+def _grade_rows_ready(rows):
+    """这一批 tr 文本里已经出现成绩表了吗（有考核项就算渲染完了）。
+
+    判据用 parse 出来的 items，而不是「有没有 tr」：优课页面导航壳子里也有表格，
+    只数行数会在成绩还没渲染时就说"好了"，读回一堆空行。
+    """
     try:
-        return json.loads(raw)
+        return bool(parse(rows)["items"])
     except Exception:
-        return []
+        return False
 
 
-def read_course(port, course_id):
+def _wait_rows(port, timeout=8.0, poll=0.35):
+    """导航/刷新后轮询，直到成绩表出现或超时。返回最后一次读到的行。
+
+    以前是 sleep(6) + reload + sleep(8) 硬等 14 秒（每门课，读空还要再来两轮）。
+    实测页面 1~2 秒就渲染完了，剩下 12 秒纯等。轮询后正常课 1~2 秒返回。
+    导航瞬间 evaluate 可能因为 context 被销毁而抛错，这里逐次吞掉重试。
+    """
+    deadline = time.time() + float(timeout)
+    rows = []
+    while True:
+        time.sleep(poll)
+        try:
+            raw = discuss._ev(port, ROWS_JS) or "[]"
+            got = json.loads(raw)
+            if isinstance(got, list) and got:
+                rows = got
+                if _grade_rows_ready(got):
+                    return got
+        except Exception:
+            pass
+        if time.time() >= deadline:
+            return rows
+
+
+def read_rows(port, course_id, force_reload=False):
+    """读一门课的成绩表行。
+
+    force_reload=True：已经在成绩页、要拿服务端最新算分时用（发完帖回读）。
+    以前每次无条件 reload；现在只在首屏没渲染或 force_reload 时才刷，
+    否则等同 URL 复用时读到的是旧 DOM，回读分数会一直是旧值。
+    """
+    discuss._ev(port, "location.href=%s" % json.dumps(RESULT_URL % course_id))
+    rows = _wait_rows(port, timeout=8.0)
+    if not force_reload and rows and _grade_rows_ready(rows):
+        return rows
+    # 首屏没渲染出来（Angular 偶发白页）或调用方要最新值：刷新一次再等
+    try:
+        discuss._ev(port, "location.reload()")
+    except Exception:
+        pass
+    rows = _wait_rows(port, timeout=8.0)
+    return rows
+
+
+def read_course(port, course_id, force_reload=False):
     # 成绩页是 Angular 异步渲染，没加载完时 tr 是空的 —— 空行 parse 出来
     # 会变成 total=0/items=[] 的假「0 分课」（2026-11-14 审计实测）。
     # 读到空就重试，最多 3 次；仍为空就打 read_empty 标记，
     # 上游 all_courses 不缓存它、grades_stat 不统计它。
-    import time as _t
     d = {"items": [], "total": 0, "by_name": {}}
     for _try in range(3):
-        rows = read_rows(port, course_id)
+        rows = read_rows(port, course_id, force_reload=force_reload)
         d = parse(rows)
         if d["items"]:
             break
         if _try < 2:
-            _t.sleep(5)
+            # read_rows 内部已经轮询过 8+8 秒，这里不再叠加 sleep(5)：
+            # 三轮空读本来就是"这课没成绩页"的信号，多等 5 秒只是拖时间。
+            pass
     d["course_id"] = str(course_id)
     d["read_empty"] = not d["items"]
     return d
@@ -494,7 +562,9 @@ def read_until_changed(port, course_id, want_done, tries=3, gap=20):
     import time as _t
     d = None
     for i in range(max(1, tries)):
-        d = read_course(port, course_id)
+        # 必须强制刷新：URL 不变时不会重新导航，读到的是旧 DOM（旧分数），
+        # 会让「发完等分数变」永远等不到。
+        d = read_course(port, course_id, force_reload=True)
         it = d["by_name"].get("讨论")
         got = None
         if it:
