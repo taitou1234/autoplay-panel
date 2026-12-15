@@ -16,12 +16,13 @@ headless Edge 打开 → 页面里直接跑 quiz_core.js → 抓题 / 解析答�
 用法：python3 tests/test_quiz.py
 """
 import http.server
-import json
 import os
 import re
 import socketserver
 import subprocess
 import sys
+import tempfile
+import shutil
 import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -346,7 +347,7 @@ def serve():
     return srv, port
 
 
-def main():
+def _run():
     core = open(os.path.join(ROOT, "quiz_core.js"), encoding="utf-8").read()
     with open(os.path.join(FIXTURE, "quiz-frame.html"), "w", encoding="utf-8") as f:
         f.write(FRAME)
@@ -378,6 +379,26 @@ def main():
         return 2
     print("\n结果：%s" % ("全部通过" if fails == 0 else "失败 %d 项" % fails))
     return 0 if fails == 0 else 1
+
+
+def main():
+    """fixture 拷到临时目录再跑：测试生成物不写回仓库里被 git 跟踪的文件。"""
+    global FIXTURE
+    if not os.path.isfile(EDGE):
+        print("SKIP: 没找到 Edge/Chrome，跳过")
+        return 0
+    orig = FIXTURE
+    td = tempfile.mkdtemp(prefix="fixture-")
+    try:
+        shutil.copytree(orig, td, dirs_exist_ok=True)
+    except Exception:
+        pass
+    FIXTURE = td
+    try:
+        return _run()
+    finally:
+        FIXTURE = orig
+        shutil.rmtree(td, ignore_errors=True)
 
 
 if __name__ == "__main__":

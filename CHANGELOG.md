@@ -21,6 +21,12 @@ python3 bump.py patch "修好了讨论记录看不到的问题 :: renderHead 里
 
 <!-- versions -->
 
+## v1.33.35 · 2026-12-15
+
+- 通知设置在面板里保存/测试成功不再死锁；跨站请求不能再触发推送或检查更新；发版门禁补齐到 25 个测试
+  技术：_NOTIFY_LOCK 改 RLock（_save_notify 与外层调用同一把锁，普通 Lock 嵌套会永久占锁）；/notify/test、/fit-window、/update/check、/cleanup/scan 补 _origin_ok 校验；write_control 加锁且临时文件名带 pid/tid（并发 600 次曾失败 6 次）；test_serve 补 POST /notify、/notify/test 成功路径、跨站 403、并发写 control 的回归；test_chaoxing/test_discuss/test_quiz 生成物改写临时目录并在无 Edge/Chrome 时优雅跳过；CORE_TESTS 从 12 个补到 25 个；test_grades 等待常量可注入（17.8s→3.7s）；清掉 pyflakes 全部警告；成绩刷新文案 15 秒→1~2 秒
+
+
 ## v1.33.34 · 2026-12-14
 
 - 六项体检待办全清：抓成绩从每门课硬等 14 秒改成轮询到表出现、租约卡死 120 秒自动回收、更新包开始校验 SHA256

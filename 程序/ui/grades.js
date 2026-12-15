@@ -515,7 +515,7 @@ const DEMO_STATS = {"ok":true,"generated_at":"2026-11-13 21:00:00","cached_at":"
     const b = $('#btnGradeRefresh');
     b.disabled = true; b.textContent = '读取中…';
     $('#gStat').className = 'dpStat warn';
-    $('#gStat').textContent = '正在逐课读成绩页，约 15 秒一门，别切走浏览器…';
+    $('#gStat').textContent = '正在逐课读成绩页（每门约 1~2 秒），别切走浏览器…';
     const ctl = new AbortController();
     const tm = setTimeout(() => ctl.abort(), 180000);
     fetch('/grades/refresh?t=' + Date.now(), {cache:'no-store', signal:ctl.signal})

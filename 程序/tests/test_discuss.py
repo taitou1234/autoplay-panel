@@ -18,6 +18,8 @@ import re
 import socketserver
 import subprocess
 import sys
+import tempfile
+import shutil
 import threading
 import unittest
 
@@ -536,7 +538,7 @@ def flow_cases():
     return "\n".join(lines), fails
 
 
-def main():
+def _run():
     os.makedirs(FIXTURE, exist_ok=True)
     ucore = open(os.path.join(ROOT, "discuss_core.js"), encoding="utf-8").read()
     dcore = open(os.path.join(ROOT, "discuss_ds.js"), encoding="utf-8").read()
@@ -578,6 +580,26 @@ def main():
 class TestDiscuss(unittest.TestCase):
     def test_all(self):
         self.assertEqual(main(), 0)
+
+
+def main():
+    """fixture 拷到临时目录再跑：测试生成物不写回仓库里被 git 跟踪的文件。"""
+    global FIXTURE
+    if not os.path.isfile(EDGE):
+        print("SKIP: 没找到 Edge/Chrome，跳过")
+        return 0
+    orig = FIXTURE
+    td = tempfile.mkdtemp(prefix="fixture-")
+    try:
+        shutil.copytree(orig, td, dirs_exist_ok=True)
+    except Exception:
+        pass
+    FIXTURE = td
+    try:
+        return _run()
+    finally:
+        FIXTURE = orig
+        shutil.rmtree(td, ignore_errors=True)
 
 
 if __name__ == "__main__":

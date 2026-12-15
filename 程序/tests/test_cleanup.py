@@ -5,7 +5,6 @@
 用法：python3 tests/test_cleanup.py
 （全程在临时目录里折腾，AUTOPLAY_TRASH_DIR 指到临时废纸篓，不碰真的 ~/.Trash）
 """
-import json
 import os
 import shutil
 import sys

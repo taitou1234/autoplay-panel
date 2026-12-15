@@ -2157,7 +2157,6 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
                 continue
 
             need = plan["target_posts"]
-            calibrated = plan["per_post_src"] != "兜底下限"
             posting = 0
             i = 0
             miss = 0        # 连续几条打不开/不能回
@@ -2247,7 +2246,6 @@ def run_to_full(conf, submit=True, dry=False, on_step=None, only=None, max_posts
                                    posting + (plan2["need_posts"] or 0)))
                         plan = plan2
                         need = posting + (plan2["target_posts"] or 0)
-                        calibrated = True
                         if plan2["full"]:
                             run_log(**rec)
                             log("[刷满] %s 已经满分，停止" % tag)

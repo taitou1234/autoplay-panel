@@ -50,6 +50,7 @@ STOPPED = {"v": False}
 # 待机态：启动时只开控制台、不自动开课程页也不拉驱动，等用户点选平台后再启动。
 STANDBY = {"v": False}
 _SWITCH_LOCK = threading.Lock()
+_CTL_LOCK = threading.Lock()        # write_control 的临界区（并发 POST /control 会抢同一个 control.json）
 _BOOTING_STATUS = {"until": 0.0, "plat": ""}
 FROZEN = bool(getattr(sys, "frozen", False))
 # 每次拉起驱动都把 Popen 记下来;看门狗定期 poll() 收尸。
@@ -59,7 +60,10 @@ FROZEN = bool(getattr(sys, "frozen", False))
 DRIVER_POPEN = []
 _DRIVER_LOCK = threading.Lock()
 _LEASE_BEATS = {}
-_NOTIFY_LOCK = threading.Lock()     # notify.json 的保存与“测试成功记时间戳”可能在两个请求线程同时写
+_NOTIFY_LOCK = threading.RLock()    # notify.json 的保存与“测试成功记时间戳”可能在两个请求线程同时写
+#                                     必须是 RLock：/notify/test 和 POST /notify 都是「先拿锁读改，再调
+#                                     _save_notify()」，而 _save_notify() 自己也要拿这把锁 —— 普通 Lock
+#                                     会自己等自己，请求线程永久挂死、锁也永远不还（2026-12-15 实测）
 
 
 def _lease_beat_start(owner, alive_fn=None):
@@ -260,14 +264,28 @@ def _desired_of(cmd):
 
 
 def write_control(cmd):
-    try:
-        tmp = CONTROL_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"cmd": cmd, "ts": time.time(), "desired": _desired_of(cmd)}, f)
-        sysplat.replace_retry(tmp, CONTROL_PATH)
-        return True
-    except Exception:
-        return False
+    """写指令纸条（control.json），驱动下一轮读走。
+
+    加锁 + 临时文件名带 pid/tid：以前固定叫 control.json.tmp 又没锁，手快连点两下
+    暂停/开始，两个请求线程同时写同一个 tmp —— 一个 replace 成功后另一个找不到文件
+    返回 False（指令丢了）；极端时还会把半截 JSON replace 上去。
+    2026-12-15 实测 4 线程 600 次并发写，失败 6 次。
+    """
+    with _CTL_LOCK:
+        try:
+            tmp = "%s.%d.%d.tmp" % (CONTROL_PATH, os.getpid(), threading.get_ident())
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"cmd": cmd, "ts": time.time(), "desired": _desired_of(cmd)}, f)
+            sysplat.replace_retry(tmp, CONTROL_PATH)
+            return True
+        except Exception:
+            try:
+                t = "%s.%d.%d.tmp" % (CONTROL_PATH, os.getpid(), threading.get_ident())
+                if os.path.exists(t):
+                    os.remove(t)
+            except Exception:
+                pass
+            return False
 
 
 # 看板“设置”弹层的落盘文件（节奏 / 倍速 / 声音 / 完成后的行为）。
@@ -2210,6 +2228,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._json({"ok": False, "msg": str(e)})
         if p == "/cleanup/scan":
             """旧版检测（提醒制）：只盘点不删，删不删由看板按钮说了算。"""
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝", "items": []}, 403)
             try:
                 import cleanup
                 r = cleanup.scan()
@@ -2220,6 +2240,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json({"ok": True, "version": VERSION})
         if p == "/update/check":
             # 线上版本检查（GitHub Releases / 自定义清单，30 分钟缓存；?force=1 强制重查）
+            # 会打外部接口：跨站请求一律不认（不然任何网页都能 ?force=1 刷爆 GitHub 限额）
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
             try:
                 import updater
                 q = urllib.parse.parse_qs(parsed.query or "")
@@ -2255,6 +2278,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)[:200]})
         if p == "/fit-window":
+            # 有副作用（通过 CDP 改看板窗口尺寸）：跨站请求不认
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
             q = urllib.parse.parse_qs(parsed.query or "")
             try:
                 w = int((q.get("w") or ["0"])[0])
@@ -2286,6 +2312,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json({"ok": False, "msg": str(e)})
         if p == "/notify/test":
+            # 有副作用（发一条推送 + 写 notify.json）：同样只认本机面板自己发的请求
+            if not self._origin_ok():
+                return self._json({"ok": False, "msg": "跨站请求，拒绝"}, 403)
             try:
                 import netnotify
                 names = netnotify.channels()

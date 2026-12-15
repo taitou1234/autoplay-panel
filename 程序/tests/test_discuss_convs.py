@@ -52,7 +52,6 @@ class FakeBrowser:
 
 
 def main():
-    global FAILS
     td = tempfile.mkdtemp(prefix="discuss-conv-test-")
     old_path = discuss.CONV_PATH
     old_log = discuss.log

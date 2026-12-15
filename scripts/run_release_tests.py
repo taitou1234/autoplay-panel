@@ -29,6 +29,22 @@ CORE_TESTS = [
     "程序/tests/test_frontend_static.py",
     "程序/tests/test_yuketang.py",
     "程序/tests/test_grades_stat.py",
+    # 2026-12-15 补全：以前只跑上面 12 个，下面这 13 个从没进过门禁（也没进过 CI），
+    # 所以 test_academic 红了几个星期、test_course_pick 3 条常红都没人拦。
+    # 依赖 Edge/Chrome 的 6 个在没有浏览器的机器上自己打印 SKIP 并以 0 退出。
+    "程序/tests/test_academic.py",
+    "程序/tests/test_grades.py",
+    "程序/tests/test_discuss_cycle.py",
+    "程序/tests/test_discuss_convs.py",
+    "程序/tests/test_discuss_targeted.py",
+    "程序/tests/test_mailparse.py",
+    "程序/tests/test_multi.py",
+    "程序/tests/test_cdp.py",
+    "程序/tests/test_course_pick.py",
+    "程序/tests/test_chaoxing.py",
+    "程序/tests/test_discuss.py",
+    "程序/tests/test_quiz.py",
+    "程序/tests/test_ui_smoke.py",
 ]
 
 # 这两个测试依赖 sysplat.list_processes（底层调 ps）。

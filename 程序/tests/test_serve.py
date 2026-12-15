@@ -85,6 +85,85 @@ def main():
                           body=json.dumps({"enabled": True}))
         check("跨站 POST /notify 被拒", st == 403, "HTTP %s" % st)
 
+        # --- 3.5) 另外两个带副作用的 GET 也要拦跨站（2026-12-15）---
+        st, body, _ = req(port, "/notify/test", headers={"Origin": "http://evil.example"})
+        check("跨站 GET /notify/test 被拒（否则任何网页都能让手机收到推送）", st == 403, "HTTP %s" % st)
+        st, body, _ = req(port, "/fit-window?w=1100&h=700", headers={"Origin": "http://evil.example"})
+        check("跨站 GET /fit-window 被拒", st == 403, "HTTP %s" % st)
+        for _p in ("/update/check?force=1", "/cleanup/scan"):
+            st, body, _ = req(port, _p, headers={"Origin": "http://evil.example"})
+            check("跨站 GET %s 被拒" % _p.split("?")[0], st == 403, "HTTP %s" % st)
+
+        # --- 3.6) 保存通知设置不能自己锁死自己（2026-12-15）---
+        # 现场：/notify/test 和 POST /notify 都是「先拿 _NOTIFY_LOCK 读改，再调 _save_notify()」，
+        # 而 _save_notify() 自己也拿同一把锁；普通 Lock 不可重入 → 请求线程永久挂起、锁永不释放。
+        import netnotify
+        import shutil
+        td_n = tempfile.mkdtemp(prefix="notify-test-")
+        old_path = netnotify.CONF_PATH
+        old_send, old_ch = netnotify.send, netnotify.channels
+        try:
+            netnotify.CONF_PATH = os.path.join(td_n, "notify.json")
+            with open(netnotify.CONF_PATH, "w", encoding="utf-8") as f:
+                json.dump({"enabled": True, "bark": {"key": "x"}}, f)
+            netnotify.send = lambda *a, **k: True
+            netnotify.channels = lambda *a, **k: ["bark"]
+            st, body, _ = req(port, "/notify", method="POST",
+                              headers={"Content-Type": "application/json"},
+                              body=json.dumps({"bark": {"key": "saved-key"}}))
+            check("POST /notify 保存正常返回（不再死锁）", st == 200, "HTTP %s" % st)
+            with open(netnotify.CONF_PATH, encoding="utf-8") as f:
+                saved = json.load(f)
+            check("POST /notify 真写进了 notify.json", saved.get("bark", {}).get("key") == "saved-key", saved)
+            st2, body2, _ = req(port, "/notify/test")
+            j2 = json.loads(body2.decode("utf-8"))
+            check("GET /notify/test 成功路径正常返回（不再死锁）",
+                  st2 == 200 and j2.get("ok") is True, "HTTP %s %s" % (st2, j2))
+            got = serve._NOTIFY_LOCK.acquire(timeout=1)
+            if got:
+                serve._NOTIFY_LOCK.release()
+            check("通知保存/测试之后锁已释放", got)
+            with open(netnotify.CONF_PATH, encoding="utf-8") as f:
+                saved2 = json.load(f)
+            check("测试成功后写回最后验证时间",
+                  bool((saved2.get("_state") or {}).get("last_test_ok")), saved2.get("_state"))
+        finally:
+            netnotify.CONF_PATH = old_path
+            netnotify.send, netnotify.channels = old_send, old_ch
+            shutil.rmtree(td_n, ignore_errors=True)
+
+        # --- 3.7) 并发写 control.json 不能丢指令（2026-12-15）---
+        # 旧实现：固定 control.json.tmp 且无锁，两个请求线程同时写会互相顶掉。
+        # 实测 4 线程 600 次并发写失败 6 次。
+        td_c = tempfile.mkdtemp(prefix="ctl-test-")
+        old_ctl = serve.CONTROL_PATH
+        try:
+            serve.CONTROL_PATH = os.path.join(td_c, "control.json")
+            res = {"ok": 0, "fail": 0}
+            lk = threading.Lock()
+
+            def _w():
+                for j in range(100):
+                    r = serve.write_control("pause" if j % 2 else "resume")
+                    with lk:
+                        res["ok" if r else "fail"] += 1
+
+            ts = [threading.Thread(target=_w) for _ in range(4)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            check("并发 400 次 write_control 全部成功", res["fail"] == 0 and res["ok"] == 400, res)
+            leftover = [n for n in os.listdir(td_c) if n.endswith(".tmp")]
+            check("并发写 control.json 后无残留临时文件", leftover == [], leftover)
+            with open(serve.CONTROL_PATH, encoding="utf-8") as f:
+                ctl = json.load(f)
+            check("control.json 是完整合法 JSON",
+                  ctl.get("cmd") in ("pause", "resume") and "ts" in ctl, ctl)
+        finally:
+            serve.CONTROL_PATH = old_ctl
+            shutil.rmtree(td_c, ignore_errors=True)
+
         # --- 4) keep-alive：一条连接连发两个请求 ---
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         st1, _, c = req(port, "/version", conn=c)
@@ -150,7 +229,6 @@ def main():
             print("SKIP  tail(): 没有 driver.log")
 
         # --- 6) 控制纸条带 desired 字段（复活继承暂停用）---
-        import tempfile
         tmpd = tempfile.mkdtemp(prefix="servetest-")
         old_ctl = serve.CONTROL_PATH
         serve.CONTROL_PATH = os.path.join(tmpd, "control.json")

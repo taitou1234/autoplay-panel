@@ -30,7 +30,6 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import cdp                                                      # noqa: E402
 import discuss                                                  # noqa: E402
 try:
     import sysplat                                             # noqa: E402
@@ -488,14 +487,17 @@ def _grade_rows_ready(rows):
         return False
 
 
-def _wait_rows(port, timeout=8.0, poll=0.35):
+_ROWS_WAIT = 8.0    # 单次等成绩表出现的上限（秒）；测试里会调小，别写死进函数默认值
+
+
+def _wait_rows(port, timeout=None, poll=0.35):
     """导航/刷新后轮询，直到成绩表出现或超时。返回最后一次读到的行。
 
     以前是 sleep(6) + reload + sleep(8) 硬等 14 秒（每门课，读空还要再来两轮）。
     实测页面 1~2 秒就渲染完了，剩下 12 秒纯等。轮询后正常课 1~2 秒返回。
     导航瞬间 evaluate 可能因为 context 被销毁而抛错，这里逐次吞掉重试。
     """
-    deadline = time.time() + float(timeout)
+    deadline = time.time() + float(_ROWS_WAIT if timeout is None else timeout)
     rows = []
     while True:
         time.sleep(poll)
@@ -520,7 +522,7 @@ def read_rows(port, course_id, force_reload=False):
     否则等同 URL 复用时读到的是旧 DOM，回读分数会一直是旧值。
     """
     discuss._ev(port, "location.href=%s" % json.dumps(RESULT_URL % course_id))
-    rows = _wait_rows(port, timeout=8.0)
+    rows = _wait_rows(port)
     if not force_reload and rows and _grade_rows_ready(rows):
         return rows
     # 首屏没渲染出来（Angular 偶发白页）或调用方要最新值：刷新一次再等
@@ -528,7 +530,7 @@ def read_rows(port, course_id, force_reload=False):
         discuss._ev(port, "location.reload()")
     except Exception:
         pass
-    rows = _wait_rows(port, timeout=8.0)
+    rows = _wait_rows(port)
     return rows
 
 

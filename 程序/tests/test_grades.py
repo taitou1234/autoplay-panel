@@ -9,7 +9,6 @@
 import json
 import os
 import sys
-import tempfile
 import time
 import unittest
 
@@ -154,6 +153,8 @@ def main():
     # ---- 7. 抓成绩不再硬睡 14 秒：轮询到表出来就走 ----
     # 现场：navigate→sleep(6)→reload→sleep(8)，每门课 14 秒起；12 门课 3~9 分钟。
     real_ev = discuss._ev
+    old_wait = grades._ROWS_WAIT
+    grades._ROWS_WAIT = 1.0           # 要够轮询 2 轮（0.35s 一次），比真实的 8 秒小很多
     table = ["考核项 权重 任务数 完成数 平均分数 完成进度 加权得分",
              "讨论 10 5 4 4.00 80% 0.40",
              "当前得分 4.00"]
@@ -197,6 +198,7 @@ def main():
            [c[:22] for c in script["calls"]])
     finally:
         discuss._ev = real_ev
+        grades._ROWS_WAIT = old_wait
 
     print("\n".join(LINES))
     print("\n结果：%s" % ("全部通过（%d 项）" % len(LINES) if not FAILS[0]
