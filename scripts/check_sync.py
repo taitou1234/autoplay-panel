@@ -108,8 +108,8 @@ def main():
             remote_sha = out_head.split()[0] if out_head else ""
             _, local_sha, _ = sh(["git", "rev-parse", "HEAD"])
             # 更新远程引用计数前先比对 SHA，避免改写本地分支
-            _, ahead_out, _ = sh(["git", "rev-list", "--count", f"origin/main..HEAD"])
-            _, behind_out, _ = sh(["git", "rev-list", "--count", f"HEAD..origin/main"])
+            _, ahead_out, _ = sh(["git", "rev-list", "--count", "origin/main..HEAD"])
+            _, behind_out, _ = sh(["git", "rev-list", "--count", "HEAD..origin/main"])
             r_tag, r_tag_err = latest_remote_tag()
 
             print(f"[3] 云端比对：本地最新Tag={l_tag or '无'} | 云端最新Tag={r_tag or '无'}")

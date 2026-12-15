@@ -41,6 +41,9 @@ a = Analysis(
     hiddenimports=[
         'driver', 'driver_frames', 'driver_risk', 'driver_advance', 'serve', 'sysplat', 'cdp', 'cleanup', 'browser_lease', 'updater', 'feedback',
         'netnotify', 'version', 'exit', 'doctor', 'multi', 'tray',
+        # serve.py 在函数内延迟 import launcher（找平台标签页），入口脚本也会被它 import，
+        # PyInstaller 默认把入口当 __main__ 不按 launcher 模块收录 → 必须显式列出
+        'launcher',
         'discuss', 'discuss_cycle', 'discuss_targeted',
         'grades', 'grades_stat', 'hw', 'academic', 'mailparse', 'platform_info', 'yuketang_sync',
         'platforms', 'platforms.base', 'platforms.uooc', 'platforms.chaoxing', 'platforms.yuketang',

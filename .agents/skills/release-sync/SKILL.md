@@ -32,7 +32,7 @@ description: >-
    ```
    若本次改动涉及优课讨论/成绩/UI，再补跑专项测试：
    ```bash
-   python3 -m unittest 程序/tests/test_discuss.py 程序/tests/test_discuss_cycle.py 程序/tests/test_discuss_targeted.py 程序/tests/test_grades.py 程序/tests/test_serve.py 程序/tests/test_ui_smoke.py
+   python3 scripts/run_tests.py discuss grades serve ui_smoke
    ```
    **门禁未全绿前，严禁升版与推送。**
 

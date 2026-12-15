@@ -132,9 +132,8 @@ def build_win():
 def build_mac():
     ver = read_version()
     print("\n[5] 打 macOS 包（.app + .dmg）")
-    try:
-        import PyInstaller  # noqa: F401
-    except Exception:
+    import importlib.util
+    if importlib.util.find_spec("PyInstaller") is None:
         print("    ⚠️  本机没装 PyInstaller，跳过 mac 打包。先运行：")
         print("       python3 -m pip install --upgrade pyinstaller pystray pillow")
         return False

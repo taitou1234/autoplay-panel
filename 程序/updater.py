@@ -344,8 +344,10 @@ def parse_sha256sums(text):
 def fetch_sha256sums(repo="", tag="", sums_url="", timeout=8):
     """取发布页的 SHA256SUMS，返回 ({文件名: hash}, 说明)。
 
-    **一律走 GitHub 原始域名，不经加速镜像** —— 校验和本身要是也走第三方代理，
+    **一律走 GitHub 官方域名，不经加速镜像** —— 校验和本身要是也走第三方代理，
     这道校验就形同虚设（代理把包和校验和一起换掉即可）。
+    先取 GitHub Release 资产（CI 发布时用 sha256sum 现算并挂上去的 SHA256SUMS，
+    直链不需要 API 也不吃限流），再回退到仓库标签里的原始文件（兼容手工提交）。
     找不到不算错误：返回空表 + 一句说明，升级继续但标注"未提供校验文件"。
     """
     cands = []
@@ -359,6 +361,8 @@ def fetch_sha256sums(repo="", tag="", sums_url="", timeout=8):
             if not t.startswith(("v", "V")):
                 tags.append(t)
         for tg in tags:
+            for nm in ("SHA256SUMS", "SHA256SUMS.txt"):
+                cands.append("https://github.com/%s/releases/download/%s/%s" % (repo, tg, nm))
             for nm in ("SHA256SUMS", "SHA256SUMS.txt", "sha256sums.txt"):
                 cands.append("https://raw.githubusercontent.com/%s/%s/%s" % (repo, tg, nm))
     last_err = ""

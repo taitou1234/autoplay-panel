@@ -7,9 +7,9 @@
 """
 import os
 import py_compile
+import shutil
 import subprocess
 import sys
-import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROG_DIR = os.path.join(ROOT, "程序")
@@ -45,6 +45,8 @@ CORE_TESTS = [
     "程序/tests/test_discuss.py",
     "程序/tests/test_quiz.py",
     "程序/tests/test_ui_smoke.py",
+    # 打包白名单 / 门禁清单一致性（AST 扫描，秒级）
+    "程序/tests/test_pack_sync.py",
 ]
 
 # 这两个测试依赖 sysplat.list_processes（底层调 ps）。
@@ -101,6 +103,87 @@ def check_syntax():
     return True
 
 
+def check_test_registry():
+    """程序/tests/ 下每个 test_*.py 都必须进了 CORE_TESTS，避免新测试永远不跑。"""
+    listed = set(CORE_TESTS)
+    tests_dir = os.path.join(PROG_DIR, "tests")
+    missing = []
+    if os.path.isdir(tests_dir):
+        for fn in sorted(os.listdir(tests_dir)):
+            if fn.startswith("test_") and fn.endswith(".py"):
+                rel = "程序/tests/" + fn
+                if rel not in listed:
+                    missing.append(rel)
+    if missing:
+        print("FAIL  [门禁清单] 以下测试文件没加入 CORE_TESTS，门禁和 CI 永远不会跑到:")
+        for rel in missing:
+            print("  - %s" % rel)
+        return False
+    print("PASS  [门禁清单] tests 目录 %d 个测试文件都已纳入门禁" % len(listed))
+    return True
+
+
+def check_js_syntax():
+    """用 node --check 校验 程序/ 下所有 .js 语法（没装 node 就跳过并说明）。"""
+    node = shutil.which("node") or shutil.which("nodejs")
+    if not node:
+        print("SKIP  [JS 语法] 本机没有 node，跳过（CI 的 ubuntu 自带 node，会跑）")
+        return True
+    files = []
+    for dirpath, dirnames, filenames in os.walk(PROG_DIR):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        if os.path.basename(dirpath) == "tests":
+            continue
+        for fn in sorted(filenames):
+            if fn.endswith(".js"):
+                files.append(os.path.join(dirpath, fn))
+    bad = []
+    for path in files:
+        try:
+            r = subprocess.run([node, "--check", path], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=30)
+            if r.returncode != 0:
+                bad.append((os.path.relpath(path, ROOT), (r.stderr or r.stdout or "").strip()[:400]))
+        except Exception as exc:
+            bad.append((os.path.relpath(path, ROOT), str(exc)[:200]))
+    if bad:
+        print("FAIL  [JS 语法] %d / %d 个 JS 文件语法有错:" % (len(bad), len(files)))
+        for rel, msg in bad:
+            print("  - %s\n    %s" % (rel, msg.replace("\n", "\n    ")))
+        return False
+    print("PASS  [JS 语法] 共校验 %d 个 JS 文件，全部通过" % len(files))
+    return True
+
+
+def check_pyflakes():
+    """装了 pyflakes 就做一次静态检查（未使用导入/变量、未定义名字）。"""
+    import importlib.util
+    if importlib.util.find_spec("pyflakes") is None:
+        print("SKIP  [静态检查] 本机没装 pyflakes，跳过（pip install pyflakes 后自动启用；CI 已装）")
+        return True
+    targets = []
+    for dirpath, dirnames, filenames in os.walk(PROG_DIR):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        for fn in sorted(filenames):
+            if fn.endswith(".py"):
+                targets.append(os.path.join(dirpath, fn))
+    if os.path.isdir(SCRIPTS_DIR):
+        for fn in sorted(os.listdir(SCRIPTS_DIR)):
+            if fn.endswith(".py"):
+                targets.append(os.path.join(SCRIPTS_DIR, fn))
+    r = subprocess.run([sys.executable, "-m", "pyflakes"] + targets,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=120)
+    lines = [ln for ln in (r.stdout or "").splitlines() if ln.strip()]
+    if r.returncode != 0 or lines:
+        print("FAIL  [静态检查] pyflakes 发现 %d 条问题:" % len(lines))
+        for ln in lines[:60]:
+            print("  " + ln)
+        return False
+    print("PASS  [静态检查] pyflakes 检查 %d 个 Python 文件，0 警告" % len(targets))
+    return True
+
+
 def check_version():
     """校验 VERSION 文件、程序/version.py 与 GITHUB_REF tag 是否一致。"""
     ver_file = os.path.join(ROOT, "VERSION")
@@ -137,7 +220,11 @@ def check_version():
 
 
 def run_unit_tests():
-    """按顺序执行核心离线单元测试，任一失败即打印完整日志并标失败。"""
+    """按 CORE_TESTS 并行执行测试（统一走 scripts/run_tests.py 的子进程判定）。"""
+    if SCRIPTS_DIR not in sys.path:
+        sys.path.insert(0, SCRIPTS_DIR)
+    import run_tests
+
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
@@ -151,51 +238,43 @@ def run_unit_tests():
               % (ps_reason, len(PS_DEPENDENT)))
         print("      这是环境限制，不是代码回归；有能力的环境请补跑。")
 
+    todo = []
     for rel in CORE_TESTS:
         script_path = os.path.join(ROOT, rel)
         if not os.path.isfile(script_path):
             print("FAIL  [%s] 测试文件不存在" % rel)
             failed.append(rel)
             continue
-
         if rel in PS_DEPENDENT and not ps_ok:
             skipped.append(rel)
             print("SKIP  [%s] 依赖进程扫描，本环境不可用" % rel)
             continue
+        todo.append(script_path)
 
-        t0 = time.monotonic()
-        try:
-            proc = subprocess.run(
-                [sys.executable, script_path],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=120,
-            )
-            dt = time.monotonic() - t0
-            lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
-            tail = lines[-1] if lines else "(无标准输出)"
-            if proc.returncode == 0:
-                passed += 1
-                print("PASS  [%.2fs] %s  | %s" % (dt, rel, tail))
-            else:
-                failed.append(rel)
-                print("FAIL  [%.2fs] %s (rc=%d)" % (dt, rel, proc.returncode))
-                if proc.stdout:
-                    print("--- stdout (%s) ---\n%s" % (rel, proc.stdout.rstrip()))
-                if proc.stderr:
-                    print("--- stderr (%s) ---\n%s" % (rel, proc.stderr.rstrip()))
-        except subprocess.TimeoutExpired as exc:
-            dt = time.monotonic() - t0
-            failed.append(rel)
-            print("FAIL  [%.2fs] %s 超时 (>120s)" % (dt, rel))
-            if exc.stdout:
-                print("--- stdout (%s) ---\n%s" % (rel, str(exc.stdout).rstrip()))
-            if exc.stderr:
-                print("--- stderr (%s) ---\n%s" % (rel, str(exc.stderr).rstrip()))
+    try:
+        jobs = int(os.environ.get("GATE_JOBS", "4") or "4")
+    except ValueError:
+        jobs = 4
+    results = run_tests.run_many(todo, jobs=jobs, timeout=120)
+
+    for r in results:
+        dt = r["dur"]
+        if r["status"] == "PASS":
+            passed += 1
+            print("PASS  [%5.2fs] %s  | %s" % (dt, r["rel"], r["tail"]))
+        elif r["status"] == "SKIP":
+            skipped.append(r["rel"])
+            print("SKIP  [%5.2fs] %s  | %s" % (dt, r["rel"], r["tail"]))
+        elif r["status"] == "TIMEOUT":
+            failed.append(r["rel"])
+            print("FAIL  [%5.2fs] %s 超时 (>120s)" % (dt, r["rel"]))
+        else:
+            failed.append(r["rel"])
+            print("FAIL  [%5.2fs] %s (rc=%s)" % (dt, r["rel"], r["rc"]))
+            if r.get("out"):
+                print("--- stdout (%s) ---\n%s" % (r["rel"], r["out"].rstrip()))
+            if r.get("err"):
+                print("--- stderr (%s) ---\n%s" % (r["rel"], r["err"].rstrip()))
 
     total = len(CORE_TESTS)
     print("\n测试汇总：通过 %d / %d，跳过 %d，失败 %d"
@@ -210,9 +289,12 @@ def run_unit_tests():
 
 def main():
     ok_syntax = check_syntax()
-    ok_ver = check_version()
+    ok_registry = check_test_registry()
+    ok_version = check_version()
+    ok_js = check_js_syntax()
+    ok_lint = check_pyflakes()
     ok_tests = run_unit_tests()
-    if ok_syntax and ok_ver and ok_tests:
+    if ok_syntax and ok_registry and ok_version and ok_js and ok_lint and ok_tests:
         print("GATE PASS：所有发版前检查均已通过")
         return 0
     print("GATE FAIL：发版前检查未通过，已阻断打包")

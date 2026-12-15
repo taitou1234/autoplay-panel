@@ -591,6 +591,40 @@ def main():
                                           tag="9.9.9", timeout=2)
     check("取不到校验文件时降级为空表 + 说明（不抛、不阻断）",
           sums == {} and "没取到" in note, note)
+
+    # 2026-12-15：CI 现算的 SHA256SUMS 是挂在 Release 资产上的（不会提交进仓库），
+    # 所以取校验和必须先试 releases/download/<tag>/SHA256SUMS，再回退 raw 域名。
+    tried = []
+
+    class _FakeResp:
+        def __init__(self, raw):
+            self._raw = raw
+        def read(self):
+            return self._raw
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    real_open = updater.urllib.request.urlopen
+
+    def _fake_open(req, *a, **kw):
+        u = req if isinstance(req, str) else req.full_url
+        tried.append(u)
+        if "/releases/download/" in u and u.endswith("/SHA256SUMS"):
+            return _FakeResp(("%s  AutoPlay-v1.2.3-win-x64.zip\n" % h64).encode())
+        raise OSError("not found")
+
+    updater.urllib.request.urlopen = _fake_open
+    try:
+        sums2, _note2 = updater.fetch_sha256sums(repo="a/b", tag="1.2.3", timeout=1)
+    finally:
+        updater.urllib.request.urlopen = real_open
+    check("优先取 Release 资产的 SHA256SUMS（tag 自动补 v）",
+          sums2 == {"autoplay-v1.2.3-win-x64.zip": h64}
+          and tried and tried[0] == "https://github.com/a/b/releases/download/v1.2.3/SHA256SUMS",
+          (sums2, tried[:2]))
+
     shutil.rmtree(_hash_tmp, ignore_errors=True)
 
     print("\n结果：%s" % ("全部通过 (%d)" % len(PASS) if not FAIL

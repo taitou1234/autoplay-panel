@@ -35,7 +35,7 @@ description: 挂机助手项目专属开发规范（跨所有 AI Agent 通用）
   - `程序/driver_advance.py`：完播判定与自动翻页切课
   - `程序/platforms/base.py`：平台适配器抽象基类（新增网课平台必须继承它）
   - `程序/platforms/uooc.py` + `程序/inject.js`：优课联盟适配与页面注入脚本
-  - `程序/platforms/chaoxing.py` + `程序/inject_chx.js` + `程序/cxfont.py`：超星学习通适配、注入脚本与加密字体映射
+  - `程序/platforms/chaoxing.py` + `程序/inject_chx.js`：超星学习通适配与注入脚本（`程序/cxfont.py` 已无任何 import，属旧实现，别再当现状）
   - `程序/platforms/yuketang.py` + `程序/inject_ykt.js` + `程序/yuketang_sync.py`：雨课堂适配（含视频/PPT 自动翻页与目录回跳）、注入脚本与数据同步
   - `程序/platform_info.py`：多平台元信息与识别
 - **本地看板后端与前端**：
@@ -53,7 +53,7 @@ description: 挂机助手项目专属开发规范（跨所有 AI Agent 通用）
 
 ### 版本、测试与打包（根目录 & `scripts/`）
 - **版本管理**：`VERSION`、`程序/version.py`、`CHANGELOG.md`、`bump.py`（统一升版脚本）
-- **测试套件**：`程序/tests/test_*.py`（全离线 `unittest` 单元测试）、`scripts/run_release_tests.py`（发版前总门禁）
+- **测试套件**：`程序/tests/test_*.py`（全离线；多数是「直接当脚本跑」的检查脚本，少数是 `unittest`）、`scripts/run_tests.py`（统一测试入口：按关键词筛选、并行、已识别 SKIP 与「Ran 0 tests」假成功）、`scripts/run_release_tests.py`（发版前总门禁：语法 + 测试清单 + 版本 + JS 语法 + pyflakes + CORE_TESTS 全部测试）
 - **同步对账**：`scripts/check_sync.py`（校验本地版本号、Git Tag、本地 `main` 与云端 `origin/main` 是否一致）
 - **打包配置**：`程序/uooc_win.spec`、`程序/uooc_mac.spec`、`scripts/build_pack.py`、`scripts/pack_win_zip.py`、`.github/workflows/release.yml`
 
@@ -71,7 +71,7 @@ description: 挂机助手项目专属开发规范（跨所有 AI Agent 通用）
 4. **保持零重型依赖与前端零构建**：后端优先只用 Python 标准库，不随意引入第三方依赖；前端保持纯原生 HTML/CSS/JS，不引入构建工具链。
 5. **隐私与运行产物绝对隔离**：严禁把 `程序/*.json`（个人进度/配置/Cookie/成绩/历史）、`*.log`、`*.pid`、`dist/`、`build/` 或密钥提交到 Git，也不得打进安装包。
 6. **单主干开发（`main`）与规范升版**：统一在 `main` 分支开发；禁止手工零散修改 `VERSION`/`version.py`/`index.html` 版本号，发版一律通过 `bump.py` 同步。**执行 `git push`（尤其是推送 `v*` 标签触发云端发版）前必须先向用户确认。**
-7. **改动必验**：修改任何业务模块后，先跑对应的 `程序/tests/test_*.py`；准备发版前**必须**跑通 `python3 scripts/run_release_tests.py` 且全绿。
+7. **改动必验**：修改任何业务模块后，先跑对应的测试（`python3 scripts/run_tests.py <模块名>`）；准备发版前**必须**跑通 `python3 scripts/run_release_tests.py` 且全绿。新增 `test_*.py` 必须登记进 `CORE_TESTS`（`test_pack_sync.py` 会拦漏登）；新增文件/模块必须同步 3 处打包白名单（`test_pack_sync.py` 会用 AST 扫描比对，漏了直接红）。
 8. **大白话中文沟通与防误删规矩**：
    - **用户不懂编程**：所有分析、改动说明、界面提示文案一律用**直白易懂的简体中文**，讲清“改了什么、解决什么问题、怎么验证/使用”，少堆术语。
    - **每次改动结束必报 Git 状态**：明确汇报是否已 `commit`、是否已 `push`、当前分支与最新提交、工作区是否干净。
@@ -94,8 +94,12 @@ description: 挂机助手项目专属开发规范（跨所有 AI Agent 通用）
 # 1. 运行发版前全量门禁（语法检查 + 版本一致性 + 核心离线单测）
 python3 scripts/run_release_tests.py
 
-# 2. 运行指定模块单元测试（示例）
-python3 -m unittest 程序/tests/test_driver.py 程序/tests/test_serve.py 程序/tests/test_yuketang.py
+# 2. 运行指定模块测试（按文件名关键词筛选，并行；-v 看失败详情，-j 1 串行）
+python3 scripts/run_tests.py driver serve yuketang
+
+# 注意：不要用 `python3 -m unittest 程序/tests/test_xxx.py` 跑测试！
+# 25 个测试里只有 4 个是标准 unittest，其余是脚本式检查；unittest 对它们会
+# “Ran 0 tests / OK” 并以 0 退出 —— 看起来全绿，实际一条断言都没跑。
 
 # 3. 检查本地与云端 Git / 版本号 / Tag 是否完全同步
 python3 scripts/check_sync.py

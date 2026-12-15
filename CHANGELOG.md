@@ -21,6 +21,12 @@ python3 bump.py patch "修好了讨论记录看不到的问题 :: renderHead 里
 
 <!-- versions -->
 
+## v1.33.36 · 2026-12-15
+
+- 给项目做一次「给 AI 和后来人省事」的工程体检并修掉最挡路的几处：测试不再「一条没跑却显示通过」，发版门禁快 2.5 倍并多查 JS 语法/静态警告/打包清单
+  技术：新增 scripts/run_tests.py 统一测试入口（关键词筛选、4 路并行、识别 SKIP 与 unittest Ran 0 tests 假成功；修正 AGENTS.md 与 release-sync 技能里会静默空跑的 unittest 命令）；run_release_tests.py 改用并行 runner（87s→35s）、SKIP 不再算 PASS、新增门禁清单完整性 + node --check JS 语法 + pyflakes（CI 安装）；新增 test_pack_sync.py 用 AST 校验两份 spec/build_pack 白名单与 CORE_TESTS 登记，据此补上两份 spec 漏掉的 hiddenimports launcher；updater.fetch_sha256sums 增加 GitHub Release 资产 SHA256SUMS 候选，CI 生成 SHA256SUMS 随 Release 发布（原来发布链从不产校验文件、校验永远缺席）；清掉 scripts 3 条 pyflakes；更正 CODEBUDDY/AGENTS 过期描述（ui/ 要打包、cxfont 无引用）
+
+
 ## v1.33.35 · 2026-12-15
 
 - 通知设置在面板里保存/测试成功不再死锁；跨站请求不能再触发推送或检查更新；发版门禁补齐到 25 个测试
