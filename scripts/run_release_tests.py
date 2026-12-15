@@ -34,6 +34,7 @@ CORE_TESTS = [
     # 依赖 Edge/Chrome 的 6 个在没有浏览器的机器上自己打印 SKIP 并以 0 退出。
     "程序/tests/test_academic.py",
     "程序/tests/test_grades.py",
+    "程序/tests/test_hw.py",
     "程序/tests/test_discuss_cycle.py",
     "程序/tests/test_discuss_convs.py",
     "程序/tests/test_discuss_targeted.py",

@@ -200,6 +200,65 @@ def main():
         discuss._ev = real_ev
         grades._ROWS_WAIT = old_wait
 
+    # ---- 8. 选课列表不再固定 sleep(6)：轮询到课程出现就返回 ----
+    old_cwait = grades._COURSES_WAIT
+    grades._COURSES_WAIT = 1.5
+    seq = ["[]", "[]", json.dumps([{"id": "1249260683", "name": "环境化学"}])]
+    list_calls = []
+
+    def fake_list(port, expr, timeout=20, wait=0.0):
+        list_calls.append(expr)
+        if expr == grades.COURSES_JS:
+            return seq.pop(0) if seq else "[]"
+        return ""
+
+    discuss._ev = fake_list
+    try:
+        t0 = time.time()
+        items = grades._wait_courses(9222, poll=0.05)
+        cost = time.time() - t0
+        ck("_wait_courses 轮询到课程就返回（不再硬等 6 秒）",
+           cost < 1.2 and len(items) == 1 and items[0]["id"] == "1249260683",
+           "%.2fs %s" % (cost, items))
+        ck("_wait_courses 空列表会继续轮询（共读 3 次）",
+           len(list_calls) == 3, len(list_calls))
+
+        seq[:] = []  # 一直读不到 → 到上限返回空，不无限转
+        t0 = time.time()
+        empty_items = grades._wait_courses(9222, timeout=0.2, poll=0.05)
+        cost = time.time() - t0
+        ck("_wait_courses 超时返回空且耗时有上限",
+           empty_items == [] and cost < 1.0, "%.2fs" % cost)
+
+        # discuss.uooc_courses 同样改成轮询（原来固定 sleep(5)）
+        old_dwait = discuss._COURSES_WAIT
+        discuss._COURSES_WAIT = 1.5
+        seq[:] = ["[]", json.dumps([{"id": "1206288713", "name": "Java"}])]
+        navs = []
+
+        def fake_list2(port, expr, timeout=20, wait=0.0):
+            if "location.href" in str(expr):
+                navs.append(expr)
+                return ""
+            if expr == discuss._COURSES_JS:
+                return seq.pop(0) if seq else "[]"
+            return ""
+
+        discuss._ev = fake_list2
+        try:
+            t0 = time.time()
+            cs = discuss.uooc_courses(9222)
+            cost = time.time() - t0
+            ck("uooc_courses 轮询到课程就返回（不再硬等 5 秒）",
+               len(cs) == 1 and cs[0]["id"] == "1206288713"
+               and cost < 1.2 and len(navs) == 1,
+               "%.2fs %s" % (cost, cs))
+        finally:
+            discuss._COURSES_WAIT = old_dwait
+    finally:
+        discuss._ev = real_ev
+        grades._COURSES_WAIT = old_cwait
+
     print("\n".join(LINES))
     print("\n结果：%s" % ("全部通过（%d 项）" % len(LINES) if not FAILS[0]
                         else "失败 %d 项" % FAILS[0]))

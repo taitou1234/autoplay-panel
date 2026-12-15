@@ -37,6 +37,14 @@ TASKS_PATH = os.path.join(HERE, "tasks.json")
 UOOC_HW_URL = "https://www.uooc.net.cn/home/course/%s#/homework"
 MAX_ITEMS = 800
 
+# 抓作业页各阶段的轮询参数（秒）。测试里会调小，避免真的等。
+_TAB_WAIT = 10.0     # 后台标签页出现在 /json/list 的上限（原 30×0.4=12 秒）
+_TAB_POLL = 0.15
+_READY_POLL = 0.25   # 等 table.table-hw 出现的轮询间隔（原 0.5 秒）
+_READY_WAIT = 22.0
+_ROWS_WAIT = 1.2     # 表格出现后等行渲染出来的上限（以前固定 sleep 0.7 秒再读一次）
+_ROWS_POLL = 0.15
+
 # 表格必须已经渲染出来，否则就是登录失效 / 课程不存在
 READY_JS = "!!document.querySelector('table.table-hw')"
 ROWS_JS = r"""(function(){
@@ -174,7 +182,7 @@ def _ev(c, expr):
     return (r.get("result") or {}).get("value")
 
 
-def fetch_course(port, cid, wait=22.0):
+def fetch_course(port, cid, wait=_READY_WAIT):
     """后台标签页打开作业页读表格。返回 (rows, err)；rows=None 表示失败。"""
     import cdp
     b = None
@@ -186,13 +194,21 @@ def fetch_course(port, cid, wait=22.0):
         tid = (r or {}).get("targetId")
         if not tid:
             return None, "打不开后台标签页"
+        # 先查再睡、间隔 0.15 秒：原来睡 0.4 秒才第一次查，每门课白等 0.4 秒起
         page = None
-        for _ in range(30):
-            time.sleep(0.4)
-            page = next((t for t in cdp.list_targets(port) if t.get("id") == tid), None)
+        tab_end = time.time() + _TAB_WAIT
+        while True:
+            try:
+                page = next((t for t in cdp.list_targets(port)
+                             if t.get("id") == tid), None)
+            except Exception:
+                page = None
             if page and page.get("webSocketDebuggerUrl"):
                 break
-        if not page:
+            if time.time() >= tab_end:
+                break
+            time.sleep(_TAB_POLL)
+        if not (page and page.get("webSocketDebuggerUrl")):
             return None, "标签页没起来"
         c = cdp.connect(page["webSocketDebuggerUrl"])
         try:
@@ -202,16 +218,26 @@ def fetch_course(port, cid, wait=22.0):
                 if _ev(c, READY_JS) is True:
                     ready = True
                     break
-                time.sleep(0.5)
+                time.sleep(_READY_POLL)
             if not ready:
                 title = str(_ev(c, "document.title") or "")
                 href = str(_ev(c, "location.href") or "")
                 if "login" in href.lower() or "登录" in title:
                     return None, "登录失效，请先在浏览器里登录优课"
                 return None, "作业页没加载出来（%s）" % (title or href)[:50]
-            time.sleep(0.7)          # 表格出现后行还在补渲染
-            raw = _ev(c, ROWS_JS)
-            rows = json.loads(raw) if isinstance(raw, str) and raw else []
+            # 表格出来时行往往已经渲染好：轮询到有行就走，不再固定睡 0.7 秒。
+            # 真的有 0 条作业（空表）则最多等 _ROWS_WAIT 后按空列表返回。
+            rows_end = time.time() + _ROWS_WAIT
+            rows = []
+            while True:
+                raw = _ev(c, ROWS_JS)
+                try:
+                    rows = json.loads(raw) if isinstance(raw, str) and raw else []
+                except Exception:
+                    rows = []
+                if rows or time.time() >= rows_end:
+                    break
+                time.sleep(_ROWS_POLL)
             return rows, ""
         finally:
             try:

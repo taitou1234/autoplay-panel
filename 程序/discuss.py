@@ -1868,16 +1868,31 @@ _NEXT_PAGE_JS = r"""
 
 
 
+_COURSES_WAIT = 8.0   # 等「我的课程」列表出现的上限（秒）；测试里可调小
+
+
+def wait_courses(port, timeout=None, poll=0.35):
+    """跳到「我的课程」页后轮询课程列表，出现有 id 的课程就返回。
+
+    原来固定 sleep(5)/sleep(6) 再读一次：页面快时白等好几秒，页面慢时又未必够。
+    现在拿到课程就返回，最多等到 timeout（默认 _COURSES_WAIT 秒），超时返回已读到的（可能为空）。
+    """
+    deadline = time.time() + float(_COURSES_WAIT if timeout is None else timeout)
+    while True:
+        try:
+            raw = _ev(port, _COURSES_JS) or "[]"
+            items = [x for x in json.loads(raw) if x.get("id")]
+        except Exception:
+            items = []
+        if items or time.time() >= deadline:
+            return items
+        time.sleep(poll)
+
+
 def uooc_courses(port):
     """我学的课：从个人中心抓课程 id（真实链接 /home/course/<id>）。"""
     _ev(port, "location.href=%s" % json.dumps(MY_COURSES_URL))
-    time.sleep(5)
-    raw = _ev(port, _COURSES_JS) or "[]"
-    try:
-        items = json.loads(raw)
-    except Exception:
-        items = []
-    return [x for x in items if x.get("id")]
+    return wait_courses(port)
 
 
 def uooc_open_board(port, course_id, board):

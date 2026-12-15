@@ -578,6 +578,18 @@ def read_until_changed(port, course_id, want_done, tries=3, gap=20):
     return d, False
 
 
+_COURSES_WAIT = 8.0  # 等「我的课程」列表出现的上限（秒）；测试里会调小
+
+
+def _wait_courses(port, timeout=None, poll=0.35):
+    """跳到「我的课程」页后轮询课程列表（复用 discuss.wait_courses）。
+
+    以前固定 sleep(6) 再读一次：页面快时白等 5 秒多，页面慢时 6 秒又未必够。
+    """
+    return discuss.wait_courses(
+        port, timeout=_COURSES_WAIT if timeout is None else timeout, poll=poll)
+
+
 def all_courses(port=None, ids=None, max_age=None):
     """读所有课程的讨论成绩。max_age=秒数 时，缓存够新就直接复用、不碰浏览器。
 
@@ -600,13 +612,7 @@ def all_courses(port=None, ids=None, max_age=None):
     try:
         if not ids:
             discuss._ev(port, "location.href=%s" % json.dumps(MY_COURSES_URL))
-            import time as _t
-            _t.sleep(6)
-            raw = discuss._ev(port, COURSES_JS) or "[]"
-            try:
-                items = [x for x in json.loads(raw) if x.get("id")]
-            except Exception:
-                items = []
+            items = _wait_courses(port)
             ids = [x["id"] for x in items]
             # 页面上的课名补进名字表（本地表里手工登记过的优先，不覆盖）
             # 抓到的真名顺手落盘（course_names_auto.json）：
