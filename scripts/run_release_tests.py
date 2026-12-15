@@ -108,9 +108,11 @@ def check_test_registry():
     listed = set(CORE_TESTS)
     tests_dir = os.path.join(PROG_DIR, "tests")
     missing = []
+    scanned = 0
     if os.path.isdir(tests_dir):
         for fn in sorted(os.listdir(tests_dir)):
             if fn.startswith("test_") and fn.endswith(".py"):
+                scanned += 1
                 rel = "程序/tests/" + fn
                 if rel not in listed:
                     missing.append(rel)
@@ -119,7 +121,7 @@ def check_test_registry():
         for rel in missing:
             print("  - %s" % rel)
         return False
-    print("PASS  [门禁清单] tests 目录 %d 个测试文件都已纳入门禁" % len(listed))
+    print("PASS  [门禁清单] tests 目录 %d 个测试文件都已纳入门禁" % scanned)
     return True
 
 

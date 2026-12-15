@@ -98,8 +98,9 @@ python3 scripts/run_release_tests.py
 python3 scripts/run_tests.py driver serve yuketang
 
 # 注意：不要用 `python3 -m unittest 程序/tests/test_xxx.py` 跑测试！
-# 25 个测试里只有 4 个是标准 unittest，其余是脚本式检查；unittest 对它们会
-# “Ran 0 tests / OK” 并以 0 退出 —— 看起来全绿，实际一条断言都没跑。
+# 绝大多数测试是「直接当脚本跑」的自定义检查（入口 sys.exit(main())），
+# 只有 test_academic.py / test_mailparse.py 用 unittest.main()；unittest 跑
+# 脚本式测试会 “Ran 0 tests / OK” 并以 0 退出 —— 看起来全绿，实际一条断言都没跑。
 
 # 3. 检查本地与云端 Git / 版本号 / Tag 是否完全同步
 python3 scripts/check_sync.py
